@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | `NEON_DATABASE_URL` | **Yes** | `postgresql+psycopg://…/eschool_saas_v1?sslmode=require` |
 | `APP_ENV` | Yes | `production` |
-| `SESSION_SECRET` | Yes | Strong random value |
+| `SESSION_SECRET` | **Yes** | Cryptographically random, **≥32 chars**. Production refuses empty, `dev-session-secret`, or shorter values (boot fails). Rotating invalidates legacy signed admin cookies only; opaque v1 Bearer `auth_sessions` stay valid. |
 | `ALLOW_DDL` | Yes | Must be `false` |
 | `FRONTEND_ORIGIN` | Recommended | Comma-separated browser origins (localhost). Netlify `*.netlify.app` is allowed via CORS regex in `main.py`. |
 | `V1_SESSION_TTL_MINUTES` | Optional | Default `10080` |
@@ -31,10 +31,12 @@
 
 Render's normal filesystem is ephemeral: anything written outside a persistent disk is
 lost on restart and redeploy, while the `person_documents` rows survive in Neon, so
-downloads then return `404 Document file not found`. Setting the path alone is not
-enough. Attach a persistent disk first (paid instance types only). A disk limits the
-service to a single instance and disables zero-downtime deploys. There is no object
-storage (S3/R2/GCS) backend in this codebase; using one would need new code.
+downloads then return `404 Document file not found` when using `local`. For dual-backend
+(HostDzire + Render) set `DOCUMENT_STORAGE_BACKEND=s3` with a private Cloudflare R2 or
+AWS S3 bucket on **both** hosts (same credentials). The S3 adapter lives in
+`app/services/v1/document_storage.py` (`boto3` is already in requirements). Plain
+`S3_BUCKET_NAME` / `S3_ENDPOINT_URL` / `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` /
+`S3_REGION` aliases are accepted in addition to `DOCUMENT_S3_*`.
 
 At boot the service logs `document_storage_unavailable reason=…` when uploads cannot work.
 

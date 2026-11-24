@@ -34,7 +34,10 @@ def hash_token(plain: str) -> str:
 
 def session_serializer() -> URLSafeTimedSerializer:
     settings = get_settings()
-    return URLSafeTimedSerializer(settings.session_secret, salt="eschool-admin-session")
+    secret = settings.effective_session_secret
+    if not secret:
+        raise RuntimeError("SESSION_SECRET is not configured")
+    return URLSafeTimedSerializer(secret, salt="eschool-admin-session")
 
 
 def sign_session(payload: dict) -> str:

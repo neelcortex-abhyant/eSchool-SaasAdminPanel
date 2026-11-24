@@ -2,8 +2,13 @@ from __future__ import annotations
 
 from functools import lru_cache
 
-from pydantic import SecretStr
+from pydantic import AliasChoices, Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# Insecure local-only default. Production must never boot with this value.
+DEV_SESSION_SECRET = "dev-session-secret"
+# Minimum entropy for production cookie/session signing (itsdangerous).
+MIN_PRODUCTION_SESSION_SECRET_LEN = 32
 
 
 class Settings(BaseSettings):
@@ -13,7 +18,7 @@ class Settings(BaseSettings):
     School isolation is logical (school_id), not physical (separate databases).
     """
 
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore", populate_by_name=True)
 
     app_name: str = "eSchool SaaS"
     app_env: str = "local"
@@ -23,7 +28,9 @@ class Settings(BaseSettings):
         "http://localhost:3000,http://127.0.0.1:3000,"
         "http://localhost:3001,http://127.0.0.1:3001"
     )
-    session_secret: str = "dev-session-secret"
+    # Empty default: local/dev may still use DEV_SESSION_SECRET via env or tests.
+    # Production refuses empty, the known insecure default, and short secrets.
+    session_secret: str = Field(default="")
     session_lifetime_minutes: int = 120
     log_level: str = "INFO"
 
@@ -67,7 +74,15 @@ class Settings(BaseSettings):
     smtp_port: int = 587
     smtp_username: str = ""
     smtp_password: SecretStr = SecretStr("")
-    smtp_from: str = ""
+    # Prefer SMTP_FROM; SMTP_FROM_EMAIL is accepted as an alias.
+    smtp_from: str = Field(
+        default="",
+        validation_alias=AliasChoices("SMTP_FROM", "SMTP_FROM_EMAIL", "smtp_from"),
+    )
+    smtp_from_name: str = Field(
+        default="",
+        validation_alias=AliasChoices("SMTP_FROM_NAME", "smtp_from_name"),
+    )
     # STARTTLS on smtp_port (587). Set smtp_use_ssl for implicit TLS (465) instead.
     smtp_use_tls: bool = True
     smtp_use_ssl: bool = False
@@ -81,12 +96,39 @@ class Settings(BaseSettings):
     # Dual-backend deployments should use backend=s3 (S3-compatible: AWS/R2/MinIO).
     document_storage_backend: str = "none"
     document_storage_path: str = ""
-    document_s3_bucket: str = ""
-    document_s3_region: str = "auto"
-    document_s3_endpoint_url: str = ""
-    document_s3_access_key_id: str = ""
-    document_s3_secret_access_key: SecretStr = SecretStr("")
-    document_s3_prefix: str = "documents"
+    # DOCUMENT_S3_* preferred; plain S3_* aliases accepted for ops checklists.
+    document_s3_bucket: str = Field(
+        default="",
+        validation_alias=AliasChoices("DOCUMENT_S3_BUCKET", "S3_BUCKET_NAME", "document_s3_bucket"),
+    )
+    document_s3_region: str = Field(
+        default="auto",
+        validation_alias=AliasChoices("DOCUMENT_S3_REGION", "S3_REGION", "document_s3_region"),
+    )
+    document_s3_endpoint_url: str = Field(
+        default="",
+        validation_alias=AliasChoices(
+            "DOCUMENT_S3_ENDPOINT_URL", "S3_ENDPOINT_URL", "document_s3_endpoint_url"
+        ),
+    )
+    document_s3_access_key_id: str = Field(
+        default="",
+        validation_alias=AliasChoices(
+            "DOCUMENT_S3_ACCESS_KEY_ID", "S3_ACCESS_KEY_ID", "document_s3_access_key_id"
+        ),
+    )
+    document_s3_secret_access_key: SecretStr = Field(
+        default=SecretStr(""),
+        validation_alias=AliasChoices(
+            "DOCUMENT_S3_SECRET_ACCESS_KEY",
+            "S3_SECRET_ACCESS_KEY",
+            "document_s3_secret_access_key",
+        ),
+    )
+    document_s3_prefix: str = Field(
+        default="documents",
+        validation_alias=AliasChoices("DOCUMENT_S3_PREFIX", "S3_PREFIX", "document_s3_prefix"),
+    )
     document_max_image_bytes: int = 5_242_880
     document_max_file_bytes: int = 10_485_760
     # Optional deploy provenance (set by CI/ops; never a secret).
@@ -116,6 +158,25 @@ class Settings(BaseSettings):
     firebase_project_id: str = ""
     firebase_client_email: str = ""
     firebase_private_key: SecretStr = SecretStr("")
+
+    @property
+    def is_production(self) -> bool:
+        return (self.app_env or "").strip().lower() == "production"
+
+    @property
+    def effective_session_secret(self) -> str:
+        """Secret used for legacy signed admin cookies (itsdangerous).
+
+        Opaque v1 Bearer tokens are hashed (SHA-256) into ``auth_sessions`` and do
+        not depend on this value. Rotating SESSION_SECRET invalidates signed
+        cookie sessions only.
+        """
+        value = (self.session_secret or "").strip()
+        if value:
+            return value
+        if self.is_production:
+            return ""
+        return DEV_SESSION_SECRET
 
     @property
     def mail_configured(self) -> bool:
@@ -181,7 +242,7 @@ class Settings(BaseSettings):
         base = self.resolved_school_base_domain
         if not base:
             return "School base domain is not configured (set SCHOOL_BASE_DOMAIN)"
-        if (self.app_env or "").strip().lower() != "production":
+        if not self.is_production:
             return None
         if "." not in base:
             return f"School base domain {base!r} is not a public domain (set SCHOOL_BASE_DOMAIN)"
@@ -189,6 +250,34 @@ class Settings(BaseSettings):
             if base == blocked or base.endswith("." + blocked):
                 return f"School base domain {base!r} is not allowed in production (set SCHOOL_BASE_DOMAIN)"
         return None
+
+    def production_session_secret_error(self) -> str | None:
+        """Client-safe reason production must not boot, or None when SESSION_SECRET is OK."""
+        if not self.is_production:
+            return None
+        value = (self.session_secret or "").strip()
+        if not value:
+            return (
+                "SESSION_SECRET is required in production "
+                f"(min {MIN_PRODUCTION_SESSION_SECRET_LEN} random characters)."
+            )
+        if value == DEV_SESSION_SECRET:
+            return "SESSION_SECRET must not use the insecure development default in production."
+        if len(value) < MIN_PRODUCTION_SESSION_SECRET_LEN:
+            return (
+                "SESSION_SECRET is too short for production "
+                f"(min {MIN_PRODUCTION_SESSION_SECRET_LEN} characters)."
+            )
+        return None
+
+    @model_validator(mode="after")
+    def _reject_insecure_production_secrets(self) -> Settings:
+        problem = self.production_session_secret_error()
+        if problem is not None:
+            raise ValueError(problem)
+        if self.is_production and self.app_debug:
+            raise ValueError("APP_DEBUG must be false in production.")
+        return self
 
 
 # Hosts that must never be the base of a production school hostname.

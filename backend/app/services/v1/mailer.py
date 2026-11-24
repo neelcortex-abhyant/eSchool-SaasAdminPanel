@@ -21,7 +21,13 @@ def send_mail(to: str, subject: str, body: str) -> bool:
         return False
 
     message = EmailMessage()
-    message["From"] = settings.smtp_from
+    from_addr = (settings.smtp_from or "").strip()
+    from_name = (settings.smtp_from_name or "").strip()
+    if from_name:
+        # Display name only; address remains the configured SMTP_FROM / SMTP_FROM_EMAIL.
+        message["From"] = f"{from_name} <{from_addr}>"
+    else:
+        message["From"] = from_addr
     message["To"] = to
     message["Subject"] = subject
     message.set_content(body)

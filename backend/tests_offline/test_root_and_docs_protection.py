@@ -31,8 +31,14 @@ def _basic(user: str, password: str) -> dict[str, str]:
     return {"Authorization": f"Basic {token}"}
 
 
-def test_root_returns_instituteera_discovery(client: TestClient, monkeypatch):
+def _production_env(monkeypatch) -> None:
     monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.setenv("APP_DEBUG", "false")
+    monkeypatch.setenv("SESSION_SECRET", "test-production-session-secret-32b")
+
+
+def test_root_returns_instituteera_discovery(client: TestClient, monkeypatch):
+    _production_env(monkeypatch)
     get_settings.cache_clear()
     response = client.get("/")
     assert response.status_code == 200
@@ -55,7 +61,7 @@ def test_health_endpoints_still_public(client: TestClient):
 
 
 def test_docs_require_basic_when_configured(client: TestClient, monkeypatch):
-    monkeypatch.setenv("APP_ENV", "production")
+    _production_env(monkeypatch)
     monkeypatch.setenv("DOCS_BASIC_AUTH_USERNAME", "docs-user")
     monkeypatch.setenv("DOCS_BASIC_AUTH_PASSWORD", "docs-secret")
     get_settings.cache_clear()
@@ -84,7 +90,7 @@ def test_docs_require_basic_when_configured(client: TestClient, monkeypatch):
 
 
 def test_docs_wrong_password_rejected(client: TestClient, monkeypatch):
-    monkeypatch.setenv("APP_ENV", "production")
+    _production_env(monkeypatch)
     monkeypatch.setenv("DOCS_BASIC_AUTH_USERNAME", "docs-user")
     monkeypatch.setenv("DOCS_BASIC_AUTH_PASSWORD", "docs-secret")
     get_settings.cache_clear()
@@ -92,7 +98,7 @@ def test_docs_wrong_password_rejected(client: TestClient, monkeypatch):
 
 
 def test_production_without_docs_credentials_returns_503(client: TestClient, monkeypatch):
-    monkeypatch.setenv("APP_ENV", "production")
+    _production_env(monkeypatch)
     monkeypatch.setenv("DOCS_BASIC_AUTH_USERNAME", "")
     monkeypatch.setenv("DOCS_BASIC_AUTH_PASSWORD", "")
     get_settings.cache_clear()

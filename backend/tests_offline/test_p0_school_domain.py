@@ -12,7 +12,13 @@ from app.services.v1 import school_service as svc
 
 
 def _settings(**env) -> Settings:
-    base = {"app_env": "production", "school_base_domain": "schoolsarthi.com", "neon_database_url": ""}
+    base = {
+        "app_env": "production",
+        "app_debug": False,
+        "session_secret": "test-production-session-secret-32b",
+        "school_base_domain": "schoolsarthi.com",
+        "neon_database_url": "",
+    }
     base.update(env)
     return Settings(_env_file=None, **base)
 
