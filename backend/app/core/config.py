@@ -78,10 +78,25 @@ class Settings(BaseSettings):
 
     # Teacher/staff private document storage. Default ``none`` → uploads return 503
     # until backend=local and DOCUMENT_STORAGE_PATH point at a private directory.
+    # Dual-backend deployments should use backend=s3 (S3-compatible: AWS/R2/MinIO).
     document_storage_backend: str = "none"
     document_storage_path: str = ""
+    document_s3_bucket: str = ""
+    document_s3_region: str = "auto"
+    document_s3_endpoint_url: str = ""
+    document_s3_access_key_id: str = ""
+    document_s3_secret_access_key: SecretStr = SecretStr("")
+    document_s3_prefix: str = "documents"
     document_max_image_bytes: int = 5_242_880
     document_max_file_bytes: int = 10_485_760
+    # Optional deploy provenance (set by CI/ops; never a secret).
+    release_git_sha: str = ""
+
+    # HTTP Basic credentials protecting /docs, /redoc, /openapi.json.
+    # In production both must be set or documentation endpoints return 503.
+    # Outside production, empty credentials leave docs open for local DX.
+    docs_basic_auth_username: str = ""
+    docs_basic_auth_password: SecretStr = SecretStr("")
 
     # Fernet key for school integration secrets at rest. Empty → encrypt ops return 503.
     school_secrets_key: SecretStr = SecretStr("")
@@ -117,8 +132,15 @@ class Settings(BaseSettings):
     @property
     def document_storage_configured(self) -> bool:
         backend = (self.document_storage_backend or "").strip().lower()
-        path = (self.document_storage_path or "").strip()
-        return backend == "local" and bool(path)
+        if backend == "local":
+            return bool((self.document_storage_path or "").strip())
+        if backend == "s3":
+            return bool(
+                (self.document_s3_bucket or "").strip()
+                and (self.document_s3_access_key_id or "").strip()
+                and (self.document_s3_secret_access_key.get_secret_value() or "").strip()
+            )
+        return False
 
     @property
     def school_secrets_configured(self) -> bool:

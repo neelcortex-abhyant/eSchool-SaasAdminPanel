@@ -13,7 +13,9 @@
 | `SCHOOL_BASE_DOMAIN` | **Yes** | `schoolsarthi.com`. Default school hosts are `<slug>.schoolsarthi.com`. Unset falls back to `APP_URL`'s host (default is the vendor demo host), which production now refuses. |
 | `TRUSTED_PROXY_HOPS` | Recommended | `1` behind Render alone. `2` once the Netlify proxy forwards `x-forwarded-for`. Login rate limits then key on the real client instead of the shared proxy IP. |
 | `DB_CONNECT_TIMEOUT_SECONDS` | Optional | Default `10`. A new DB connection that takes longer fails fast instead of hanging the request. |
-| `APP_DEBUG` | Recommended | `false` in production (hides `/docs`). |
+| `APP_DEBUG` | Recommended | `false` in production. |
+| `DOCS_BASIC_AUTH_USERNAME` | **Yes in production** | HTTP Basic user for `/docs`, `/redoc`, `/openapi.json`. |
+| `DOCS_BASIC_AUTH_PASSWORD` | **Yes in production** | HTTP Basic password for documentation. Without both, production returns 503 on docs routes. |
 
 **Region:** run the Render service in the **same region as Neon**. As of 2026-11-12 Render is in Oregon (`gcp-us-west1`) and Neon is in Singapore (`ap-southeast-1`). Every DB round trip crosses the Pacific, which makes a warm login take about 2.7 s and a one-query read about 1.1–1.5 s. Move Render to Singapore, or Neon to US West.
 
@@ -21,8 +23,9 @@
 
 | Variable | Required for uploads | Notes |
 | --- | --- | --- |
-| `DOCUMENT_STORAGE_BACKEND` | **Yes** | `local`. The default `none` makes every upload return `503 Document storage is not configured`. |
-| `DOCUMENT_STORAGE_PATH` | **Yes** | Absolute path on a Render **persistent disk**, for example `/var/data/documents` with the disk mounted at `/var/data`. Must not be inside a `public`/`static`/`www` directory. |
+| `DOCUMENT_STORAGE_BACKEND` | **Yes** | `local` (single host) or `s3` (dual-backend shared). Default `none` → uploads return 503. |
+| `DOCUMENT_STORAGE_PATH` | Required for `local` | Absolute path on a Render **persistent disk**, for example `/var/data/documents` with the disk mounted at `/var/data`. Must not be inside a `public`/`static`/`www` directory. |
+| `DOCUMENT_S3_*` | Required for `s3` | `DOCUMENT_S3_BUCKET`, `DOCUMENT_S3_ACCESS_KEY_ID`, `DOCUMENT_S3_SECRET_ACCESS_KEY`, optional `DOCUMENT_S3_ENDPOINT_URL` / `DOCUMENT_S3_REGION` / `DOCUMENT_S3_PREFIX`. Private bucket only. See `ops/hostdzire/SHARED_DOCUMENT_STORAGE.md`. |
 | `DOCUMENT_MAX_IMAGE_BYTES` | Optional | Default `5242880` (People uploads are further capped at 2 MB) |
 | `DOCUMENT_MAX_FILE_BYTES` | Optional | Default `10485760` (People uploads are further capped at 5 MB) |
 

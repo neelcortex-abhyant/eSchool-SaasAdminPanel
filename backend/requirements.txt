@@ -14,5 +14,6 @@ itsdangerous==2.2.0
 httpx==0.28.1
 razorpay==2.0.1
 fpdf2==2.8.2
+boto3==1.35.99
 pytest==8.3.4
 eval-type-backport==0.2.2

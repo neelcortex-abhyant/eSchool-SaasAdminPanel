@@ -7,11 +7,13 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.openapi.utils import get_openapi
 from fastapi.responses import JSONResponse
 
 from app.api.admin import router as admin_router
 from app.api.admin_writes import router as admin_writes_router
 from app.api.deps import ApiError
+from app.api.docs_access import register_protected_docs
 from app.api.mobile import router as mobile_router
 from app.api.staff_and_writes import router as staff_and_writes_router
 from app.api.staff_transport import router as staff_transport_router
@@ -59,10 +61,50 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(
-    title="eSchool SaaS API",
-    docs_url="/docs" if settings.app_debug else None,
+    title="InstituteEra API",
+    version="0.1.0",
+    description=(
+        "InstituteEra school ERP API. "
+        "Authenticate via `POST /api/v1/auth/login` and send the opaque session "
+        "token as `Authorization: Bearer <token>`. "
+        "Interactive docs (`/docs`, `/redoc`) require HTTP Basic credentials "
+        "configured via `DOCS_BASIC_AUTH_USERNAME` / `DOCS_BASIC_AUTH_PASSWORD`."
+    ),
+    # Served via register_protected_docs (HTTP Basic gated).
+    docs_url=None,
+    redoc_url=None,
+    openapi_url=None,
     lifespan=lifespan,
 )
+
+
+def custom_openapi():
+    """Build OpenAPI schema and document Bearer session auth for Try it out."""
+    if app.openapi_schema:
+        return app.openapi_schema
+    schema = get_openapi(
+        title=app.title,
+        version=app.version,
+        description=app.description,
+        routes=app.routes,
+    )
+    components = schema.setdefault("components", {})
+    security_schemes = components.setdefault("securitySchemes", {})
+    # HTTPBearer on v1 deps already registers HTTPBearer; enrich description.
+    security_schemes["HTTPBearer"] = {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "SessionToken",
+        "description": (
+            "Opaque session token from POST /api/v1/auth/login "
+            "(not a JWT). Use Authorize → Bearer <token>."
+        ),
+    }
+    app.openapi_schema = schema
+    return app.openapi_schema
+
+
+app.openapi = custom_openapi  # type: ignore[method-assign]
 
 app.add_middleware(
     CORSMiddleware,
@@ -111,6 +153,21 @@ async def request_context(request: Request, call_next):
     return response
 
 
+@app.get("/")
+def root():
+    """Public API root — discovery links only; no secrets or infrastructure details."""
+    current = get_settings()
+    return {
+        "app": "InstituteEra API",
+        "status": "running",
+        "environment": current.app_env,
+        "message": "InstituteEra backend is operational",
+        "health": "/health",
+        "readiness": "/health/ready",
+        "documentation": "/docs",
+    }
+
+
 @app.get("/health")
 def health():
     """Liveness probe — does not open database connections."""
@@ -119,7 +176,7 @@ def health():
     neon_target = None
     if settings.neon_configured:
         neon_target = safe_url_target(settings.neon_database_url)
-    return {
+    payload = {
         "status": "ok",
         "app": settings.app_name,
         "env": settings.app_env,
@@ -130,6 +187,10 @@ def health():
             "tenancy": "school_id (single Neon database)",
         },
     }
+    sha = (settings.release_git_sha or "").strip()
+    if sha:
+        payload["release_git_sha"] = sha[:64]
+    return payload
 
 
 @app.get("/ready")
@@ -194,4 +255,6 @@ app.include_router(stub_router, prefix="/api")
 app.include_router(admin_router, prefix="/api/admin")
 app.include_router(admin_writes_router, prefix="/api/admin")
 app.include_router(v1_router)
+
+register_protected_docs(app)
 

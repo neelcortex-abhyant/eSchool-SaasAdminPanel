@@ -88,9 +88,79 @@ def test_local_backend_without_path_names_the_missing_variable(monkeypatch):
 
 
 def test_unsupported_backend_is_rejected(monkeypatch, tmp_path):
-    _set_storage(monkeypatch, "s3", str(tmp_path))
+    _set_storage(monkeypatch, "azure", str(tmp_path))
     reason = store.storage_config_error()
     assert reason is not None and "not supported" in reason
+
+
+def test_s3_backend_requires_bucket_and_credentials(monkeypatch):
+    monkeypatch.setenv("DOCUMENT_STORAGE_BACKEND", "s3")
+    monkeypatch.setenv("DOCUMENT_STORAGE_PATH", "")
+    monkeypatch.setenv("DOCUMENT_S3_BUCKET", "")
+    monkeypatch.setenv("DOCUMENT_S3_ACCESS_KEY_ID", "")
+    monkeypatch.setenv("DOCUMENT_S3_SECRET_ACCESS_KEY", "")
+    get_settings.cache_clear()
+    reason = store.storage_config_error()
+    assert reason is not None
+    assert "DOCUMENT_S3_BUCKET" in reason
+
+
+def test_s3_put_get_delete_with_fake_client(monkeypatch):
+    """Shared-object-store contract without calling a real cloud provider."""
+
+    class _FakeBody:
+        def __init__(self, data: bytes) -> None:
+            self._data = data
+
+        def read(self) -> bytes:
+            return self._data
+
+    class FakeS3:
+        def __init__(self) -> None:
+            self.objects: dict[str, bytes] = {}
+
+        def put_object(self, **kwargs):
+            self.objects[kwargs["Key"]] = kwargs["Body"]
+            return {}
+
+        def get_object(self, **kwargs):
+            key = kwargs["Key"]
+            if key not in self.objects:
+                err = type("NoSuchKey", (Exception,), {})("missing")
+                err.response = {"Error": {"Code": "NoSuchKey"}, "ResponseMetadata": {"HTTPStatusCode": 404}}
+                raise err
+            return {"Body": _FakeBody(self.objects[key])}
+
+        def delete_object(self, **kwargs):
+            self.objects.pop(kwargs["Key"], None)
+
+    monkeypatch.setenv("DOCUMENT_STORAGE_BACKEND", "s3")
+    monkeypatch.setenv("DOCUMENT_S3_BUCKET", "test-bucket")
+    monkeypatch.setenv("DOCUMENT_S3_ACCESS_KEY_ID", "test-key")
+    monkeypatch.setenv("DOCUMENT_S3_SECRET_ACCESS_KEY", "test-secret")
+    monkeypatch.setenv("DOCUMENT_S3_PREFIX", "documents")
+    get_settings.cache_clear()
+    assert store.storage_config_error() is None or "boto3" in (store.storage_config_error() or "")
+
+    fake = FakeS3()
+    storage = store.S3DocumentStorage(
+        bucket="test-bucket",
+        region="auto",
+        endpoint_url=None,
+        access_key_id="test-key",
+        secret_access_key="test-secret",
+        prefix="documents",
+        client=fake,
+    )
+    key = storage.build_key(9, 4, "pdf")
+    storage.put(key, PDF)
+    assert fake.objects[f"documents/{key}"] == PDF
+    assert storage.get(key) == PDF
+    storage.delete(key)
+    assert f"documents/{key}" not in fake.objects
+    with pytest.raises(AcademicError) as exc:
+        storage.get(key)
+    assert exc.value.status_code == 404
 
 
 def test_quoted_and_mixed_case_values_are_accepted(monkeypatch, tmp_path):
