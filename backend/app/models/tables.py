@@ -2906,6 +2906,24 @@ class ContactInquiry(Base, TimestampMixin):
     deleted_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
 
 
+class DemoRequest(Base, TimestampMixin):
+    """Platform marketing demo requests from the public landing form (no school_id)."""
+
+    __tablename__ = "demo_requests"
+    __table_args__ = (Index("ix_demo_requests_email_created", "email", "created_at"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    school_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    email: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
+    phone: Mapped[str] = mapped_column(String(64), nullable=False)
+    city: Mapped[Optional[str]] = mapped_column(String(80), nullable=True)
+    students: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="new", server_default="new")
+    deleted_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+
+
 class SupportTicket(Base, TimestampMixin):
     __tablename__ = "support_tickets"
     __table_args__ = (Index("ix_support_tickets_school_status", "school_id", "status"),)

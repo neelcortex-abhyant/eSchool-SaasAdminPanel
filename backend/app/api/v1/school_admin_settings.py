@@ -13,6 +13,7 @@ from app.schemas.v1 import school_admin_settings_responses as settings_out
 from app.api.v1.deps import AuthContext, require_school_permission
 from app.core import rate_limit
 from app.services.v1 import rbac
+from app.services.v1 import school_domain as domain_svc
 from app.services.v1 import school_settings_cms as cms
 from app.services.v1.school_academics import AcademicError
 
@@ -709,6 +710,46 @@ def add_support_ticket_message(
     return _run(
         lambda: cms.add_support_ticket_message(db, _school_id(auth), ticket_id, payload)
     )
+
+
+# ---- Website / custom domain (settings.manage) ----
+
+
+class DomainPatchBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    custom_domain: str | None = Field(default=None, max_length=253)
+
+
+@router.get("/domain")
+def get_domain_settings(
+    auth: Annotated[AuthContext, Depends(require_settings)],
+    db: Annotated[Session, Depends(central_db)],
+):
+    return _run(lambda: domain_svc.get_domain_settings(db, _school_id(auth)))
+
+
+@router.patch("/domain")
+def patch_domain_settings(
+    body: DomainPatchBody,
+    auth: Annotated[AuthContext, Depends(require_settings)],
+    db: Annotated[Session, Depends(central_db)],
+):
+    # Always apply custom_domain (including explicit null to clear).
+    payload = body.model_dump()
+    return _run(
+        lambda: domain_svc.set_custom_domain(
+            db, _school_id(auth), payload.get("custom_domain")
+        )
+    )
+
+
+@router.post("/domain/verify")
+def verify_domain_settings(
+    auth: Annotated[AuthContext, Depends(require_settings)],
+    db: Annotated[Session, Depends(central_db)],
+):
+    return _run(lambda: domain_svc.verify_custom_domain(db, _school_id(auth)))
 
 
 # ---- Public contact (rate-limited; school resolved by code) ----

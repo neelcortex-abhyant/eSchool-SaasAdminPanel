@@ -635,6 +635,25 @@ def create_fee_concession(
     )
 
 
+@router.patch("/fee-concessions/{row_id}", responses=json_response(FeeConcessionOut))
+def patch_fee_concession(
+    row_id: int,
+    body: erp_schemas.FeeConcessionPatchBody,
+    auth: Annotated[AuthContext, Depends(require_fees)],
+    db: Annotated[Session, Depends(central_db)],
+    branch: Annotated[BranchContext, Depends(get_branch_context)],
+):
+    return _run(
+        lambda: mgmt.update_fee_concession(
+            db,
+            _school_id(auth),
+            row_id,
+            body.model_dump(exclude_unset=True),
+            branch_id=branch.branch_id,
+        )
+    )
+
+
 @router.delete("/fee-concessions/{row_id}", responses=json_response(DeletedOut))
 def delete_fee_concession(
     row_id: int,
@@ -1636,6 +1655,20 @@ def create_transport_stop(
     return _run(lambda: mgmt.create_transport_stop(db, _school_id(auth), _erp_body(body)))
 
 
+@router.patch("/transport-stops/{row_id}", responses=json_response(TransportStopOut))
+def patch_transport_stop(
+    row_id: int,
+    body: erp_schemas.TransportStopPatchBody,
+    auth: Annotated[AuthContext, Depends(require_school)],
+    db: Annotated[Session, Depends(central_db)],
+):
+    return _run(
+        lambda: mgmt.update_transport_stop(
+            db, _school_id(auth), row_id, body.model_dump(exclude_unset=True)
+        )
+    )
+
+
 @router.delete("/transport-stops/{row_id}", responses=json_response(DeletedOut))
 def delete_transport_stop(
     row_id: int,
@@ -1674,6 +1707,23 @@ def create_student_transport_assignment(
 ):
     return _run(
         lambda: mgmt.create_student_transport_assignment(db, _school_id(auth), _erp_body(body))
+    )
+
+
+@router.patch(
+    "/student-transport-assignments/{row_id}",
+    responses=json_response(StudentTransportAssignmentOut),
+)
+def patch_student_transport_assignment(
+    row_id: int,
+    body: erp_schemas.StudentTransportAssignmentPatchBody,
+    auth: Annotated[AuthContext, Depends(require_school)],
+    db: Annotated[Session, Depends(central_db)],
+):
+    return _run(
+        lambda: mgmt.update_student_transport_assignment(
+            db, _school_id(auth), row_id, body.model_dump(exclude_unset=True)
+        )
     )
 
 

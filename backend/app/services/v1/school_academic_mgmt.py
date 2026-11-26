@@ -54,6 +54,7 @@ from app.models.tables import (
     QuestionBankChoice,
     QuestionBankQuestion,
     ReportCard,
+    School,
     SchoolGalleryItem,
     SchoolSlider,
     SessionYear,
@@ -1587,6 +1588,65 @@ def soft_delete_fee_concession(
     return _soft_delete(db, row)
 
 
+def update_fee_concession(
+    db: Session,
+    school_id: int,
+    row_id: int,
+    body: dict,
+    *,
+    branch_id: int | None = None,
+) -> dict:
+    """Patch kind/value/reason for an existing concession (student/structure stay fixed)."""
+    from app.services.v1 import school_erp_fees as erp_fees
+
+    row = _owned(db, FeeConcession, row_id, school_id)
+    if branch_id is not None and getattr(row, "branch_id", None) not in (None, branch_id):
+        raise AcademicError(404, "Record not found")
+    kind = str(body["kind"]).strip() if "kind" in body and body["kind"] is not None else row.kind
+    if kind not in ("percent", "amount"):
+        raise AcademicError(422, "kind must be percent or amount")
+    if "value" in body and body["value"] is not None:
+        try:
+            value = erp_fees.inr_quantize(body.get("value"))
+        except (TypeError, ValueError, ArithmeticError) as exc:
+            raise AcademicError(422, "value is required") from exc
+    else:
+        value = erp_fees.inr_quantize(row.value)
+    if value <= 0:
+        raise AcademicError(422, "value must be greater than 0")
+    if kind == "percent" and value > 100:
+        raise AcademicError(422, "percent concession cannot exceed 100")
+    reason = (
+        str(body["reason"]).strip()
+        if "reason" in body and body["reason"] is not None
+        else str(row.reason or "")
+    )
+    if not reason:
+        raise AcademicError(422, "reason is required")
+    total = erp_fees._structure_total_dec(db, school_id, int(row.structure_id))
+    if kind == "amount" and value > total:
+        raise AcademicError(
+            422, f"concession amount cannot exceed the fee structure total ({total})"
+        )
+    assignment = _active_assignment(db, school_id, int(row.structure_id), int(row.student_id))
+    if assignment is not None:
+        paid = erp_fees._paid_success(db, school_id, assignment.id)
+        payable_after = total - erp_fees.concession_value(kind, value, total)
+        if payable_after < paid:
+            raise AcademicError(
+                422,
+                f"concession would make the payable amount ({payable_after}) less than "
+                f"what has already been paid ({paid})",
+            )
+    row.kind = kind
+    row.value = value
+    row.reason = reason
+    row.updated_at = _now()
+    _commit(db)
+    db.refresh(row)
+    return _row_dict(row)
+
+
 def list_fee_payments(
     db: Session,
     school_id: int,
@@ -2794,6 +2854,27 @@ def soft_delete_transport_stop(db: Session, school_id: int, row_id: int) -> dict
     return _soft_delete(db, _owned(db, TransportStop, row_id, school_id))
 
 
+def update_transport_stop(db: Session, school_id: int, row_id: int, body: dict) -> dict:
+    row = _owned(db, TransportStop, row_id, school_id)
+    if "name" in body and body["name"] is not None:
+        name = str(body["name"]).strip()
+        if not name:
+            raise AcademicError(422, "name is required")
+        row.name = name
+    if "stop_order" in body and body["stop_order"] is not None:
+        row.stop_order = int(body["stop_order"])
+    if "pickup_time" in body:
+        row.pickup_time = _parse_time(body.get("pickup_time"), "pickup_time")
+    if "drop_time" in body:
+        row.drop_time = _parse_time(body.get("drop_time"), "drop_time")
+    if "landmark" in body:
+        row.landmark = body.get("landmark")
+    row.updated_at = _now()
+    _commit(db)
+    db.refresh(row)
+    return _row_dict(row)
+
+
 def list_student_transport_assignments(db: Session, school_id: int, page: int = 1, page_size: int = 20) -> dict:
     return _list_active(db, StudentTransportAssignment, school_id, page=page, page_size=page_size)
 
@@ -2829,6 +2910,29 @@ def create_student_transport_assignment(db: Session, school_id: int, body: dict)
 
 def soft_delete_student_transport_assignment(db: Session, school_id: int, row_id: int) -> dict:
     return _soft_delete(db, _owned(db, StudentTransportAssignment, row_id, school_id))
+
+
+def update_student_transport_assignment(db: Session, school_id: int, row_id: int, body: dict) -> dict:
+    from app.services.v1 import school_erp_transport as erp_transport
+
+    row = _owned(db, StudentTransportAssignment, row_id, school_id)
+    route_id = int(body["route_id"]) if body.get("route_id") is not None else int(row.route_id)
+    _owned(db, TransportRoute, route_id, school_id)
+    if route_id != int(row.route_id):
+        erp_transport.assert_route_vehicle_capacity(db, school_id, route_id)
+    stop_id = body.get("stop_id") if "stop_id" in body else row.stop_id
+    if stop_id is not None:
+        stop = _owned(db, TransportStop, int(stop_id), school_id)
+        if stop.route_id != route_id:
+            raise AcademicError(422, "stop does not belong to route")
+        row.stop_id = int(stop_id)
+    else:
+        row.stop_id = None
+    row.route_id = route_id
+    row.updated_at = _now()
+    _commit(db)
+    db.refresh(row)
+    return _row_dict(row)
 
 
 # ---------------------------------------------------------------------------
@@ -2990,33 +3094,109 @@ def revoke_certificate(db: Session, school_id: int, row_id: int) -> dict:
     return _certificate_item(row)
 
 
+def _certificate_placeholder_map(db: Session, school_id: int, row: CertificateIssue) -> dict[str, str]:
+    """Build {placeholder: value} for certificate body_text substitution."""
+    school = db.get(School, school_id)
+    values: dict[str, str] = {
+        "school_name": (school.name if school else "") or "",
+        "school_address": (school.address if school else "") or "",
+        "certificate_no": row.certificate_no or "",
+        "issued_at": row.issued_at.strftime("%Y-%m-%d") if row.issued_at else "",
+        "status": str(getattr(row, "status", "issued") or "issued"),
+    }
+    if row.student_id:
+        student = db.get(Student, row.student_id)
+        user = db.get(User, student.user_id) if student else None
+        first = (getattr(user, "first_name", None) or "") if user else ""
+        last = (getattr(user, "last_name", None) or "") if user else ""
+        full = _user_name(user) if user else str(row.student_id)
+        values.update(
+            {
+                "student_name": full,
+                "first_name": first,
+                "last_name": last,
+                "admission_no": str(getattr(student, "admission_no", "") or ""),
+                "roll_number": str(getattr(student, "roll_number", "") or ""),
+                "staff_name": "",
+                "employee_id": "",
+            }
+        )
+    elif row.staff_id:
+        staff = db.get(Staff, row.staff_id)
+        user = db.get(User, staff.user_id) if staff else None
+        full = _user_name(user) if user else str(row.staff_id)
+        values.update(
+            {
+                "staff_name": full,
+                "employee_id": str(getattr(staff, "employee_id", "") or ""),
+                "department": str(getattr(staff, "department", "") or ""),
+                "designation": str(getattr(staff, "designation", "") or ""),
+                "student_name": "",
+                "first_name": (getattr(user, "first_name", None) or "") if user else "",
+                "last_name": (getattr(user, "last_name", None) or "") if user else "",
+                "admission_no": "",
+                "roll_number": "",
+            }
+        )
+    raw = getattr(row, "data_json", None)
+    if raw:
+        try:
+            extra = json.loads(raw) if isinstance(raw, str) else raw
+        except (TypeError, ValueError, json.JSONDecodeError):
+            extra = None
+        if isinstance(extra, dict):
+            for key, val in extra.items():
+                if val is None:
+                    continue
+                values[str(key)] = str(val)
+    return values
+
+
+def _fill_certificate_body(template_text: str | None, values: dict[str, str]) -> str:
+    import re
+
+    text = str(template_text or "")
+    if not text:
+        return ""
+
+    def repl(match: re.Match[str]) -> str:
+        key = match.group(1).strip()
+        return values.get(key, match.group(0))
+
+    # Support {student_name} and {{student_name}}.
+    text = re.sub(r"\{\{\s*([a-zA-Z0-9_]+)\s*\}\}", repl, text)
+    text = re.sub(r"\{\s*([a-zA-Z0-9_]+)\s*\}", repl, text)
+    return text
+
+
 def render_certificate_pdf(db: Session, school_id: int, row_id: int) -> bytes:
     from fpdf import FPDF
 
     row = _owned(db, CertificateIssue, row_id, school_id)
     template = _owned(db, CertificateTemplate, row.template_id, school_id)
+    placeholders = _certificate_placeholder_map(db, school_id, row)
     subject_line = ""
     if row.student_id:
-        student = db.get(Student, row.student_id)
-        user = db.get(User, student.user_id) if student else None
-        subject_line = f"Student: {_user_name(user) if user else row.student_id}"
+        subject_line = f"Student: {placeholders.get('student_name') or row.student_id}"
     elif row.staff_id:
-        staff = db.get(Staff, row.staff_id)
-        user = db.get(User, staff.user_id) if staff else None
-        subject_line = f"Staff: {_user_name(user) if user else row.staff_id}"
+        subject_line = f"Staff: {placeholders.get('staff_name') or row.staff_id}"
+    body = _fill_certificate_body(template.body_text, placeholders)
+    school_name = placeholders.get("school_name") or "Certificate"
     pdf = FPDF()
     pdf.add_page()
     pdf.set_font("Helvetica", "B", 16)
-    pdf.cell(0, 10, "Certificate", ln=True, align="C")
+    pdf.cell(0, 10, school_name[:80], ln=True, align="C")
     pdf.set_font("Helvetica", size=12)
     pdf.ln(4)
     pdf.multi_cell(0, 8, f"Template: {template.name}")
     pdf.multi_cell(0, 8, f"Certificate No: {row.certificate_no}")
     pdf.multi_cell(0, 8, subject_line)
     pdf.multi_cell(0, 8, f"Status: {getattr(row, 'status', 'issued')}")
-    if template.body_text:
+    if body:
         pdf.ln(4)
-        pdf.multi_cell(0, 8, str(template.body_text)[:2000])
+        # fpdf latin-1: strip unsupported glyphs rather than crashing.
+        safe = body.encode("latin-1", "replace").decode("latin-1")
+        pdf.multi_cell(0, 8, safe[:4000])
     token = getattr(row, "verification_token", None)
     if token:
         pdf.ln(4)

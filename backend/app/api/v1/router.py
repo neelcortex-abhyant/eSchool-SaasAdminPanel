@@ -4,6 +4,7 @@ from app.api.v1 import (
     auth,
     payments,
     public_certificates,
+    public_demo,
     public_schools,
     school_admin,
     school_payments,
@@ -22,5 +23,6 @@ router.include_router(school_admin.router)
 router.include_router(payments.router)
 router.include_router(super_admin_router)
 router.include_router(public_contact_router)
+router.include_router(public_demo.router)
 router.include_router(public_schools.router)
 router.include_router(public_certificates.router)

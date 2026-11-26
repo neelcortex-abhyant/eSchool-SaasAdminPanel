@@ -146,6 +146,12 @@ class FeeConcessionCreateBody(_ErpBase):
     reason: str = Field(..., min_length=1)
 
 
+class FeeConcessionPatchBody(_ErpBase):
+    kind: Literal["percent", "amount"] | None = None
+    value: float | None = Field(default=None, gt=0)
+    reason: str | None = Field(default=None, min_length=1)
+
+
 # ---- Module 3: fee collection ----
 
 
@@ -210,9 +216,22 @@ class TransportStopCreateBody(_ErpBase):
     landmark: str | None = None
 
 
+class TransportStopPatchBody(_ErpBase):
+    name: str | None = Field(default=None, min_length=1)
+    stop_order: int | None = None
+    pickup_time: str | None = Field(default=None, description="HH:MM or HH:MM:SS")
+    drop_time: str | None = Field(default=None, description="HH:MM or HH:MM:SS")
+    landmark: str | None = None
+
+
 class StudentTransportAssignmentCreateBody(_ErpBase):
     student_id: int = Field(..., ge=1)
     route_id: int = Field(..., ge=1)
+    stop_id: int | None = Field(default=None, ge=1)
+
+
+class StudentTransportAssignmentPatchBody(_ErpBase):
+    route_id: int | None = Field(default=None, ge=1)
     stop_id: int | None = Field(default=None, ge=1)
 
 
