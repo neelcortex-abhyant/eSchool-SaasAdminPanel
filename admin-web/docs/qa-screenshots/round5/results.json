@@ -1,0 +1,148 @@
+{
+  "base": "http://localhost:3004",
+  "fake_api": true,
+  "at": "2026-11-28T06:48:04.925Z",
+  "results": [
+    {
+      "id": "L1",
+      "area": "Login",
+      "check": "Wrong password shows an error and re-enables Sign in",
+      "status": "PASSED",
+      "detail": "Invalid email or password."
+    },
+    {
+      "id": "L2",
+      "area": "Login",
+      "check": "Double submit sends one sign-in request",
+      "status": "PASSED",
+      "detail": "1 request"
+    },
+    {
+      "id": "L3",
+      "area": "Login",
+      "check": "403 (school awaiting approval) shows the server's reason",
+      "status": "PASSED",
+      "detail": "Your school is awaiting approval. You can sign in once it's approved."
+    },
+    {
+      "id": "L4",
+      "area": "Login",
+      "check": "A server that never answers ends after 45 s with a 'starting up' message",
+      "status": "PASSED",
+      "detail": "45 s: The server is taking too long to answer. It may be starting up; please try again in a few seconds."
+    },
+    {
+      "id": "L5",
+      "area": "Session",
+      "check": "A protected page signed out goes to /login?next=",
+      "status": "PASSED",
+      "detail": "/login?next=%2Fschool%2Ffees%2Fstructures"
+    },
+    {
+      "id": "L6",
+      "area": "Session",
+      "check": "Cookie without a token returns to sign-in (no loop)",
+      "status": "PASSED",
+      "detail": "/dashboard → /dashboard → /login"
+    },
+    {
+      "id": "L7",
+      "area": "Login",
+      "check": "Sign-in page fits a 375 px phone",
+      "status": "PASSED",
+      "detail": ""
+    },
+    {
+      "id": "D1",
+      "area": "Domain",
+      "check": "Default domain shows the full hostname from the server",
+      "status": "PASSED",
+      "detail": "✓ qa-sunrise-1105.schoolsarthi.com is available | suffix .schoolsarthi.com"
+    },
+    {
+      "id": "D2",
+      "area": "Domain",
+      "check": "Custom domain option shows the full default address too",
+      "status": "PASSED",
+      "detail": "main once they're verified; until then it's at qa-sunrise-1105.schoolsarthi.com."
+    },
+    {
+      "id": "D3",
+      "area": "Domain",
+      "check": "Updates live and flags invalid and taken addresses",
+      "status": "PASSED",
+      "detail": "invalid: \"Use at least 3 characters.\" | taken: \"This subdomain is already taken.\""
+    },
+    {
+      "id": "S1",
+      "area": "Session",
+      "check": "Sign in opens the School Admin panel",
+      "status": "PASSED",
+      "detail": "0.7 s to /school"
+    },
+    {
+      "id": "S2",
+      "area": "Session",
+      "check": "Refresh, new tab and browser restart stay signed in",
+      "status": "PASSED",
+      "detail": "cookie expires in 8 h"
+    },
+    {
+      "id": "F1",
+      "area": "Fees",
+      "check": "Fee pages describe the auto-assign rule",
+      "status": "PASSED",
+      "detail": ""
+    },
+    {
+      "id": "F2",
+      "area": "Fees",
+      "check": "Assign to whole class shows the server's counts",
+      "status": "PASSED",
+      "detail": "Assigned to 4 students. 26 students already had it."
+    },
+    {
+      "id": "A1",
+      "area": "Admission",
+      "check": "Admission form checks required fields",
+      "status": "PASSED",
+      "detail": "20 fields flagged, nothing sent"
+    },
+    {
+      "id": "S3",
+      "area": "Session",
+      "check": "Expired token goes to /login?expired=1&next=",
+      "status": "PASSED",
+      "detail": "?expired=1&next=%2Fschool%2Ffees%2Fstructures"
+    },
+    {
+      "id": "B1",
+      "area": "Branch",
+      "check": "Add, view, edit, enable/disable a branch (Super Admin)",
+      "status": "BLOCKED",
+      "detail": "branch screens not built; waiting on the owner's approval (API exists, 5fdc23f)"
+    },
+    {
+      "id": "B2",
+      "area": "Branch",
+      "check": "Branch admin assignment and branch switcher",
+      "status": "BLOCKED",
+      "detail": "branch screens not built; waiting on the owner's approval (API exists, 5fdc23f)"
+    },
+    {
+      "id": "B3",
+      "area": "Branch",
+      "check": "Branch-scoped admission and fees; Branch 1 unchanged after Branch 2 writes",
+      "status": "BLOCKED",
+      "detail": "branch screens not built; waiting on the owner's approval (API exists, 5fdc23f)"
+    },
+    {
+      "id": "C1",
+      "area": "Console",
+      "check": "No console errors on the pages visited",
+      "status": "PASSED",
+      "detail": ""
+    }
+  ],
+  "consoleErrors": []
+}

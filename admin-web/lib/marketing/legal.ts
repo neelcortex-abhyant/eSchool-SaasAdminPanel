@@ -12,7 +12,7 @@ export type LegalDoc = { title: string; intro: string; sections: LegalSection[] 
 export const TERMS: LegalDoc = {
   title: "Terms and Conditions",
   intro:
-    "These terms cover a school's use of SchoolSarthi, the school management platform, by the school and the people it invites (administrators, teachers, staff, students and parents).",
+    "These terms cover a school's use of InstituteEra, the school management platform, by the school and the people it invites (administrators, teachers, staff, students and parents).",
   sections: [
     {
       heading: "Accounts",
@@ -24,7 +24,7 @@ export const TERMS: LegalDoc = {
     {
       heading: "Using the platform",
       body: [
-        "Use SchoolSarthi only for running your school: admissions, academics, attendance, fees, communication and related work.",
+        "Use InstituteEra only for running your school: admissions, academics, attendance, fees, communication and related work.",
         "Don't try to reach another school's data, disrupt the service, or upload anything unlawful or harmful.",
       ],
     },
@@ -55,7 +55,7 @@ export const TERMS: LegalDoc = {
 
 export const PRIVACY: LegalDoc = {
   title: "Privacy Policy",
-  intro: "This policy explains what personal data SchoolSarthi handles for schools and how it is protected.",
+  intro: "This policy explains what personal data InstituteEra handles for schools and how it is protected.",
   sections: [
     {
       heading: "What we hold",

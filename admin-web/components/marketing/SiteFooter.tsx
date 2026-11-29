@@ -54,6 +54,7 @@ export default function SiteFooter() {
           <Link href="/privacy">Privacy Policy</Link>
           <Link href="/terms">Terms & Conditions</Link>
           <Link href="/refund-policy">Refund Policy</Link>
+          <Link href="/delete-account">Delete account</Link>
         </div>
       </div>
     </footer>

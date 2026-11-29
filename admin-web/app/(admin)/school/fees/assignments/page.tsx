@@ -11,7 +11,7 @@ import { useFormErrors, useOptions } from "@/components/ui/hooks";
 import { useToast } from "@/components/ui/Toasts";
 import { ConcessionForm, FEE_TABS, StudentPicker, rupees } from "@/components/ops/fees";
 import { OPS_LIVE_NOTE } from "@/components/ops/notes";
-import { feeAssignmentCopy } from "@/lib/ops/feeCopy";
+import { classAssignmentMessage, feeAssignmentCopy } from "@/lib/ops/feeCopy";
 import { isOpsLive } from "@/lib/ops/mode";
 import { TeachingPage } from "@/components/teaching/Frame";
 import { Chip } from "@/components/ui/Badge";
@@ -50,6 +50,7 @@ function AssignmentsBody() {
   const [editing, setEditing] = useState<Concession | "new" | null>(null);
   const [removing, setRemoving] = useState<{ kind: "assignment"; row: FeeAssignment } | { kind: "concession"; row: Concession } | null>(null);
   const [pending, setPending] = useState(false);
+  const [classAssigning, setClassAssigning] = useState<FeeStructure | null>(null);
   const byId = useMemo(() => new Map(structures.options.map((row) => [row.id, row])), [structures.options]);
   const copy = feeAssignmentCopy(isOpsLive("fees"));
 
@@ -88,9 +89,16 @@ function AssignmentsBody() {
       <section className="resource-card" aria-labelledby="extra-title">
         <div className="teach-detail-head">
           <h2 id="extra-title" className="teach-section-title">{copy.section}</h2>
-          <button className="btn-pill btn-pill-green" type="button" onClick={() => setAssigning(true)}>
-            {copy.button}
-          </button>
+          <div className="teach-detail-actions">
+            {copy.classButton && structureId && byId.get(structureId)?.class_id ? (
+              <button className="btn-pill" type="button" onClick={() => setClassAssigning(byId.get(structureId) ?? null)}>
+                {copy.classButton}
+              </button>
+            ) : null}
+            <button className="btn-pill btn-pill-green" type="button" onClick={() => setAssigning(true)}>
+              {copy.button}
+            </button>
+          </div>
         </div>
         <DataTable
           columns={assignmentColumns}
@@ -118,11 +126,9 @@ function AssignmentsBody() {
           emptyText="No concessions yet."
           actions={(row) => (
             <>
-              {isOpsLive("fees") ? null : (
-                <button className="link-btn" type="button" onClick={() => setEditing(row)}>
-                  Edit
-                </button>
-              )}
+              <button className="link-btn" type="button" onClick={() => setEditing(row)}>
+                Edit
+              </button>
               <button className="link-btn danger" type="button" onClick={() => setRemoving({ kind: "concession", row })}>
                 Remove
               </button>
@@ -155,6 +161,27 @@ function AssignmentsBody() {
             setEditing(null);
             toast("success", "Concession saved. The student's balance now reflects it.");
             void concessions.reload();
+          }}
+        />
+      ) : null}
+      {classAssigning ? (
+        <ConfirmDialog
+          title="Assign to the whole class?"
+          body={`${classAssigning.name} will be assigned to every enrolled student of ${classAssigning.class_name || "its class"} who doesn't have it yet. Students who already have it are skipped.`}
+          confirmLabel="Assign to class"
+          pending={pending}
+          onCancel={() => setClassAssigning(null)}
+          onConfirm={async () => {
+            setPending(true);
+            try {
+              toast("success", classAssignmentMessage(await feeService().assignClass(classAssigning.id)));
+              void assignments.reload();
+            } catch (caught) {
+              toast("error", errorMessage(caught, "Unable to assign the fees to the class."));
+            } finally {
+              setPending(false);
+              setClassAssigning(null);
+            }
           }}
         />
       ) : null}

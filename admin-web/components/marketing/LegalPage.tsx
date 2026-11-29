@@ -21,7 +21,7 @@ export function LegalPage({ doc, other, pending = false }: { doc: LegalDoc; othe
           </section>
         ))}
         <p className="legal-links">
-          <Link href={other.href}>{other.label}</Link> · <Link href="/#contact">Contact</Link> · <Link href="/register-school">Register your school</Link>
+          <Link href={other.href}>{other.label}</Link> · <Link href="/#contact">Contact</Link> · <Link href="/delete-account">Delete your account</Link> · <Link href="/register-school">Register your school</Link>
         </p>
       </article>
     </PublicShell>

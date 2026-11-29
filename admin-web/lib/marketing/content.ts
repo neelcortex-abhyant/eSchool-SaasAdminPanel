@@ -19,7 +19,7 @@ import {
 export type IconComp = ComponentType<SVGProps<SVGSVGElement>>;
 
 export const BRAND = {
-  name: "SchoolSarthi",
+  name: "InstituteEra",
   tagline: "SaaS Platform",
   description:
     "A modern school management platform for institutions that want academics, people, and operations in one place.",
@@ -67,7 +67,7 @@ export const SHOWCASE = [
     id: "ops",
     eyebrow: "Operations console",
     title: "A calm control center for every school day",
-    body: "From roster changes to fee follow-ups, SchoolSarthi keeps the work that matters within reach.",
+    body: "From roster changes to fee follow-ups, InstituteEra keeps the work that matters within reach.",
     bullets: ["Real-time operational overview", "Role-based navigation", "Secure signed-in sessions", "Mobile-friendly layouts"],
     image:
       "https://images.unsplash.com/photo-1553877522-43269d4ea809?auto=format&fit=crop&w=1200&q=80",
@@ -162,8 +162,8 @@ export const PLANS = [
 
 export const FAQS = [
   {
-    q: "What is SchoolSarthi?",
-    a: "SchoolSarthi is a school management SaaS console for academics, people, fees, and day-to-day operations.",
+    q: "What is InstituteEra?",
+    a: "InstituteEra is a school management SaaS console for academics, people, fees, and day-to-day operations.",
   },
   {
     q: "Can I manage multiple schools?",

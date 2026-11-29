@@ -2,8 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useDebounced } from "@/components/ui/hooks";
-import { checkAvailability } from "@/lib/domains/client";
-import { customDomainProblem, defaultSlug, displayRootDomain, rootDomain, schoolAddress, slugAlternatives } from "@/lib/domains/core";
+import { checkAvailability, knownBaseDomain } from "@/lib/domains/client";
+import { customDomainProblem, defaultSlug, displayRootDomain, rootDomain, slugAlternatives, slugProblem } from "@/lib/domains/core";
 import type { Availability } from "@/lib/domains/types";
 
 export type DomainDraft = {
@@ -57,7 +57,9 @@ export function DomainStep({
 }) {
   // The custom-domain check needs the platform root; text shown to people uses displayRootDomain().
   const root = rootDomain();
-  const shownRoot = displayRootDomain();
+  // The domain the server provisions: from its availability answer, else the configured one.
+  const shownRoot = check.result?.base_domain || knownBaseDomain() || displayRootDomain();
+  const schoolAddress = (prefix: string) => (shownRoot ? `${prefix}.${shownRoot}` : `${prefix}.(domain not configured)`);
   const suggested = defaultSlug(name);
   const slug = value.slugEdited ? value.slug : suggested;
   const debounced = useDebounced(slug, 400);
@@ -85,9 +87,15 @@ export function DomainStep({
 
   const customProblem = value.type === "custom" && (customTouched || errors.custom_domain) ? errors.custom_domain || customDomainProblem(value.custom_domain, root) : "";
   const takenHere = taken.includes(slug);
-  const slugError = (takenHere ? errors.slug || `${schoolAddress(slug)} is taken.` : errors.slug && !value.slugEdited ? errors.slug : "") || (check.state === "done" && check.result && !check.result.available ? check.result.problem : "");
+  // An answer counts only for the address it was given (typing waits 400 ms before checking).
+  const answered = check.state === "done" && check.result !== null && check.result.slug === slug;
+  const formatProblem = slug ? slugProblem(slug) : "";
+  const slugError =
+    (takenHere ? errors.slug || `${schoolAddress(slug)} is taken.` : errors.slug && !value.slugEdited ? errors.slug : "") ||
+    formatProblem ||
+    (answered && check.result && !check.result.available ? check.result.problem : "");
   const alternatives =
-    check.state === "done" && check.result && !check.result.available && check.result.suggestions.length
+    answered && check.result && !check.result.available && check.result.suggestions.length
       ? check.result.suggestions
       : takenHere
         ? slugAlternatives(slug, { name, city }, (candidate) => taken.includes(candidate))
@@ -128,21 +136,21 @@ export function DomainStep({
               aria-describedby="reg-subdomain-status"
               onChange={(event) => onChange({ ...value, slug: typedSlug(event.target.value), slugEdited: true })}
             />
-            {shownRoot ? <span className="domain-suffix">.{shownRoot}</span> : null}
+            <span className="domain-suffix">.{shownRoot || (check.state === "done" || check.state === "error" ? "(domain not configured)" : "…")}</span>
           </div>
           <div id="reg-subdomain-status" className="domain-status" aria-live="polite">
             {!slug ? (
               <span className="field-hint">The address is made from the school name.</span>
             ) : slugError ? (
               <span className="field-error">{slugError}</span>
-            ) : check.state === "checking" ? (
+            ) : check.state === "checking" || (check.state === "done" && !answered) ? (
               <span className="field-hint">Checking {schoolAddress(slug)}…</span>
             ) : check.state === "error" ? (
               <span className="field-error">{check.message} You can still submit; the server checks again.</span>
-            ) : check.state === "done" && check.result?.available && check.result.unchecked ? (
+            ) : answered && check.result?.available && check.result.unchecked ? (
               <span className="field-hint">{schoolAddress(slug)} — we'll confirm it's free when you submit.</span>
-            ) : check.state === "done" && check.result?.available ? (
-              <span className="domain-ok">✓ {schoolAddress(slug)} is available</span>
+            ) : answered && check.result?.available ? (
+              <span className="domain-ok">✓ {check.result.hostname || schoolAddress(slug)} is available</span>
             ) : null}
           </div>
           {alternatives.length ? (

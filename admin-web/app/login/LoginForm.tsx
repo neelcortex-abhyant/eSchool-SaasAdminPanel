@@ -1,10 +1,10 @@
 "use client";
 
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import LoginShowcase from "@/components/login/LoginShowcase";
-import { api, apiErrorMessage, setSession } from "@/lib/api";
+import { api, apiErrorMessage, setSession, warmUpServer } from "@/lib/api";
 
 type LoginResponse = {
   access_token?: string;
@@ -18,6 +18,19 @@ type LoginResponse = {
   };
   detail?: string;
 };
+
+/**
+ * What to show when sign-in fails. 401 is a wrong email or password; 403 carries the server's
+ * reason (school awaiting approval, suspended, not set up, no subscription, inactive account);
+ * 429 is too many attempts; status 0 is a timeout or no connection (the message says which).
+ */
+export function loginErrorMessage(status: number, data: unknown): string {
+  if (status === 401) return "Invalid email or password.";
+  if (status === 0) return apiErrorMessage(data, "Can't reach the server. Check your connection and try again.");
+  if (status === 422) return "Enter a valid email address and your password.";
+  if (status >= 500) return "The sign-in service had a problem. Please try again in a moment.";
+  return apiErrorMessage(data, "Sign-in failed. Please try again.");
+}
 
 export default function LoginForm() {
   const router = useRouter();
@@ -33,15 +46,21 @@ export default function LoginForm() {
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
   const [pending, setPending] = useState(false);
+  // State updates land after a re-render, so two quick submits could both see pending=false.
+  const inFlight = useRef(false);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     if (params.get("forgot") === "1") setMode("forgot");
     if (params.get("expired") === "1") setNotice("Your session has expired. Sign in again to continue.");
+    // Wake the server while the user types (a sleeping Render backend can take over a minute).
+    warmUpServer();
   }, []);
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
+    if (inFlight.current) return;
+    inFlight.current = true;
     setError("");
     setNotice("");
     setSuccess("");
@@ -51,26 +70,18 @@ export default function LoginForm() {
     try {
       const result = await api<LoginResponse>("/auth/login", {
         method: "POST",
-        body: JSON.stringify({ email, password }),
+        body: JSON.stringify({ email: email.trim(), password }),
+        timeoutMs: 45_000,
       });
 
       if (!result.ok || !result.data.access_token) {
-        if (result.status >= 500) {
-          setError(
-            apiErrorMessage(
-              result.data,
-              `Server error (${result.status}). If the API was asleep, wait ~30s and retry.`,
-            ),
-          );
-        } else {
-          setError(apiErrorMessage(result.data, "Invalid email or password."));
-        }
+        setError(loginErrorMessage(result.status, result.data));
         return;
       }
 
       signedIn = true;
       setSuccess("Signed in. Opening your panel.");
-      setSession(result.data.access_token);
+      setSession(result.data.access_token, result.data.expires_at);
       const next = new URLSearchParams(window.location.search).get("next");
       const destination = result.data.user?.role === "school_admin" ? "/school" : "/dashboard";
       // Only same-site paths: "//host" or "/\host" would leave the app.
@@ -80,7 +91,10 @@ export default function LoginForm() {
       const message = err instanceof Error ? err.message : String(err);
       setError(`Network error contacting login API. (${message})`);
     } finally {
-      if (!signedIn) setPending(false);
+      if (!signedIn) {
+        inFlight.current = false;
+        setPending(false);
+      }
     }
   }
 
@@ -289,6 +303,9 @@ export default function LoginForm() {
 
             <p className="login-signup">
               New user? <Link href="/register-school">Sign up</Link> to manage your school activities seamlessly!
+            </p>
+            <p className="login-signup">
+              Student or parent? <Link href="/student">Sign in to the student portal</Link>
             </p>
           </form>
           )}

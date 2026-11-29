@@ -1,7 +1,8 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SiteBeingSetUp } from "@/components/domains/SchoolLanding";
-import { checkAvailability, domainRequestFields } from "@/lib/domains/client";
+import { invalidateApiCache } from "@/lib/api";
+import { checkAvailability, domainRequestFields, knownBaseDomain } from "@/lib/domains/client";
 import { siteFromSchool, slugOf } from "@/lib/domains/school";
 
 afterEach(() => {
@@ -15,9 +16,20 @@ describe("registration domain fields (backend's live fields)", () => {
     expect(domainRequestFields({ type: "custom", slug: "green-valley", custom_domain: "portal.gv.edu" })).toEqual({ domain_type: "custom", domain: "portal.gv.edu" });
   });
 
-  it("only checks the format until the backend has an availability route", async () => {
-    await expect(checkAvailability("green-valley")).resolves.toMatchObject({ available: true, unchecked: true });
+  it("uses the server's availability answer, with the full hostname it will provision", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ slug: "green-valley", available: true, problem: null, suggestions: [], hostname: "green-valley.schoolsarthi.com", base_domain: "schoolsarthi.com" }), { status: 200, headers: { "Content-Type": "application/json" } })));
+    await expect(checkAvailability("green-valley")).resolves.toMatchObject({ available: true, hostname: "green-valley.schoolsarthi.com", base_domain: "schoolsarthi.com" });
+    expect(knownBaseDomain()).toBe("schoolsarthi.com");
+    // The format check still answers without asking the server.
     await expect(checkAvailability("www")).resolves.toMatchObject({ available: false });
+    vi.unstubAllGlobals();
+  });
+
+  it("falls back to checking on submit when the server has no availability route", async () => {
+    invalidateApiCache();
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ detail: "Not Found" }), { status: 404, headers: { "Content-Type": "application/json" } })));
+    await expect(checkAvailability("green-valley")).resolves.toMatchObject({ available: true, unchecked: true });
+    vi.unstubAllGlobals();
   });
 });
 

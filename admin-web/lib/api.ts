@@ -11,6 +11,18 @@ export const SESSION_COOKIE = "v1_session";
 /** Message for a request that never reached the server. */
 export const NETWORK_ERROR = "Can't reach the server. Check your connection and try again.";
 
+/** Message for a request the server didn't answer in time (Render can take over a minute to wake). */
+export const TIMEOUT_ERROR = "The server is taking too long to answer. It may be starting up; please try again in a few seconds.";
+
+/**
+ * How long a request may wait before the panel gives up and says so. Longer than a Render cold
+ * start (about 85 s); uploads have no limit. Sign-in passes a shorter one (see LoginForm).
+ */
+export const DEFAULT_TIMEOUT_MS = 90_000;
+
+/** Extra per-request options for api(). */
+export type ApiOptions = RequestInit & { timeoutMs?: number };
+
 /** Fired on window when the API refuses the saved token (see fetchApi). */
 export const SESSION_EXPIRED_EVENT = "v1:session-expired";
 
@@ -45,19 +57,40 @@ export function getAccessToken(): string | null {
   return window.localStorage.getItem(TOKEN_KEY);
 }
 
-export function setSession(accessToken: string): void {
+/** Max-Age for the session cookie: until the token's expiry, else 7 days (the backend's default). */
+export function sessionMaxAge(expiresAt?: string | null, now = Date.now()): number {
+  const until = expiresAt ? Date.parse(expiresAt) : NaN;
+  return Number.isFinite(until) ? Math.max(0, Math.floor((until - now) / 1000)) : 7 * 24 * 60 * 60;
+}
+
+export function setSession(accessToken: string, expiresAt?: string | null): void {
   window.localStorage.setItem(TOKEN_KEY, accessToken);
-  // Middleware cannot read localStorage; set a presence cookie for route guards.
-  document.cookie = `${SESSION_COOKIE}=1; Path=/; SameSite=Lax`;
+  // Middleware cannot read localStorage; set a presence cookie for route guards. It lasts as
+  // long as the token, so a refresh, a new tab or a browser restart stays signed in.
+  const secure = window.location.protocol === "https:" ? "; Secure" : "";
+  document.cookie = `${SESSION_COOKIE}=1; Path=/; Max-Age=${sessionMaxAge(expiresAt)}; SameSite=Lax${secure}`;
+}
+
+/**
+ * Starts waking the backend (Render sleeps when idle and can take over a minute to start), so
+ * it's ready by the time someone has typed their password. Fire-and-forget; errors are ignored.
+ */
+export function warmUpServer(): void {
+  if (typeof window === "undefined") return;
+  const base = resolveApiBase();
+  if (!/^https?:\/\//.test(base)) return;
+  const origin = base.replace(/\/api\/v1$/, "");
+  fetch(`${origin}/health/ready`, { method: "GET", mode: "no-cors", cache: "no-store" }).catch(() => undefined);
 }
 
 export function clearSession(): void {
   getCache.clear();
   window.localStorage.removeItem(TOKEN_KEY);
-  document.cookie = `${SESSION_COOKIE}=; Path=/; Max-Age=0; SameSite=Lax`;
+  const secure = window.location.protocol === "https:" ? "; Secure" : "";
+  document.cookie = `${SESSION_COOKIE}=; Path=/; Max-Age=0; SameSite=Lax${secure}`;
 }
 
-async function fetchApi<T>(url: string, options: RequestInit): Promise<ApiResult<T>> {
+async function fetchApi<T>(url: string, { timeoutMs = DEFAULT_TIMEOUT_MS, ...options }: ApiOptions): Promise<ApiResult<T>> {
   const headers = new Headers(options.headers || {});
 
   // FormData sets its own multipart Content-Type with the boundary.
@@ -70,18 +103,25 @@ async function fetchApi<T>(url: string, options: RequestInit): Promise<ApiResult
     headers.set("Authorization", `Bearer ${token}`);
   }
 
+  // Every request ends: a slow server (a cold start) is cut off with a clear message.
+  const controller = new AbortController();
+  const limit = options.body instanceof FormData ? 0 : timeoutMs;
+  const timer = limit > 0 ? setTimeout(() => controller.abort(), limit) : undefined;
   let response: Response;
   try {
     response = await fetch(url, {
       ...options,
+      signal: options.signal ?? controller.signal,
       // Bearer auth only — avoid credentialed CORS failures against Render from Netlify.
       credentials: "same-origin",
       headers,
     });
   } catch {
-    // Offline, DNS or CORS failure: answer like any other failed request (status 0) so pages
-    // show their error state instead of waiting forever on a promise that rejected.
-    return { ok: false, status: 0, data: { detail: NETWORK_ERROR } as T };
+    // Offline, DNS or CORS failure, or the timeout: answer like any other failed request
+    // (status 0) so pages show their error state instead of waiting forever.
+    return { ok: false, status: 0, data: { detail: controller.signal.aborted ? TIMEOUT_ERROR : NETWORK_ERROR } as T };
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 
   // A signed-in request refused with 401 means the token expired or was revoked; the shell
@@ -125,7 +165,7 @@ function copy<T>(result: ApiResult<T>): ApiResult<T> {
 
 export async function api<T = Record<string, unknown>>(
   path: string,
-  options: RequestInit = {},
+  options: ApiOptions = {},
 ): Promise<ApiResult<T>> {
   const method = (options.method || "GET").toUpperCase();
   if (method !== "GET" || options.body || typeof window === "undefined") {
@@ -143,7 +183,7 @@ export async function api<T = Record<string, unknown>>(
   return copy(result);
 }
 
-async function send<T>(path: string, options: RequestInit): Promise<ApiResult<T>> {
+async function send<T>(path: string, options: ApiOptions): Promise<ApiResult<T>> {
   const suffix = path.startsWith("/") ? path : `/${path}`;
   const base = resolveApiBase();
   const primary = await fetchApi<T>(`${base}${suffix}`, options);

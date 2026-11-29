@@ -43,11 +43,20 @@ export function localSite(slug: string): SchoolSite | null {
   return site ? cleanSite(site as unknown as Record<string, unknown>) : null;
 }
 
+let serverBaseDomain = "";
+
+/** The school base domain the server last reported (empty until an availability check answers). */
+export function knownBaseDomain(): string {
+  return serverBaseDomain;
+}
+
+function rememberBaseDomain(base: string) {
+  serverBaseDomain = base;
+}
+
 export async function checkAvailability(slug: string, context: { name?: string; city?: string } = {}): Promise<Availability> {
   const problem = slugProblem(slug);
   if (problem) return { slug, available: false, problem, suggestions: [] };
-  // No availability route on the backend yet: registration's unique check decides on submit.
-  if (domainsMode() === "pending") return { slug, available: true, problem: "", suggestions: [], unchecked: true };
   if (domainsMode() === "mock") {
     const available = !takenLocally(slug);
     return { slug, available, problem: available ? "" : `${schoolHost(slug)} is taken.`, suggestions: available ? [] : slugAlternatives(slug, context, takenLocally) };
@@ -55,9 +64,21 @@ export async function checkAvailability(slug: string, context: { name?: string; 
   const params = new URLSearchParams({ slug });
   if (context.name) params.set("name", context.name);
   if (context.city) params.set("city", context.city);
+  // GET /schools/subdomain-availability (public): availability plus the full hostname the server
+  // will provision and its base domain. Without the route, registration's unique check decides.
   const result = await api<Availability>(`/schools/subdomain-availability?${params}`);
+  if (result.status === 404 && domainsMode() === "pending") return { slug, available: true, problem: "", suggestions: [], unchecked: true };
   if (!result.ok) throw new Error(apiErrorMessage(result.data, "Unable to check the subdomain."));
-  return { slug, available: Boolean(result.data.available), problem: result.data.problem || "", suggestions: Array.isArray(result.data.suggestions) ? result.data.suggestions : [] };
+  const base = typeof result.data.base_domain === "string" ? result.data.base_domain.trim().toLowerCase() : "";
+  if (base) rememberBaseDomain(base);
+  return {
+    slug,
+    available: Boolean(result.data.available),
+    problem: result.data.problem || "",
+    suggestions: Array.isArray(result.data.suggestions) ? result.data.suggestions : [],
+    hostname: typeof result.data.hostname === "string" && result.data.hostname ? result.data.hostname : undefined,
+    base_domain: base || undefined,
+  };
 }
 
 /**

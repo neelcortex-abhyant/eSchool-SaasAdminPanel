@@ -5,7 +5,7 @@ import { IconBuilding, IconLogoMark } from "@/lib/icons";
 import { BRAND } from "@/lib/marketing/content";
 
 export const metadata: Metadata = {
-  title: "Register your school — SchoolSarthi",
+  title: "Register your school — InstituteEra",
   description: "Register your institution to get started with school management.",
 };
 

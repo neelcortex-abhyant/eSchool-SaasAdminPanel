@@ -76,3 +76,18 @@ describe("middleware sign-in guard", () => {
     }
   });
 });
+
+describe("student portal", () => {
+  it("leaves /delete-account open to everyone (Google Play links to it)", async () => {
+    const page = await run("https://instituteera.com/delete-account", "instituteera.com");
+    expect(page.headers.get("location")).toBeNull();
+  });
+
+  it("leaves /student open (it guards itself) but keeps the admin guard on /students", async () => {
+    const portal = await run("https://instituteera.com/student/home", "instituteera.com");
+    expect(portal.headers.get("location")).toBeNull();
+    const admin = await run("https://instituteera.com/students", "instituteera.com");
+    expect(admin.status).toBe(307);
+    expect(admin.headers.get("location")).toContain("/login?next=%2Fstudents");
+  });
+});

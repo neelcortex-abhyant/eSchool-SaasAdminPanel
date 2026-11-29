@@ -27,7 +27,17 @@ export type SchoolSite = {
 };
 
 /** unchecked: the format is fine but nothing could check whether it's free (the server decides on submit). */
-export type Availability = { slug: string; available: boolean; problem: string; suggestions: string[]; unchecked?: boolean };
+export type Availability = {
+  slug: string;
+  available: boolean;
+  problem: string;
+  suggestions: string[];
+  unchecked?: boolean;
+  /** The full address the server will provision, e.g. "greenvalley.instituteera.com". */
+  hostname?: string;
+  /** The server's school base domain (SCHOOL_BASE_DOMAIN). */
+  base_domain?: string;
+};
 
 export type DomainChoice = { type: "default"; slug: string } | { type: "custom"; custom_domain: string; slug: string };
 

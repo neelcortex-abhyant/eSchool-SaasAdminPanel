@@ -2,7 +2,7 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { api, clearSession, getMe, SESSION_EXPIRED_EVENT } from "@/lib/api";
+import { api, clearSession, getAccessToken, getMe, SESSION_EXPIRED_EVENT } from "@/lib/api";
 import { SCHOOL_ADMIN_NAV } from "@/lib/nav";
 import Sidebar from "@/components/layout/Sidebar";
 import TopHeader from "@/components/layout/TopHeader";
@@ -58,6 +58,9 @@ export default function AdminShell({ children }: { children: ReactNode }) {
       router.replace(`/login?expired=1&next=${encodeURIComponent(next)}`);
     }
     window.addEventListener(SESSION_EXPIRED_EVENT, onExpired);
+    // The sign-in cookie without a saved token (storage cleared, or another tab signed out):
+    // without this the middleware would keep sending /login back here.
+    if (!getAccessToken()) onExpired();
     return () => window.removeEventListener(SESSION_EXPIRED_EVENT, onExpired);
   }, [router]);
 

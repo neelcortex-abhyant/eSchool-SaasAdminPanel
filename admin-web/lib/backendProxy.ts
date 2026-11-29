@@ -5,10 +5,12 @@ import { NextRequest, NextResponse } from "next/server";
  * Used on Netlify where next.config rewrites to an external host are unreliable
  * and BACKEND_URL must be read at runtime (not only at build time).
  */
+const PROXY_TIMEOUT_MS = 25_000;
+
 export async function proxyToBackend(
   request: NextRequest,
   segments: string[],
-  apiPrefix: "/api/v1" | "/api/admin",
+  apiPrefix: "/api/v1" | "/api/admin" | "/api",
 ): Promise<NextResponse> {
   const backend = (
     process.env.BACKEND_URL ||
@@ -27,8 +29,14 @@ export async function proxyToBackend(
   if (authorization) headers.set("authorization", authorization);
   const cookie = request.headers.get("cookie");
   if (cookie) headers.set("cookie", cookie);
+  // The student/parent (mobile) API identifies the school by this header.
+  const schoolCode = request.headers.get("school-code");
+  if (schoolCode) headers.set("school-code", schoolCode);
   const accept = request.headers.get("accept");
   if (accept) headers.set("accept", accept);
+  // The visitor's address, so the backend limits sign-in attempts per person, not per proxy.
+  const forwarded = [request.headers.get("x-forwarded-for"), request.headers.get("x-nf-client-connection-ip")].filter(Boolean).join(", ");
+  if (forwarded) headers.set("x-forwarded-for", forwarded);
 
   const init: RequestInit = {
     method: request.method,
@@ -40,10 +48,17 @@ export async function proxyToBackend(
     init.body = await request.arrayBuffer();
   }
 
+  // Answer before the platform kills the function (Netlify allows about 26 s), so the browser
+  // never waits on a request that will never finish.
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), PROXY_TIMEOUT_MS);
   let upstream: Response;
   try {
-    upstream = await fetch(target, init);
+    upstream = await fetch(target, { ...init, signal: controller.signal });
   } catch (error) {
+    if (controller.signal.aborted) {
+      return NextResponse.json({ detail: "The server is starting up. Please try again in a few seconds." }, { status: 504 });
+    }
     const message = error instanceof Error ? error.message : String(error);
     return NextResponse.json(
       {
@@ -51,6 +66,8 @@ export async function proxyToBackend(
       },
       { status: 502 },
     );
+  } finally {
+    clearTimeout(timer);
   }
 
   const out = new Headers();

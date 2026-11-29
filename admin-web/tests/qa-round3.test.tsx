@@ -19,14 +19,12 @@ beforeEach(() => {
 });
 
 describe("Issue 1: fee assignment wording", () => {
-  it("tells one story on the server: fees apply only once assigned", () => {
+  it("tells one story on the server (updated for b18e11a: class structures auto-assign)", () => {
     const copy = feeAssignmentCopy(true);
     const all = Object.values(copy).join(" ");
-    expect(all).not.toMatch(/automatically|already apply|outside the student's class/i);
-    expect(copy.page).toMatch(/only after it's assigned/);
-    expect(copy.empty).toMatch(/owe nothing until a fee structure is assigned/);
+    expect(all).not.toMatch(/already apply|outside the student's class/i);
     expect(copy.dialogTitle).toBe("Assign a fee structure to a student");
-    expect(copy.dialogDescription).toMatch(/standard fees and for optional fees/);
+    expect(copy.dialogDescription).toMatch(/optional fees such as transport/);
   });
 });
 

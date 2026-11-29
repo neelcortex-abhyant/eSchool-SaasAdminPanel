@@ -87,7 +87,7 @@ export function FAQSection() {
     <section className="site-section" id="faq">
       <div className="site-section-head">
         <h2>Frequently asked questions</h2>
-        <p>Quick answers for operators evaluating SchoolSarthi.</p>
+        <p>Quick answers for operators evaluating InstituteEra.</p>
       </div>
       <div className="faq-list">
         {FAQS.map((item, index) => {

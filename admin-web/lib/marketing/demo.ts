@@ -38,8 +38,9 @@ export async function submitDemoRequest(input: DemoRequest): Promise<DemoOutcome
     }),
   });
   if (result.ok) return { state: "sent" };
-  // 404/405: the route isn't on the server yet.
-  if (result.status === 404 || result.status === 405) return { state: "unavailable" };
+  // 404/405: the route isn't on the server; 501/503: it is, but not set up yet (backend ae930c3
+  // answers 503 until its demo_requests table exists). Either way, offer email instead.
+  if ([404, 405, 501, 503].includes(result.status)) return { state: "unavailable" };
   return { state: "failed", message: apiErrorMessage(result.data, "Your request couldn't be sent. Please try again.") };
 }
 
@@ -56,5 +57,5 @@ export function demoMailto(to: string, input: DemoRequest): string {
   ]
     .filter(Boolean)
     .join("\n");
-  return `mailto:${to}?subject=${encodeURIComponent(`Demo request: ${input.school_name || "SchoolSarthi"}`)}&body=${encodeURIComponent(body)}`;
+  return `mailto:${to}?subject=${encodeURIComponent(`Demo request: ${input.school_name || "InstituteEra"}`)}&body=${encodeURIComponent(body)}`;
 }

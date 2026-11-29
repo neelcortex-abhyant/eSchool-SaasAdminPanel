@@ -4,7 +4,7 @@ import Link from "next/link";
 import { ChangeEvent, FormEvent, useState } from "react";
 import { DomainStep, EMPTY_DOMAIN, type DomainCheck, type DomainDraft } from "@/components/domains/DomainStep";
 import { api, apiErrorMessage } from "@/lib/api";
-import { domainRequestFields, saveSampleSite } from "@/lib/domains/client";
+import { domainRequestFields, knownBaseDomain, saveSampleSite } from "@/lib/domains/client";
 import { customDomainProblem, defaultSlug, displayRootDomain, rootDomain, schoolAddress, schoolSiteUrl, slugProblem } from "@/lib/domains/core";
 import { domainsMock, domainsMode } from "@/lib/domains/mode";
 import {
@@ -23,6 +23,8 @@ type RegistrationResult = {
   /** Returned once the server supports domains (see SCHOOL_DOMAINS_API_CONTRACT.md). */
   subdomain?: string;
   site_url?: string;
+  /** The full address the server provisioned, e.g. "greenvalley.instituteera.com". */
+  hostname?: string;
   domain_verification?: { txt_name: string; txt_value: string; cname_name: string; cname_target: string } | null;
 };
 
@@ -121,7 +123,7 @@ export default function RegisterSchoolForm() {
       if (result.status === 409 && /domain already in use|subdomain|address is taken/i.test(message)) {
         if (domain.type === "custom") setDomainErrors({ custom_domain: "Another school already uses this domain." });
         else {
-          setDomainErrors({ slug: `${schoolAddress(slug)} is taken.` });
+          setDomainErrors({ slug: `${knownBaseDomain() ? `${slug}.${knownBaseDomain()}` : schoolAddress(slug)} is taken.` });
           setTakenSlugs((list) => [...new Set([...list, slug])]);
         }
       } else if (/subdomain prefix|domain_type|^domain /i.test(message)) {
@@ -144,7 +146,8 @@ export default function RegisterSchoolForm() {
     }
     const here = typeof window === "undefined" ? undefined : { protocol: window.location.protocol, port: window.location.port };
     // The server's address first; without one, build it only from a configured platform domain.
-    const siteUrl = result.data.site_url || (displayRootDomain() ? schoolSiteUrl(finalSlug, displayRootDomain(), here) : "");
+    const base = knownBaseDomain() || displayRootDomain();
+    const siteUrl = result.data.site_url || (result.data.hostname ? `https://${result.data.hostname}` : base ? schoolSiteUrl(finalSlug, base, here) : "");
     setDone({ slug: finalSlug, siteUrl, previewUrl: domainsMock() ? `/site/${finalSlug}` : siteUrl, customDomain, dns });
   }
 

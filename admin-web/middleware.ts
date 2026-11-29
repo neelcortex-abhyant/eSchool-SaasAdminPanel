@@ -17,7 +17,11 @@ function isPublicPath(pathname: string): boolean {
     return true;
   }
   // Platform legal pages and the demo request form, open whether or not someone is signed in.
-  if (pathname === "/terms" || pathname === "/privacy" || pathname === "/refund-policy" || pathname === "/request-demo") {
+  if (pathname === "/terms" || pathname === "/privacy" || pathname === "/refund-policy" || pathname === "/request-demo" || pathname === "/delete-account") {
+    return true;
+  }
+  // Student and parent portal: it keeps its own session (lib/portal/api.ts) and guards itself.
+  if (pathname === "/student" || pathname.startsWith("/student/")) {
     return true;
   }
   // Public school websites (also reached through their own hosts, see schoolSite below).

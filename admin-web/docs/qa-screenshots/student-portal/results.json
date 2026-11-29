@@ -1,0 +1,145 @@
+{
+  "base": "http://localhost:3004",
+  "at": "2026-11-28T10:30:07.217Z",
+  "results": [
+    {
+      "id": "P1",
+      "check": "Portal pages signed out go to /student?next=",
+      "status": "PASSED",
+      "detail": "?next=%2Fstudent%2Ffees"
+    },
+    {
+      "id": "P2",
+      "check": "Form checks fields before sending",
+      "status": "PASSED",
+      "detail": "Enter your school code. | Enter your GR number or email. | Enter your password."
+    },
+    {
+      "id": "P3",
+      "check": "Wrong details show a plain error and re-enable Sign in",
+      "status": "PASSED",
+      "detail": "Wrong school code, GR number/email or password."
+    },
+    {
+      "id": "P4",
+      "check": "Sign-in page fits a 375 px phone",
+      "status": "PASSED",
+      "detail": ""
+    },
+    {
+      "id": "P5",
+      "check": "Staff login links to the student portal",
+      "status": "PASSED",
+      "detail": ""
+    },
+    {
+      "id": "S1",
+      "check": "Student signs in and lands on Home",
+      "status": "PASSED",
+      "detail": "0.3 s"
+    },
+    {
+      "id": "S2",
+      "check": "Student: attendance opens without an error",
+      "status": "PASSED",
+      "detail": "data"
+    },
+    {
+      "id": "S3",
+      "check": "Student: timetable opens without an error",
+      "status": "PASSED",
+      "detail": "coming soon"
+    },
+    {
+      "id": "S4",
+      "check": "Student: homework opens without an error",
+      "status": "PASSED",
+      "detail": "data"
+    },
+    {
+      "id": "S5",
+      "check": "Student: exams opens without an error",
+      "status": "PASSED",
+      "detail": "data"
+    },
+    {
+      "id": "S6",
+      "check": "Student: subjects opens without an error",
+      "status": "PASSED",
+      "detail": "data"
+    },
+    {
+      "id": "S7",
+      "check": "Student: announcements opens without an error",
+      "status": "PASSED",
+      "detail": "data"
+    },
+    {
+      "id": "S8",
+      "check": "Student: fees opens without an error",
+      "status": "PASSED",
+      "detail": "data"
+    },
+    {
+      "id": "S9",
+      "check": "Refresh, new tab and browser restart stay signed in",
+      "status": "PASSED",
+      "detail": ""
+    },
+    {
+      "id": "S10",
+      "check": "Phone width (375 px): fees and attendance fit",
+      "status": "PASSED",
+      "detail": ""
+    },
+    {
+      "id": "S11",
+      "check": "A refused token ends the session (back to sign-in, no loop)",
+      "status": "PASSED",
+      "detail": ""
+    },
+    {
+      "id": "S12",
+      "check": "Sign out returns to sign-in and protects the portal",
+      "status": "PASSED",
+      "detail": ""
+    },
+    {
+      "id": "R1",
+      "check": "Parent signs in and sees their child",
+      "status": "PASSED",
+      "detail": "Viewing Diya Patel · Class 5 · A"
+    },
+    {
+      "id": "R2",
+      "check": "Parent can switch child (when more than one)",
+      "status": "PASSED",
+      "detail": "now viewing Arjun Patel"
+    },
+    {
+      "id": "R3",
+      "check": "Parent: exams opens without an error",
+      "status": "PASSED",
+      "detail": "data"
+    },
+    {
+      "id": "R4",
+      "check": "Parent: fees opens without an error",
+      "status": "PASSED",
+      "detail": "coming soon"
+    },
+    {
+      "id": "R5",
+      "check": "Parent: homework opens without an error",
+      "status": "PASSED",
+      "detail": "coming soon"
+    },
+    {
+      "id": "C1",
+      "check": "No console errors",
+      "status": "PASSED",
+      "detail": ""
+    }
+  ],
+  "consoleErrors": []
+}

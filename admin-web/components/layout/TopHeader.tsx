@@ -221,7 +221,7 @@ export default function TopHeader({
             <span className="sidebar-logo" aria-hidden>
               <IconLogoMark width={18} height={18} />
             </span>
-            <span className="school-header-product">SchoolSarthi</span>
+            <span className="school-header-product">InstituteEra</span>
           </div>
         ) : null}
         <button

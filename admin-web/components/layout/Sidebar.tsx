@@ -79,7 +79,7 @@ export default function Sidebar({
           <IconLogoMark width={22} height={22} />
         </div>
         <div className="sidebar-brand-text">
-          <div className="sidebar-brand-name">SchoolSarthi</div>
+          <div className="sidebar-brand-name">InstituteEra</div>
           <div className="sidebar-brand-sub">{subtitle}</div>
         </div>
       </div>

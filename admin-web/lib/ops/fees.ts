@@ -43,6 +43,9 @@ import type {
 import { allPages, get, notAvailable, num, optNum, optStr, send, settleLimited, str, type Raw } from "@/lib/teaching/client";
 import { academicsService } from "@/lib/academics";
 
+/** The server's answer to assign-class: how many enrolled students, how many newly assigned. */
+export type ClassAssignment = { eligible_students: number; created: number; already_assigned: number };
+
 export interface FeeService {
   types(): Promise<FeeType[]>;
   saveType(input: FeeTypeInput, id?: number): Promise<FeeType>;
@@ -54,6 +57,8 @@ export interface FeeService {
   assignments(structureId?: number): Promise<FeeAssignment[]>;
   assign(structureId: number, studentId: number): Promise<FeeAssignment>;
   unassign(id: number): Promise<void>;
+  /** Assigns an active class structure to every enrolled student of its class; safe to repeat. */
+  assignClass(structureId: number): Promise<ClassAssignment>;
   concessions(structureId?: number): Promise<Concession[]>;
   saveConcession(input: ConcessionInput, id?: number): Promise<Concession>;
   removeConcession(id: number): Promise<void>;
@@ -358,6 +363,10 @@ export const liveFees: FeeService = {
     }
     await send("DELETE", `${F}/fee-assignments/${id}`, undefined, "Unable to remove the assignment.");
   },
+  async assignClass(structureId) {
+    const row = await send("POST", `${F}/fee-structures/${structureId}/assign-class`, undefined, "Unable to assign the fees to the class.");
+    return { eligible_students: num(row.eligible_students), created: num(row.created), already_assigned: num(row.already_assigned) };
+  },
   async concessions(structureId) {
     const [rows, structures] = await Promise.all([allPages(`${F}/fee-concessions`, {}, "Unable to load concessions."), liveStructures()]);
     const mine = rows.filter((row) => !structureId || num(row.structure_id) === structureId);
@@ -376,9 +385,15 @@ export const liveFees: FeeService = {
       .sort((a, b) => a.student_name.localeCompare(b.student_name));
   },
   async saveConcession(input, id) {
-    if (id) return notAvailable("The server can't edit a concession yet. Remove it and add it again.");
     const problems = concessionProblems(input);
     if (Object.keys(problems).length) invalid(problems);
+    if (id) {
+      // PATCH /fee-concessions/{id} (backend ae930c3) changes the kind, value and reason; the
+      // student and structure stay fixed (the form doesn't let them change).
+      const row = await send("PATCH", `${F}/fee-concessions/${id}`, { kind: input.kind, value: input.value, reason: input.reason.trim() }, "Unable to save the concession.");
+      const [student, structure] = await Promise.all([studentRef(num(row.student_id) || input.student_id), liveFees.getStructure(num(row.structure_id) || input.structure_id)]);
+      return { id, student_id: num(row.student_id) || input.student_id, student_name: student.student_name, structure_id: structure.id, structure_name: structure.name, kind: input.kind, value: input.value, reason: input.reason.trim() };
+    }
     const rows = await allPages(`${F}/fee-concessions`, {}, "Unable to load concessions.");
     if (rows.some((row) => num(row.student_id) === input.student_id && num(row.structure_id) === input.structure_id)) {
       conflict("This student already has a concession on this structure. Remove that one first.", "student_id");
@@ -743,6 +758,9 @@ export const mockFees: FeeService = {
     db.feeAssignments = db.feeAssignments.filter((item) => item.id !== id);
     opsSave();
     await later(null);
+  },
+  async assignClass() {
+    return notAvailable("In the sample data, class fee structures already apply to every student in the class.");
   },
   async concessions(structureId) {
     const db = opsDb();

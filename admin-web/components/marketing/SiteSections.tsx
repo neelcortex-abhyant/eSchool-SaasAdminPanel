@@ -53,7 +53,7 @@ export function ShowcaseSection() {
     <section className="site-section" id="product">
       <div className="site-section-head">
         <h2>Powerful tools. Simple experience.</h2>
-        <p>See how SchoolSarthi keeps school operations clear without overwhelming the team.</p>
+        <p>See how InstituteEra keeps school operations clear without overwhelming the team.</p>
       </div>
       <div className="showcase-stack">
         {SHOWCASE.map((block) => (
@@ -145,10 +145,10 @@ export function WhyChooseSection() {
     <section className="site-section why-section" id="about">
       <div className="why-grid">
         <div>
-          <p className="site-kicker">Why SchoolSarthi</p>
+          <p className="site-kicker">Why InstituteEra</p>
           <h2>Built to make school management simpler</h2>
           <p className="site-hero-copy">
-            SchoolSarthi is designed for long admin sessions: light surfaces, strong
+            InstituteEra is designed for long admin sessions: light surfaces, strong
             hierarchy, and green actions that make the next step obvious.
           </p>
           <Link href="/login" className="btn-pill btn-pill-green">

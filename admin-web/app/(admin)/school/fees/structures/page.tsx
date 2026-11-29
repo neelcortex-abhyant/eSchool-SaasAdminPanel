@@ -26,7 +26,7 @@ export default function FeeStructuresPage() {
     <TeachingPage
       module="fees"
       title="Fee structures"
-      description={isOpsLive("fees") ? "Fees per class and session, with installments. Assign a structure to each student who pays it." : "Fees per class and session, with installments. Students in the class are charged automatically."}
+      description={isOpsLive("fees") ? "Fees per class and session, with installments. An active structure is assigned to the class's enrolled students when it's added." : "Fees per class and session, with installments. Students in the class are charged automatically."}
       icon={<IconFees width={18} height={18} />}
       tabs={FEE_TABS}
       liveNote={OPS_LIVE_NOTE.fees}

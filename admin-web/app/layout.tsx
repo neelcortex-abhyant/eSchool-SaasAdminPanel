@@ -10,7 +10,7 @@ const inter = Inter({
 });
 
 export const metadata: Metadata = {
-  title: "SchoolSarthi",
+  title: "InstituteEra",
   description: "School management SaaS — marketing site and admin console",
 };
 

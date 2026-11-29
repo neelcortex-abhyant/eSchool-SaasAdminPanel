@@ -310,7 +310,7 @@ export function ConcessionForm({
       ) : (
         <StudentPicker id="cn-student" value={student} onPick={setStudent} error={errors.fieldErrors.student_id} />
       )}
-      <SelectField id="cn-structure" label="Fee structure" required placeholder="Choose a structure" value={structureId} onChange={setStructureId} options={structures.map((row) => ({ value: String(row.id), label: `${row.name} (${rupees(row.total)})` }))} error={errors.fieldErrors.structure_id} />
+      <SelectField id="cn-structure" label="Fee structure" required placeholder="Choose a structure" disabled={Boolean(concession)} value={structureId} onChange={setStructureId} options={structures.map((row) => ({ value: String(row.id), label: `${row.name} (${rupees(row.total)})` }))} error={errors.fieldErrors.structure_id} />
       <SelectField id="cn-kind" label="Type" required value={kind} onChange={(v) => setKind(v as ConcessionKind)} options={[{ value: "percent", label: "Percentage of the fees" }, { value: "amount", label: "Fixed amount (₹)" }]} />
       <TextField id="cn-value" label={kind === "percent" ? "Percentage" : "Amount (₹)"} type="number" min="0" required value={value} onChange={setValue} error={errors.fieldErrors.value} hint={worth ? `Worth ${rupees(worth)} on this structure.` : undefined} />
       <TextField id="cn-reason" label="Reason" required span maxLength={120} value={reason} onChange={setReason} error={errors.fieldErrors.reason} placeholder="Sibling discount, staff ward, scholarship…" />

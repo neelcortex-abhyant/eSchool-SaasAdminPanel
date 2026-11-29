@@ -15,8 +15,8 @@ export default function LoginShowcase() {
       <div className="login-showcase-shade" />
       <div className="login-showcase-content">
         <div className="login-showcase-brand">
-          <span>S</span>
-          SchoolSarthi
+          <span>I</span>
+          InstituteEra
         </div>
         <p className="login-showcase-badge">School portal</p>
         <h2>
