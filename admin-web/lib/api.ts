@@ -1,9 +1,11 @@
 /**
- * Client for FastAPI `/api/v1/*` (Neon slice on Render).
+ * Client for FastAPI `/api/v1/*` (Nitish's backend on HostDzire, shared Neon database).
  * Auth uses Bearer access tokens from localStorage — not legacy `/api/admin` cookies.
  */
 
-export const RENDER_V1_API = "https://eschool-backend-8322.onrender.com/api/v1";
+/** The backend (Nitish's FastAPI on HostDzire since 29 Nov 2026; it was on Render before). */
+export const BACKEND_ORIGIN = "https://api.instituteera.com";
+export const DEFAULT_V1_API = `${BACKEND_ORIGIN}/api/v1`;
 
 export const TOKEN_KEY = "v1_access_token";
 export const SESSION_COOKIE = "v1_session";
@@ -38,15 +40,15 @@ export type ApiResult<T> = {
 function resolveApiBase(): string {
   if (typeof window !== "undefined") {
     const host = window.location.hostname;
-    // Always hit Render from Netlify — never the broken same-origin function proxy.
+    // Always call the backend directly from Netlify — never the broken same-origin function proxy.
     if (host.endsWith("netlify.app") || host.endsWith("netlify.com")) {
-      return RENDER_V1_API;
+      return DEFAULT_V1_API;
     }
   }
   const fromEnv = (process.env.NEXT_PUBLIC_ADMIN_API_URL || "/api/v1").replace(/\/$/, "");
-  // If a stale Netlify build baked "/" relative or empty, prefer Render in production builds.
+  // A relative base keeps using the same-origin proxy (local `next start`).
   if (fromEnv === "/api/v1" && process.env.NODE_ENV === "production") {
-    // Local `next start` still wants relative proxy; only force Render on known hosts above.
+    // Local `next start` keeps the relative proxy; only Netlify hosts above call the backend directly.
     return fromEnv;
   }
   return fromEnv;
@@ -188,13 +190,13 @@ async function send<T>(path: string, options: ApiOptions): Promise<ApiResult<T>>
   const base = resolveApiBase();
   const primary = await fetchApi<T>(`${base}${suffix}`, options);
 
-  // If same-origin Netlify proxy fails, retry once against Render.
+  // If the same-origin proxy fails, retry once against the backend directly.
   if (
     primary.status >= 500 &&
-    base !== RENDER_V1_API &&
+    base !== DEFAULT_V1_API &&
     typeof window !== "undefined"
   ) {
-    return fetchApi<T>(`${RENDER_V1_API}${suffix}`, options);
+    return fetchApi<T>(`${DEFAULT_V1_API}${suffix}`, options);
   }
 
   return primary;

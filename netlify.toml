@@ -5,9 +5,9 @@
 
 [build.environment]
   NODE_VERSION = "20"
-  NEXT_PUBLIC_ADMIN_API_URL = "https://eschool-backend-8322.onrender.com/api/v1"
-  NEXT_PUBLIC_BACKEND_URL = "https://eschool-backend-8322.onrender.com"
-  BACKEND_URL = "https://eschool-backend-8322.onrender.com"
+  NEXT_PUBLIC_ADMIN_API_URL = "https://api.instituteera.com/api/v1"
+  NEXT_PUBLIC_BACKEND_URL = "https://api.instituteera.com"
+  BACKEND_URL = "https://api.instituteera.com"
   # Academic structure and module pages use the backend API (see admin-web/README.md).
   NEXT_PUBLIC_ACADEMICS_API_MODE = "live"
   # Students and parents use the backend's /school-admin/academics routes (the pages hide what

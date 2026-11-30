@@ -4,7 +4,7 @@ export async function GET() {
   const backend = (
     process.env.BACKEND_URL ||
     process.env.NEXT_PUBLIC_BACKEND_URL ||
-    "https://eschool-backend-8322.onrender.com"
+    "https://api.instituteera.com"
   ).replace(/\/$/, "");
   try {
     const upstream = await fetch(`${backend}/api/get-languages`, { next: { revalidate: 3600 } });

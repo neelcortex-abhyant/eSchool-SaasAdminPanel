@@ -17,7 +17,7 @@
 
 export const PORTAL_SESSION_KEY = "v1_portal_session";
 export const PORTAL_EXPIRED_EVENT = "portal:session-expired";
-export const RENDER_ROOT = "https://eschool-backend-8322.onrender.com";
+export const BACKEND_ROOT = "https://api.instituteera.com";
 export const LOGIN_TIMEOUT_MS = 45_000;
 export const REQUEST_TIMEOUT_MS = 60_000;
 
@@ -71,14 +71,14 @@ export type PortalResult<T> = { ok: true; data: T } | { ok: false; comingSoon: b
 
 /**
  * The mobile API base. NEXT_PUBLIC_PORTAL_API_URL is the full base (e.g. "/api/mobile", the
- * same-origin proxy, for hosts Render doesn't allow such as localhost); otherwise the backend's
- * /api directly (Render allows instituteera.com and *.netlify.app).
+ * same-origin proxy, for hosts the backend's CORS doesn't allow, such as localhost); otherwise the backend's
+ * /api directly (its CORS allows instituteera.com and *.netlify.app).
  */
 export function portalApiRoot(): string {
   const base = (process.env.NEXT_PUBLIC_PORTAL_API_URL || "").trim().replace(/\/$/, "");
   if (base) return base;
   const root = (process.env.NEXT_PUBLIC_BACKEND_URL || "").trim().replace(/\/$/, "");
-  return `${root || RENDER_ROOT}/api`;
+  return `${root || BACKEND_ROOT}/api`;
 }
 
 // ---------- session ----------

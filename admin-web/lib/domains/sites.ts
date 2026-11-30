@@ -12,7 +12,7 @@ import type { DomainStatus, SchoolSite } from "@/lib/domains/types";
 export const SAMPLE_SITES = seed.sites as SchoolSite[];
 
 function backendBase(): string {
-  return (process.env.BACKEND_URL || process.env.NEXT_PUBLIC_BACKEND_URL || "https://eschool-backend-8322.onrender.com").replace(/\/$/, "");
+  return (process.env.BACKEND_URL || process.env.NEXT_PUBLIC_BACKEND_URL || "https://api.instituteera.com").replace(/\/$/, "");
 }
 
 const COLOR = /^#[0-9a-f]{6}$/i;
