@@ -131,6 +131,38 @@ async def api_error_handler(_request: Request, exc: ApiError):
     return JSONResponse(content=exc.payload)
 
 
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(request: Request, exc: Exception):
+    """Catch-all: return JSON 500 with the real error so admin panel can display it.
+
+    Logs the full traceback server-side. Response includes exception type/message and
+    request_id so failed admissions (and other 500s) are diagnosable without grepping
+    container logs first.
+    """
+    request_id = getattr(request.state, "request_id", None) or request.headers.get("X-Request-ID")
+    logger.exception(
+        "unhandled_error request_id=%s method=%s path=%s error_type=%s",
+        request_id or "-",
+        request.method,
+        request.url.path,
+        type(exc).__name__,
+    )
+    headers = {"X-Request-ID": request_id} if request_id else None
+    return JSONResponse(
+        status_code=500,
+        content={
+            "error": True,
+            "message": str(exc) or type(exc).__name__,
+            "code": 500,
+            "type": type(exc).__name__,
+            "request_id": request_id,
+            "path": request.url.path,
+            "method": request.method,
+        },
+        headers=headers,
+    )
+
+
 @app.middleware("http")
 async def request_context(request: Request, call_next):
     request_id = request.headers.get("X-Request-ID") or str(uuid.uuid4())

@@ -125,3 +125,27 @@ def test_openapi_still_includes_registered_v1_and_legacy_prefixes(client: TestCl
     assert any(p.startswith("/api/v1/super-admin") for p in paths)
     # Legacy stacks remain registered.
     assert any(p.startswith("/api/") for p in paths)
+
+
+def test_unhandled_exception_returns_json_500_with_message():
+    """Catch-all handler must surface the real error for the admin panel."""
+
+    @app.get("/__test_unhandled_boom__")
+    def _boom():
+        raise RuntimeError("admission boom detail")
+
+    try:
+        with TestClient(app, raise_server_exceptions=False) as tc:
+            response = tc.get("/__test_unhandled_boom__", headers={"X-Request-ID": "test-req-1"})
+        assert response.status_code == 500
+        body = response.json()
+        assert body["error"] is True
+        assert body["code"] == 500
+        assert body["type"] == "RuntimeError"
+        assert "admission boom detail" in body["message"]
+        assert body["path"] == "/__test_unhandled_boom__"
+        assert response.headers.get("X-Request-ID") == "test-req-1"
+    finally:
+        app.router.routes = [
+            r for r in app.router.routes if getattr(r, "path", None) != "/__test_unhandled_boom__"
+        ]

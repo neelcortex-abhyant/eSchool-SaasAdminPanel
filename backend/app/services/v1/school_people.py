@@ -624,12 +624,22 @@ def _link_guardian_row(
     if primary and not is_first:
         _clear_primary_flags(db, student.id)
 
+    # Neon migration 0046 made student_guardians.branch_id NOT NULL.
+    # Copy from the student row (set during create/update); never leave null.
+    guardian_branch_id = getattr(student, "branch_id", None)
+    if guardian_branch_id is None:
+        raise AcademicError(
+            422,
+            "Student branch_id is required before linking a guardian",
+        )
+
     row = StudentGuardian(
         school_id=school_id,
         student_id=student.id,
         guardian_user_id=parent.id,
         relationship_type=relationship,
         is_primary=1 if primary or is_first else 0,
+        branch_id=int(guardian_branch_id),
         created_at=_now(),
         updated_at=_now(),
     )
@@ -819,6 +829,11 @@ def create_student(
     )
     if resolved_branch is None:
         resolved_branch = getattr(cs, "branch_id", None)
+    if resolved_branch is None:
+        # student_guardians.branch_id is NOT NULL — never admit without a branch.
+        from app.services.v1.school_branches import ensure_default_branch
+
+        resolved_branch = int(ensure_default_branch(db, school_id).id)
 
     raw_adm = body.get("admission_no")
     if raw_adm is None or not str(raw_adm).strip():
