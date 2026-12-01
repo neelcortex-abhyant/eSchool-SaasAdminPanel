@@ -19,6 +19,7 @@ _TYPED_JSON_WRITES = {
     ("POST", "/api/v1/school-admin/students/promote"),
     ("POST", "/api/v1/school-admin/students/{student_id}/transfer"),
     ("POST", "/api/v1/school-admin/students/{student_id}/reset-password"),
+    ("POST", "/api/v1/school-admin/parents/{parent_id}/reset-password"),
     ("POST", "/api/v1/school-admin/students/{student_id}/electives"),
     ("POST", "/api/v1/school-admin/semesters"),
     ("POST", "/api/v1/school-admin/streams"),

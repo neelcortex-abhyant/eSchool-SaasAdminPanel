@@ -343,6 +343,14 @@ class ParentUpdateBody(BaseModel):
     status: int | None = Field(default=None, ge=0, le=1)
 
 
+class ParentResetPasswordBody(BaseModel):
+    """School admin sets a new parent/guardian portal password."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    password: str = Field(..., min_length=8, max_length=128)
+
+
 class TimetableEntryCreateBody(BaseModel):
     """Create a class timetable period. school_id is never accepted."""
 
@@ -1112,6 +1120,24 @@ def update_people_parent_status(
 ) -> dict:
     return _run(
         lambda: people_svc.update_parent_status(db, _school_id(auth), parent_id, body.status)
+    )
+
+
+@router.post(
+    "/parents/{parent_id}/reset-password",
+    responses=core_out.json_response(core_out.ParentPasswordResetOut),
+)
+def reset_people_parent_password(
+    parent_id: int,
+    body: ParentResetPasswordBody,
+    auth: Annotated[AuthContext, Depends(require_students)],
+    db: Annotated[Session, Depends(central_db)],
+) -> dict:
+    """School admin resets a parent/guardian portal password (min 8 characters)."""
+    return _run(
+        lambda: people_svc.reset_parent_password(
+            db, _school_id(auth), parent_id, _write_body(body)
+        )
     )
 
 

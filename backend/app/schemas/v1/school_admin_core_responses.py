@@ -22,6 +22,7 @@ __all__ = [
     "TeacherOut",
     "StaffOut",
     "ParentOut",
+    "ParentPasswordResetOut",
     "TimetableEntryOut",
     "TeacherAssignmentOut",
     "HomeworkAttachmentOut",
@@ -171,6 +172,12 @@ class ParentOut(_Out):
     current_address: str | None = None
     occupation: str | None = None
     children: list[Any] = Field(default_factory=list)
+
+
+class ParentPasswordResetOut(_Out):
+    parent_id: int
+    user_id: int
+    reset: bool = True
 
 
 class TimetableEntryOut(_Out):

@@ -1348,6 +1348,23 @@ def update_parent_status(db: Session, school_id: int, parent_id: int, status: in
     return _parent_profile(db, school_id, parent)
 
 
+def reset_parent_password(db: Session, school_id: int, parent_id: int, body: dict) -> dict:
+    """School-admin sets a new parent/guardian portal password (min 8 chars).
+
+    Mirrors ``reset_student_password``. Revokes active legacy/mobile tokens so the
+    old password cannot keep an open parent-app session.
+    """
+    parent = _owned_parent(db, school_id, parent_id)
+    password = str(body.get("password") or "").strip()
+    if len(password) < 8:
+        raise AcademicError(422, "password must be at least 8 characters")
+    parent.password = hash_password(password)
+    parent.updated_at = _now()
+    revoke_legacy_user_tokens(db, parent.id)
+    _commit(db)
+    return {"parent_id": parent.id, "user_id": parent.id, "reset": True}
+
+
 def resolve_student_owner_user_id(
     db: Session, school_id: int, student_id: int, *, branch_id: int | None = None
 ) -> int:
