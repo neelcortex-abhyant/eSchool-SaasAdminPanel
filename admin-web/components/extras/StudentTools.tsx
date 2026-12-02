@@ -1,5 +1,6 @@
 "use client";
 
+import { NewPasswordFields, newPasswordProblems, passwordsReady } from "@/components/ui/NewPassword";
 import { useCallback, useMemo, useState } from "react";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { DataTable, type Column } from "@/components/ui/DataTable";
@@ -222,12 +223,16 @@ function ResetBody() {
   const toast = useToast();
   const [student, setStudent] = useState<StudentRow | null>(null);
   const [password, setPassword] = useState("");
+  const [confirm, setConfirm] = useState("");
   const [saving, setSaving] = useState(false);
   const errors = useFormErrors();
+  const ready = Boolean(student) && passwordsReady(password, confirm);
   async function submit() {
     const invalid: Record<string, string> = {};
     if (!student) invalid.student = "Choose the student.";
-    if (password.length < 8) invalid.password = "Use at least 8 characters.";
+    const problems = newPasswordProblems(password, confirm);
+    if (problems.password) invalid.password = problems.password;
+    if (problems.confirm) invalid.confirm = problems.confirm;
     if (Object.keys(invalid).length) {
       errors.setFieldErrors(invalid);
       return;
@@ -238,6 +243,7 @@ function ResetBody() {
       await create(`/students/${(student as StudentRow).id}/reset-password`, { password });
       toast("success", `Password changed for ${(student as StudentRow).name}. Share it with them privately.`);
       setPassword("");
+      setConfirm("");
       setStudent(null);
     } catch (caught) {
       errors.fromError(caught, "Unable to reset the password.");
@@ -256,9 +262,23 @@ function ResetBody() {
     >
       {errors.formError ? <div className="alert alert-danger field-span">{errors.formError}</div> : null}
       <StudentSearch id="rp-student" label="Student" required value={student} onChange={setStudent} error={errors.fieldErrors.student} />
-      <TextField id="rp-password" label="New password" type="password" required autoComplete="new-password" value={password} onChange={setPassword} error={errors.fieldErrors.password} hint="At least 8 characters." />
+      <NewPasswordFields
+        id="rp-password"
+        password={password}
+        confirm={confirm}
+        onPasswordChange={(v) => {
+          setPassword(v);
+          errors.clearField("password");
+        }}
+        onConfirmChange={(v) => {
+          setConfirm(v);
+          errors.clearField("confirm");
+        }}
+        passwordError={errors.fieldErrors.password}
+        confirmError={errors.fieldErrors.confirm}
+      />
       <div className="field-span">
-        <button className="btn-pill btn-pill-green ops-inline-btn" type="submit" disabled={saving}>
+        <button className="btn-pill btn-pill-green ops-inline-btn" type="submit" disabled={saving || !ready}>
           {saving ? "Saving…" : "Reset password"}
         </button>
       </div>

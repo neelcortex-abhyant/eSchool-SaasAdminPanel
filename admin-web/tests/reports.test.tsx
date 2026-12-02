@@ -150,7 +150,8 @@ describe("reports dashboard", () => {
     render(<ReportsDashboard />);
     await screen.findByText("Leave by type");
     const before = urls.length;
-    fireEvent.change(screen.getByLabelText("From"), { target: { value: "2026-12-01" } });
+    // A start date after the default end date (today), whatever today is.
+    fireEvent.change(screen.getByLabelText("From"), { target: { value: `${new Date().getFullYear() + 1}-01-01` } });
     expect(await screen.findByText("The start date is after the end date.")).toBeTruthy();
     await waitFor(() => expect(urls.length).toBe(before));
   });

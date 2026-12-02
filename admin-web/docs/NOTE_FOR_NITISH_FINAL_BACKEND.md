@@ -59,3 +59,55 @@ differ from ours; **please keep the current `/school-admin/...` paths**, since t
 | 8 | **Student `user_id`**: it's in `StudentOut` now. Please keep it in list items too; leave and messaging rely on it. | P2 |
 | 9 | **`admin-web` was deleted on `main`** twice (`b1258e9`, `ce89003`). Netlify builds from `admin-web`, so please pull before pushing, and don't delete it. | P0 process |
 | 10 | Leave PATCH now refuses status changes (good). The panel uses `/leaves/{id}/approve|reject|cancel`; that fix is ready but not yet pushed by Vishal. | — |
+
+---
+
+## Student sign-in with the admission number (requested by the owner, 1 Dec 2026)
+
+**Today** `POST /api/student/login` (`app/services/mobile_auth.py::login_student`) matches the `gr_number` field against `users.email` only.
+- The apps label that field "GR Number", and schools hand out the admission number.
+- A student admitted without an email gets a private placeholder email (`_placeholder_student_email`), so that student **cannot sign in at all**.
+
+**Change wanted:** match the identifier against the student's **admission number first, then the email**, within the school. Nothing else changes: same route, same form fields, same response.
+
+```python
+# app/services/mobile_auth.py
+from sqlalchemy import func, select
+
+def login_student(central, school_db, school, gr_number, password, fcm_id):
+    identifier = (gr_number or "").strip()
+    student = school_db.scalar(
+        select(Student).where(
+            Student.school_id == school.id,
+            Student.deleted_at.is_(None),
+            func.lower(Student.admission_no) == identifier.lower(),
+        )
+    )
+    user = school_db.get(User, student.user_id) if student is not None else None
+    if user is None:  # fall back to the email, as today
+        user = school_db.scalar(
+            select(User).where(func.lower(User.email) == identifier.lower(), User.school_id == school.id)
+        )
+        student = None if user is None else school_db.scalar(
+            select(Student).where(
+                Student.user_id == user.id,
+                Student.school_id == school.id,
+                Student.deleted_at.is_(None),
+            )
+        )
+    # ...the rest unchanged: password check, deleted/session-year/status checks, token, resource
+```
+
+**Notes:**
+- Admission numbers are unique per school (`_assert_admission_no_unique`), so the lookup is unambiguous within `school.id`.
+- **Tests:**
+  - log in with the admission number;
+  - log in with the email (as today);
+  - an admission number from another school is refused;
+  - a deleted student is refused.
+- **Same file, small:** `app/api/mobile.py` rejects school codes that aren't `isalnum()`, but the admin side allows `-` and `_` (`_normalize_code`). Please accept `[A-Za-z0-9_-]` there, or stop allowing them in codes.
+- **Frontend:** once this is deployed, the admin panel switches its wording with one flag (`STUDENT_LOGIN_BY_ADMISSION_NO` in `components/school/appSignIn.tsx`), so the student profile and admission message then show "school code + admission number". The portal field already says "GR number or email". The app's field is already "GR Number". No app rebuild is needed.
+
+## Parent password (still open)
+
+There is no route to set a parent's password (only `POST /school-admin/students/{id}/reset-password` for students). Please add `POST /school-admin/parents/{id}/reset-password` with the same body, `{password}`, min 8. The panel will add a "Reset password" action on the Parents page.

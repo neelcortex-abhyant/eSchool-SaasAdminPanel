@@ -3,6 +3,7 @@
 import { FormEvent, useState } from "react";
 import Link from "next/link";
 import { api, apiErrorMessage } from "@/lib/api";
+import { NewPasswordFields, PasswordInput, passwordsReady } from "@/components/ui/NewPassword";
 
 export default function ChangePasswordPage() {
   const [currentPassword, setCurrentPassword] = useState("");
@@ -24,7 +25,7 @@ export default function ChangePasswordPage() {
       return;
     }
     if (newPassword !== confirmPassword) {
-      setError("New password and confirmation must match.");
+      setError("Passwords do not match.");
       return;
     }
     if (newPassword === currentPassword) {
@@ -58,42 +59,16 @@ export default function ChangePasswordPage() {
       <form className="panel-card profile-form" style={{ maxWidth: 520 }} onSubmit={onSubmit}>
         {error ? <div className="alert alert-danger" role="alert">{error}</div> : null}
         {notice ? <div className="alert alert-success">{notice}</div> : null}
-        <div className="form-field">
-          <label htmlFor="current-password">Current password *</label>
-          <input
-            id="current-password"
-            type="password"
-            autoComplete="current-password"
-            value={currentPassword}
-            onChange={(event) => setCurrentPassword(event.target.value)}
-            required
-          />
-        </div>
-        <div className="form-field">
-          <label htmlFor="new-password">New password *</label>
-          <input
-            id="new-password"
-            type="password"
-            autoComplete="new-password"
-            value={newPassword}
-            onChange={(event) => setNewPassword(event.target.value)}
-            minLength={8}
-            required
-          />
-        </div>
-        <div className="form-field">
-          <label htmlFor="confirm-password">Confirm password *</label>
-          <input
-            id="confirm-password"
-            type="password"
-            autoComplete="new-password"
-            value={confirmPassword}
-            onChange={(event) => setConfirmPassword(event.target.value)}
-            minLength={8}
-            required
-          />
-        </div>
-        <button className="profile-submit" type="submit" disabled={saving}>
+        <PasswordInput id="current-password" label="Current password" value={currentPassword} onChange={setCurrentPassword} />
+        <NewPasswordFields
+          id="new-password"
+          password={newPassword}
+          confirm={confirmPassword}
+          onPasswordChange={setNewPassword}
+          onConfirmChange={setConfirmPassword}
+          passwordError={newPassword && newPassword === currentPassword ? "Choose a different password from your current one." : undefined}
+        />
+        <button className="profile-submit" type="submit" disabled={saving || !currentPassword || !passwordsReady(newPassword, confirmPassword) || newPassword === currentPassword}>
           {saving ? "Saving…" : "Change password"}
         </button>
         <p className="school-empty-note">

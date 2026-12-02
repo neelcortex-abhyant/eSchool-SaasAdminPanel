@@ -11,6 +11,8 @@ export type SchoolFormValues = {
   admin_first_name: string;
   admin_last_name: string;
   admin_password: string;
+  /** Confirmation of admin_password; never sent to the server. */
+  admin_password_confirm: string;
 };
 
 export const EMPTY_SCHOOL_FORM: SchoolFormValues = {
@@ -26,6 +28,7 @@ export const EMPTY_SCHOOL_FORM: SchoolFormValues = {
   admin_first_name: "",
   admin_last_name: "",
   admin_password: "",
+  admin_password_confirm: "",
 };
 
 export type SchoolFieldErrors = Partial<Record<keyof SchoolFormValues, string>>;
@@ -74,6 +77,8 @@ export function validateSchool(values: SchoolFormValues, mode: "create" | "edit"
     else if (last.length > 128) errors.admin_last_name = "Last name must be 128 characters or fewer.";
     if (values.admin_password.length < 8) errors.admin_password = "Admin password must be at least 8 characters.";
     else if (values.admin_password.length > 128) errors.admin_password = "Admin password must be 128 characters or fewer.";
+    if (!values.admin_password_confirm) errors.admin_password_confirm = "Type the password again.";
+    else if (values.admin_password_confirm !== values.admin_password) errors.admin_password_confirm = "Passwords do not match.";
   }
 
   return errors;

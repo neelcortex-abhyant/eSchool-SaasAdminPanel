@@ -36,8 +36,12 @@ function ResetPasswordForm() {
     event.preventDefault();
     setError("");
     setSuccess("");
+    if (password.length < 8) {
+      setError("Use at least 8 characters.");
+      return;
+    }
     if (password !== confirm) {
-      setError("New password and confirmation must match.");
+      setError("Passwords do not match.");
       return;
     }
     setPending(true);
@@ -140,11 +144,21 @@ function ResetPasswordForm() {
                     minLength={8}
                     required
                     disabled={pending || Boolean(success)}
+                    aria-invalid={confirm !== "" && confirm !== password}
                   />
                 </div>
+                {confirm !== "" && confirm !== password ? (
+                  <p className="field-error" role="alert">
+                    Passwords do not match.
+                  </p>
+                ) : confirm !== "" && password.length >= 8 ? (
+                  <p className="field-hint password-match">✓ Passwords match</p>
+                ) : (
+                  <p className="field-hint">At least 8 characters, typed twice.</p>
+                )}
               </div>
 
-              <button className="login-submit" type="submit" disabled={pending || Boolean(success)}>
+              <button className="login-submit" type="submit" disabled={pending || Boolean(success) || password.length < 8 || password !== confirm}>
                 {pending ? <span className="login-spinner" aria-hidden /> : null}
                 {success ? "Password updated" : pending ? "Updating…" : "Update password"}
               </button>

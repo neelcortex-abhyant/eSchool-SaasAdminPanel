@@ -6,6 +6,7 @@ import { apiErrorMessage } from "@/lib/api";
 import { loadSchools, schoolStatusLabel, setSchoolStatus, type SchoolRecord } from "@/lib/school";
 import { PageHeading } from "@/components/ui/PageHeading";
 import { IconBuilding } from "@/lib/icons";
+import { CopyText } from "@/components/ui/CopyText";
 
 const PAGE_SIZE = 20;
 
@@ -201,7 +202,7 @@ export default function SchoolsPage() {
                     return (
                       <tr key={school.id}>
                         <td data-label="Name">{school.name || "—"}</td>
-                        <td data-label="Code" className="mono">{school.code || "—"}</td>
+                        <td data-label="Code"><CopyText value={school.code} label={`${school.name || "school"} code`} /></td>
                         <td data-label="Contact">{contactLabel(school)}</td>
                         <td data-label="Status">
                           <span className={`status-badge ${active ? "paid" : "pending"}`}>

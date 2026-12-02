@@ -8,6 +8,7 @@ import { useFormErrors } from "@/components/ui/hooks";
 import { classLabel, sectionLabel, sessionLabel, useClassesFor, useSectionsFor, useSessions } from "@/components/people/academicOptions";
 import { DocumentPicker, PhotoPicker, StoredDocuments, type PendingDocument } from "@/components/people/Files";
 import { PasswordField } from "@/components/people/PasswordField";
+import { newPasswordProblems } from "@/components/ui/NewPassword";
 import { ParentSearch, useDuplicateParent } from "@/components/people/Pickers";
 import { FormSection } from "@/components/people/Profile";
 import { GENDERS, peopleSupport, RELATIONSHIPS, type Gender, type GuardianChoice, type Parent, type Relationship, type StoredFile, type Student, type StudentInput } from "@/lib/people";
@@ -45,8 +46,9 @@ type GuardianState = {
   last_name: string;
   email: string;
   mobile: string;
-  /** Sign-in password for a new parent (live backend only). */
+  /** Sign-in password for a new parent (live backend only), and its confirmation. */
   password: string;
+  password_confirm: string;
 };
 
 function initialValues(student: Student | null): Values {
@@ -93,7 +95,7 @@ export function StudentForm({
 }) {
   const formRef = useRef<HTMLFormElement>(null);
   const [values, setValues] = useState<Values>(() => initialValues(student));
-  const [guardian, setGuardian] = useState<GuardianState>({ mode: "existing", parent: null, relationship: "", first_name: "", last_name: "", email: "", mobile: "", password: "" });
+  const [guardian, setGuardian] = useState<GuardianState>({ mode: "existing", parent: null, relationship: "", first_name: "", last_name: "", email: "", mobile: "", password: "", password_confirm: "" });
   const [photo, setPhoto] = useState<File | null>(null);
   const [documents, setDocuments] = useState<PendingDocument[]>([]);
   const [saving, setSaving] = useState(false);
@@ -161,7 +163,11 @@ export function StudentForm({
         required(invalid, "guardian.last_name", guardian.last_name, "Enter the parent's last name.");
         email(invalid, "guardian.email", guardian.email, true);
         phone(invalid, "guardian.mobile", guardian.mobile, true);
-        if (support.password && guardian.password.length < 8) invalid["guardian.password"] = "Enter a password of at least 8 characters, or use Generate.";
+        if (support.password) {
+          const problems = newPasswordProblems(guardian.password, guardian.password_confirm);
+          if (problems.password) invalid["guardian.password"] = "Enter a password of at least 8 characters, or use Generate.";
+          if (problems.confirm) invalid["guardian.password_confirm"] = problems.confirm;
+        }
       }
     }
     return invalid;
@@ -361,7 +367,10 @@ export function StudentForm({
                   label="Parent sign-in password"
                   value={guardian.password}
                   onChange={(v) => setGuardianField("password", v)}
+                  confirm={guardian.password_confirm}
+                  onConfirmChange={(v) => setGuardianField("password_confirm", v)}
                   error={fe["guardian.password"]}
+                  confirmError={fe["guardian.password_confirm"]}
                   hint="At least 8 characters. Copy it and give it to the parent; they sign in to the parent app with their email and this password."
                 />
               ) : null}

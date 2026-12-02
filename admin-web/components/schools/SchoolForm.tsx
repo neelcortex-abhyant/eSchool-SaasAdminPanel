@@ -1,5 +1,6 @@
 "use client";
 
+import { NewPasswordFields } from "@/components/ui/NewPassword";
 import { ChangeEvent, FormEvent, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { apiErrorMessage, getAccessToken } from "@/lib/api";
@@ -201,15 +202,17 @@ export function SchoolForm({
               maxLength={128}
               onChange={(value) => setField("admin_last_name", value)}
             />
-            <Field
+            <NewPasswordFields
+              id="school-admin-password"
               label="Admin password"
-              required
-              type="password"
-              value={values.admin_password}
-              error={fieldErrors.admin_password}
-              maxLength={128}
-              autoComplete="new-password"
-              onChange={(value) => setField("admin_password", value)}
+              password={values.admin_password}
+              confirm={values.admin_password_confirm}
+              onPasswordChange={(value) => setField("admin_password", value)}
+              onConfirmChange={(value) => setField("admin_password_confirm", value)}
+              passwordError={fieldErrors.admin_password}
+              confirmError={fieldErrors.admin_password_confirm}
+              hint="At least 8 characters. Share it with the school admin privately."
+              generate
             />
           </>
         ) : null}

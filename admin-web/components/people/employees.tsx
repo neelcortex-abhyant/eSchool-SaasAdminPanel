@@ -16,6 +16,7 @@ import { useToast } from "@/components/ui/Toasts";
 import { useDebounced, useFormErrors, useOptions, usePagedList } from "@/components/ui/hooks";
 import { DocumentPicker, PhotoPicker, StoredDocuments, uploadFiles, type PendingDocument } from "@/components/people/Files";
 import { PasswordField } from "@/components/people/PasswordField";
+import { newPasswordProblems } from "@/components/ui/NewPassword";
 import { PeoplePage, flashMessage, routeId } from "@/components/people/PeoplePage";
 import { Avatar, FormSection, InfoCard, ProfileHeader, ProfileSkeleton, useRecord } from "@/components/people/Profile";
 import { StatusAction } from "@/components/people/StatusAction";
@@ -246,6 +247,7 @@ type FormValues = {
   joining_date: string;
   employment_type: EmploymentType | "";
   password: string;
+  password_confirm: string;
   current_address: string;
   active: boolean;
 };
@@ -265,6 +267,7 @@ function initialValues(employee: Employee | null): FormValues {
     joining_date: employee?.joining_date ?? todayIso(),
     employment_type: employee?.employment_type ?? "",
     password: "",
+    password_confirm: "",
     current_address: employee?.current_address ?? "",
     active: employee ? employee.status === 1 : true,
   };
@@ -306,7 +309,11 @@ export function EmployeeForm({
     const invalid: Errors = {};
     // The live backend allows employees without an ID, so only the sample data requires one on edit.
     if (employee && support.details && !support.password) required(invalid, "employee_code", values.employee_code, "Enter the employee ID.");
-    if (!employee && support.password && values.password.length < 8) invalid.password = "Enter a password of at least 8 characters.";
+    if (!employee && support.password) {
+      const problems = newPasswordProblems(values.password, values.password_confirm);
+      if (problems.password) invalid.password = "Enter a password of at least 8 characters.";
+      if (problems.confirm) invalid.password_confirm = problems.confirm;
+    }
     required(invalid, "first_name", values.first_name, "Enter the first name.");
     required(invalid, "last_name", values.last_name, "Enter the last name.");
     email(invalid, "email", values.email, true);
@@ -396,7 +403,10 @@ export function EmployeeForm({
             label="Sign-in password"
             value={values.password}
             onChange={(v) => set("password", v)}
+            confirm={values.password_confirm}
+            onConfirmChange={(v) => set("password_confirm", v)}
             error={fe.password}
+            confirmError={fe.password_confirm}
             hint={`At least 8 characters. Copy it and give it to the ${copy.singular}; they sign in with their email and this password.`}
           />
         ) : null}

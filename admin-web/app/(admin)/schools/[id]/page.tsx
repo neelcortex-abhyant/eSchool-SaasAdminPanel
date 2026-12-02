@@ -5,6 +5,7 @@ import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useState } from "react";
 import { apiErrorMessage } from "@/lib/api";
 import { PaymentHistory } from "@/components/payments/PaymentHistory";
+import { CopyText } from "@/components/ui/CopyText";
 import { SchoolBilling } from "@/components/schools/SchoolBilling";
 import { deleteSchool, loadSchool, loadSchoolAdmins, schoolStatusLabel, setSchoolStatus, type SchoolAdmin, type SchoolRecord } from "@/lib/school";
 
@@ -117,7 +118,7 @@ export default function SchoolProfilePage() {
               <div>
                 <h1>{text(school.name)}</h1>
                 <div className="school-profile-meta">
-                  <span className="mono">{text(school.code)}</span>
+                  <CopyText value={school.code} label="School code" />
                   <span className={`status-badge ${school.deleted_at ? "failed" : school.status === 1 ? "paid" : "pending"}`}>
                     {school.deleted_at ? "Deleted" : schoolStatusLabel(school.status, school.installed)}
                   </span>

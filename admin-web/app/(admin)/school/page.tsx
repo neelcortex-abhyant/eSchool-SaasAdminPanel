@@ -7,6 +7,8 @@ import { api, apiErrorMessage } from "@/lib/api";
 import { readWorkspace, writeWorkspace } from "@/lib/workspace";
 import { IconClasses, IconExam, IconFees, IconHome, IconUsers } from "@/lib/icons";
 import type { SchoolRecord } from "@/lib/school";
+import { CopyText } from "@/components/ui/CopyText";
+import { STUDENT_LOGIN_BY_ADMISSION_NO } from "@/components/school/appSignIn";
 
 type SchoolAdminMe = {
   id?: string;
@@ -79,6 +81,19 @@ export default function SchoolAdminPage() {
       {!loading && notFound ? (
         <section className="panel-card">
           <div className="empty-state">No school is assigned to this account.</div>
+        </section>
+      ) : null}
+
+      {!loading && school ? (
+        <section className="panel-card school-code-card" aria-label="School code">
+          <div>
+            <h2>School code</h2>
+            <p className="muted">
+              Students, parents and staff type this code to sign in to the InstituteEra apps and instituteera.com/student
+              {STUDENT_LOGIN_BY_ADMISSION_NO ? " (students then use their admission number)." : "."}
+            </p>
+          </div>
+          <CopyText value={school.code} className="school-code-big" />
         </section>
       ) : null}
 

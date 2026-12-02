@@ -6,11 +6,13 @@ import { PeoplePage, flashMessage } from "@/components/people/PeoplePage";
 import { StudentForm } from "@/components/people/StudentForm";
 import { peopleService, type StudentCreateInput } from "@/lib/people";
 import { IconUsers } from "@/lib/icons";
+import { STUDENT_LOGIN_BY_ADMISSION_NO, useSchoolCode } from "@/components/school/appSignIn";
 
 const service = peopleService("students");
 
 export default function AdmitStudentPage() {
   const router = useRouter();
+  const schoolCode = useSchoolCode();
   return (
     <PeoplePage
       module="students"
@@ -28,7 +30,10 @@ export default function AdmitStudentPage() {
           if (failures.length) {
             flashMessage(`${student.name} was admitted (${student.admission_no}), but some files didn't upload. ${failures.join(" ")} Upload them again from Edit.`, "error");
           } else {
-            flashMessage(`${student.name} was admitted with admission number ${student.admission_no}.`);
+            flashMessage(
+              `${student.name} was admitted with admission number ${student.admission_no}.` +
+                (schoolCode ? ` App sign-in: school code ${schoolCode}${STUDENT_LOGIN_BY_ADMISSION_NO ? ` and admission number ${student.admission_no}` : ""}; set a password under Students → Reset password.` : ""),
+            );
           }
           router.push(`/school/students/${student.id}`);
         }}

@@ -53,6 +53,7 @@ export default function EditSchoolPage() {
       admin_first_name: "",
       admin_last_name: "",
       admin_password: "",
+      admin_password_confirm: "",
     });
     setLoading(false);
   }, [params.id]);

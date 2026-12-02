@@ -1,5 +1,6 @@
 "use client";
 
+import { CopyText } from "@/components/ui/CopyText";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -30,6 +31,7 @@ export default function TopHeader({
   user,
   onToggleSidebar,
   schoolName,
+  schoolCode,
 }: {
   user: HeaderUser | null;
   onToggleSidebar: () => void;
@@ -234,6 +236,9 @@ export default function TopHeader({
         </button>
         {schoolHeader ? (
           <span className="school-header-name">{schoolName || "Your school"}</span>
+        ) : null}
+        {schoolHeader && schoolCode ? (
+          <CopyText value={schoolCode} label="Code" className="school-header-code" />
         ) : null}
       </div>
 

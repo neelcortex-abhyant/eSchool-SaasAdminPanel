@@ -11,6 +11,7 @@ import { InfoCard, ProfileHeader, ProfileSkeleton, useRecord } from "@/component
 import { StatusAction } from "@/components/people/StatusAction";
 import { formatDate, GENDERS, peopleService, peopleSupport } from "@/lib/people";
 import { IconUsers } from "@/lib/icons";
+import { StudentSignInDetails, useSchoolCode } from "@/components/school/appSignIn";
 
 const service = peopleService("students");
 const support = peopleSupport("students");
@@ -27,6 +28,7 @@ export default function StudentProfilePage() {
 function StudentProfile({ id }: { id: number }) {
   const loader = useCallback(() => service.getStudent(id), [id]);
   const { record: student, setRecord, loading, error, reload } = useRecord(loader);
+  const schoolCode = useSchoolCode();
 
   if (error) return <ErrorAlert error={error} onRetry={() => void reload()} />;
   if (loading && !student) return <ProfileSkeleton />;
@@ -83,6 +85,9 @@ function StudentProfile({ id }: { id: number }) {
           ]}
         />
       </div>
+      <InfoCard title="App sign-in">
+        <StudentSignInDetails schoolCode={schoolCode} admissionNo={student.admission_no} email={student.email} />
+      </InfoCard>
       <GuardianManager student={student} onChange={setRecord} editable={false} manageHref={support.guardianLinks ? `/school/students/${student.id}/edit` : undefined} />
       {support.files ? (
         <InfoCard title="Documents" action={<Link className="link-btn" href={`/school/students/${student.id}/edit`}>Upload</Link>}>

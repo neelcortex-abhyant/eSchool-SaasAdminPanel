@@ -6,6 +6,7 @@ import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { SelectField, StatusToggle, TextAreaField, TextField } from "@/components/ui/Fields";
 import { useFormErrors } from "@/components/ui/hooks";
 import { PasswordField } from "@/components/people/PasswordField";
+import { newPasswordProblems } from "@/components/ui/NewPassword";
 import { StudentSearch, useDuplicateParent } from "@/components/people/Pickers";
 import { FormSection } from "@/components/people/Profile";
 import { peopleSupport, RELATIONSHIPS, type Parent, type ParentCreateInput, type ParentInput, type Relationship, type StudentRow } from "@/lib/people";
@@ -35,6 +36,7 @@ export function ParentForm({
   const [emailValue, setEmail] = useState(parent?.email ?? "");
   const [mobile, setMobile] = useState(parent?.mobile ?? "");
   const [password, setPassword] = useState("");
+  const [passwordConfirm, setPasswordConfirm] = useState("");
   const [occupation, setOccupation] = useState(parent?.occupation ?? "");
   const [address, setAddress] = useState(parent?.current_address ?? "");
   const [active, setActive] = useState(parent ? parent.status === 1 : true);
@@ -51,7 +53,11 @@ export function ParentForm({
     required(invalid, "last_name", lastName, "Enter the last name.");
     email(invalid, "email", emailValue, true);
     phone(invalid, "mobile", mobile, true);
-    if (!parent && support.password && password.length < 8) invalid.password = "Enter a password of at least 8 characters, or use Generate.";
+    if (!parent && support.password) {
+      const problems = newPasswordProblems(password, passwordConfirm);
+      if (problems.password) invalid.password = "Enter a password of at least 8 characters, or use Generate.";
+      if (problems.confirm) invalid.password_confirm = problems.confirm;
+    }
     if (support.guardianLinks && links.some((link) => !link.relationship)) invalid.students = "Choose the relationship for each linked student.";
     return invalid;
   }
@@ -122,7 +128,13 @@ export function ParentForm({
               setPassword(v);
               errors.clearField("password");
             }}
+            confirm={passwordConfirm}
+            onConfirmChange={(v) => {
+              setPasswordConfirm(v);
+              errors.clearField("password_confirm");
+            }}
             error={fe.password}
+            confirmError={fe.password_confirm}
             hint="At least 8 characters. Copy it and give it to the parent; they sign in to the parent app with their email and this password."
           />
         ) : null}
