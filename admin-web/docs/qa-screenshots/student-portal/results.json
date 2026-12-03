@@ -1,6 +1,6 @@
 {
   "base": "http://localhost:3004",
-  "at": "2026-12-03T08:57:40.610Z",
+  "at": "2026-12-03T09:18:22.147Z",
   "results": [
     {
       "id": "P1",
@@ -36,7 +36,7 @@
       "id": "S1",
       "check": "Student signs in and lands on Home",
       "status": "PASSED",
-      "detail": "0.3 s"
+      "detail": "0.4 s"
     },
     {
       "id": "S2",
@@ -83,6 +83,30 @@
     {
       "id": "S9",
       "check": "Student: fees opens without an error",
+      "status": "PASSED",
+      "detail": "data"
+    },
+    {
+      "id": "S10",
+      "check": "Student: teachers opens without an error",
+      "status": "PASSED",
+      "detail": "data"
+    },
+    {
+      "id": "S11",
+      "check": "Student: holidays opens without an error",
+      "status": "PASSED",
+      "detail": "data"
+    },
+    {
+      "id": "S12",
+      "check": "Student: guardian opens without an error",
+      "status": "PASSED",
+      "detail": "data"
+    },
+    {
+      "id": "S13",
+      "check": "Student: notifications opens without an error",
       "status": "PASSED",
       "detail": "data"
     },
@@ -143,6 +167,18 @@
     {
       "id": "R6",
       "check": "Parent: fees opens without an error",
+      "status": "PASSED",
+      "detail": "data"
+    },
+    {
+      "id": "R7",
+      "check": "Parent: teachers opens without an error",
+      "status": "PASSED",
+      "detail": "data"
+    },
+    {
+      "id": "R8",
+      "check": "Parent: holidays opens without an error",
       "status": "PASSED",
       "detail": "data"
     },

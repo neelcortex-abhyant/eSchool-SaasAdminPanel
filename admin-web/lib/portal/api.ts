@@ -423,3 +423,22 @@ export type ExamMarks = {
   exam_date?: string | null;
   result?: { total_max_marks?: number | null; total_obtained?: number | null; percentage?: number | null; passed?: boolean | null } | null;
 };
+
+export type Holiday = { id: number; title: string; date?: string | null; end_date?: string | null; description?: string | null };
+export type PortalNotification = { id: number; title: string; message?: string | null; created_at?: string | null };
+export type SubjectTeacher = { id: number; teacher?: { full_name?: string | null; first_name?: string | null; last_name?: string | null; email?: string | null; mobile?: string | null } | null; subject?: { name?: string | null; name_with_type?: string | null } | null };
+export type Guardian = { id: number; first_name?: string | null; last_name?: string | null; email?: string | null; mobile?: string | null; occupation?: string | null };
+
+/** The /teachers route takes the student's own profile id, or the parent's child id. */
+export function teachersQuery(session: PortalSession): Record<string, number | null> {
+  const student = currentStudent(session);
+  return session.role === "parent" ? { child_id: student?.id ?? null } : { student_id: student?.id ?? null };
+}
+
+/** Days of a month laid out Monday-first for a calendar grid: null for the blanks before day 1. */
+export function monthGrid(year: number, month: number): (number | null)[] {
+  const first = new Date(year, month - 1, 1).getDay(); // 0 = Sunday
+  const lead = (first + 6) % 7;
+  const days = new Date(year, month, 0).getDate();
+  return [...Array.from({ length: lead }, () => null), ...Array.from({ length: days }, (_, i) => i + 1)];
+}

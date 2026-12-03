@@ -23,6 +23,12 @@ import {
   type PortalResult,
   type SubjectBundle,
   type ExamMarks,
+  type Guardian,
+  type Holiday,
+  type PortalNotification,
+  type SubjectTeacher,
+  monthGrid,
+  teachersQuery,
   type LaravelAssignment,
   type LaravelFee,
   type TimetableSlot,
@@ -65,7 +71,7 @@ function Section({ title, description, children }: { title: string; description?
   return (
     <section className="resource-card portal-section">
       <div className="portal-section-head">
-        <h1>{title}</h1>
+        <h2>{title}</h2>
         {description ? <p className="muted">{description}</p> : null}
       </div>
       {children}
@@ -104,27 +110,104 @@ export function HomeSection() {
   const session = usePortalSession();
   const student = currentStudent(session);
   const now = new Date();
-  const attendance = usePortalData(() => portalGet<AttendanceBundle>(rolePath(session, "attendance"), { ...childQuery(session), month: now.getMonth() + 1, year: now.getFullYear() }), [session.role, student?.id]);
+  const [year, month] = [now.getFullYear(), now.getMonth() + 1];
+  const attendance = usePortalData(() => portalGet<AttendanceBundle>(rolePath(session, "attendance"), { ...childQuery(session), month, year }), [session.role, student?.id]);
+  const today = now.toLocaleDateString("en-US", { weekday: "long" });
+  const timetable = usePortalData(() => portalGet<TimetableSlot[]>(rolePath(session, "timetable"), { ...childQuery(session), day: today }), [session.role, student?.id]);
   const announcements = usePortalData(() => portalGet<AnnouncementPage>(rolePath(session, "announcements"), childQuery(session)), [session.role, student?.id]);
   const summary = attendance.state === "ok" ? attendanceSummary(attendance.data.attendance) : null;
+  const byDay = new Map<number, number>();
+  if (attendance.state === "ok") for (const row of attendance.data.attendance) if (row.date) byDay.set(Number(row.date.slice(8, 10)), Number(row.type));
   return (
-    <>
-      <Section title={`Hello, ${session.role === "parent" ? personName(session.parent) : student?.first_name || "there"}`} description={session.role === "parent" ? `Here's how ${personName(student)} is doing.` : "Here's your day at a glance."}>
-        <div className="portal-stats">
-          <Stat label="Class" value={classLabel(student) || "—"} />
-          <Stat label="GR number" value={student?.admission_no || "—"} />
-          <Stat label="Attendance this month" value={summary?.percent === null || !summary ? "—" : `${summary.percent}%`} tone={summary?.percent !== null && summary && summary.percent < 75 ? "amber" : undefined} />
+    <div className="portal-dashboard">
+      <section className="portal-banner" aria-label="Profile">
+        <div className="portal-banner-avatar" aria-hidden>
+          {personName(student).slice(0, 1)}
         </div>
-      </Section>
-      <Section title="Latest announcements">
+        <div className="portal-banner-text">
+          <p className="portal-banner-hello">{session.role === "parent" ? `Hello, ${personName(session.parent)}` : `Welcome back, ${student?.first_name || "there"}!`}</p>
+          <h2>{personName(student)}</h2>
+          <p>
+            {[classLabel(student), student?.admission_no ? `GR ${student.admission_no}` : "", student?.roll_number ? `Roll ${student.roll_number}` : ""].filter(Boolean).join(" · ")}
+          </p>
+        </div>
+        <div className="portal-banner-stat">
+          <strong>{summary?.percent === null || !summary ? "—" : `${summary.percent}%`}</strong>
+          <span>attendance this month</span>
+        </div>
+      </section>
+
+      <div className="portal-dash-grid">
+        <section className="resource-card portal-section" aria-label="Attendance calendar">
+          <div className="portal-section-head portal-head-row">
+            <h2>Attendance</h2>
+            <span className="muted">{now.toLocaleDateString("en-IN", { month: "long", year: "numeric" })}</span>
+          </div>
+          <Loaded load={attendance} what="Attendance">
+            {() => (
+              <>
+                <div className="portal-calendar" role="grid" aria-label="This month's attendance">
+                  {["M", "T", "W", "T", "F", "S", "S"].map((d, i) => (
+                    <span key={`h${i}`} className="portal-cal-head" aria-hidden>
+                      {d}
+                    </span>
+                  ))}
+                  {monthGrid(year, month).map((day, i) => {
+                    const mark = day ? byDay.get(day) : undefined;
+                    const cls = mark === 1 ? " is-present" : mark === 0 ? " is-absent" : day === now.getDate() ? " is-today" : "";
+                    return (
+                      <span key={i} className={`portal-cal-day${cls}`} aria-label={day ? `${day}${mark === 1 ? " present" : mark === 0 ? " absent" : ""}` : undefined}>
+                        {day ?? ""}
+                      </span>
+                    );
+                  })}
+                </div>
+                <p className="portal-cal-legend">
+                  <span className="dot is-present" /> Present {summary?.present ?? 0} <span className="dot is-absent" /> Absent {summary?.absent ?? 0}
+                </p>
+              </>
+            )}
+          </Loaded>
+        </section>
+
+        <section className="resource-card portal-section" aria-label="Today's classes">
+          <div className="portal-section-head portal-head-row">
+            <h2>Today&apos;s classes</h2>
+            <span className="muted">{today}</span>
+          </div>
+          <Loaded load={timetable} what="The class timetable" empty={(rows) => !rows?.length}>
+            {(rows) => (
+              <ul className="portal-list">
+                {[...rows].sort((a, b) => a.start_time.localeCompare(b.start_time)).map((slot) => (
+                  <li key={slot.id}>
+                    <span>
+                      {clockTime(slot.start_time)} – {clockTime(slot.end_time)}
+                    </span>
+                    <strong>{slot.subject?.name || slot.note || "Break"}</strong>
+                    <span className="muted">{[slot.teacher_first_name, slot.teacher_last_name].filter(Boolean).join(" ")}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Loaded>
+          <Link className="link-btn" href="/student/timetable">
+            Full timetable →
+          </Link>
+        </section>
+      </div>
+
+      <section className="resource-card portal-section" aria-label="Latest notices">
+        <div className="portal-section-head portal-head-row">
+          <h2>Latest notices</h2>
+          <Link className="link-btn" href="/student/announcements">
+            All notices →
+          </Link>
+        </div>
         <Loaded load={announcements} what="Announcements" empty={(page) => !page.data?.length}>
-          {(page) => <AnnouncementList items={page.data.slice(0, 3)} />}
+          {(page) => <AnnouncementList items={page.data.slice(0, 4)} />}
         </Loaded>
-        <Link className="link-btn" href="/student/announcements">
-          All announcements →
-        </Link>
-      </Section>
-    </>
+      </section>
+    </div>
   );
 }
 
@@ -465,6 +548,123 @@ export function ResultsSection() {
           </ul>
         )}
       </Loaded>
+    </Section>
+  );
+}
+
+// ---------- Teachers, holidays, guardian, notifications ----------
+
+export function TeachersSection() {
+  const session = usePortalSession();
+  const student = currentStudent(session);
+  const load = usePortalData(() => portalGet<SubjectTeacher[]>("/teachers", teachersQuery(session)), [session.role, student?.id]);
+  return (
+    <Section title="Teachers" description="Who teaches each subject in this class.">
+      <Loaded load={load} what="Teachers" empty={(rows) => !rows?.length}>
+        {(rows) => (
+          <ul className="portal-cards portal-cards-grid">
+            {rows.map((row) => {
+              const name = row.teacher?.full_name || [row.teacher?.first_name, row.teacher?.last_name].filter(Boolean).join(" ") || "Teacher";
+              return (
+                <li key={row.id} className="portal-card">
+                  <div className="portal-card-head">
+                    <strong>{name}</strong>
+                  </div>
+                  <p className="muted">{row.subject?.name_with_type || row.subject?.name || "—"}</p>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </Loaded>
+    </Section>
+  );
+}
+
+export function HolidaysSection() {
+  const load = usePortalData(() => portalGet<Holiday[]>("/holidays"), []);
+  return (
+    <Section title="Holidays" description="School holidays this session.">
+      <Loaded load={load} what="Holidays" empty={(rows) => !rows?.length}>
+        {(rows) => (
+          <ul className="portal-list">
+            {[...rows].sort((a, b) => String(a.date).localeCompare(String(b.date))).map((h) => (
+              <li key={h.id}>
+                <span>
+                  {shortDate(h.date)}
+                  {h.end_date && h.end_date !== h.date ? ` – ${shortDate(h.end_date)}` : ""}
+                </span>
+                <strong>{h.title}</strong>
+                {h.description ? <span className="muted">{h.description}</span> : null}
+              </li>
+            ))}
+          </ul>
+        )}
+      </Loaded>
+    </Section>
+  );
+}
+
+export function GuardianSection() {
+  const load = usePortalData(() => portalGet<{ guardian?: Guardian | null }>("/student/guradian-details"), []);
+  return (
+    <Section title="Guardian details">
+      <Loaded load={load} what="Guardian details" empty={(data) => !data?.guardian?.id}>
+        {(data) => (
+          <dl className="people-info">
+            <div>
+              <dt>Name</dt>
+              <dd>{personName(data.guardian)}</dd>
+            </div>
+            <div>
+              <dt>Email</dt>
+              <dd>{data.guardian?.email || "—"}</dd>
+            </div>
+            <div>
+              <dt>Phone</dt>
+              <dd>{data.guardian?.mobile || "—"}</dd>
+            </div>
+            <div>
+              <dt>Occupation</dt>
+              <dd>{data.guardian?.occupation || "—"}</dd>
+            </div>
+          </dl>
+        )}
+      </Loaded>
+    </Section>
+  );
+}
+
+export function NotificationsSection() {
+  const load = usePortalData(() => portalGet<PortalNotification[] | { data?: PortalNotification[] }>("/notifications"), []);
+  return (
+    <Section title="Notifications">
+      <Loaded load={load} what="Notifications" empty={(data) => !(Array.isArray(data) ? data : data?.data ?? []).length}>
+        {(data) => (
+          <ul className="portal-cards">
+            {(Array.isArray(data) ? data : data?.data ?? []).map((n) => (
+              <li key={n.id} className="portal-card">
+                <div className="portal-card-head">
+                  <strong>{n.title}</strong>
+                  <span className="muted">{shortDate(n.created_at)}</span>
+                </div>
+                {n.message ? <p>{n.message}</p> : null}
+              </li>
+            ))}
+          </ul>
+        )}
+      </Loaded>
+    </Section>
+  );
+}
+
+const SOON_TITLES: Record<string, string> = { chats: "Chats", diary: "Diary", transport: "Transportation", gallery: "Gallery", certificates: "Certificates" };
+
+export function MoreSection({ slug }: { slug: string }) {
+  const title = SOON_TITLES[slug] ?? "This section";
+  return (
+    <Section title={title}>
+      <ComingSoon what={title} />
     </Section>
   );
 }

@@ -14,16 +14,32 @@ import {
   type PortalSession,
 } from "@/lib/portal/api";
 
-export const PORTAL_NAV = [
-  { href: "/student/home", label: "Home" },
-  { href: "/student/attendance", label: "Attendance" },
-  { href: "/student/timetable", label: "Timetable" },
-  { href: "/student/homework", label: "Homework" },
-  { href: "/student/exams", label: "Exams" },
-  { href: "/student/results", label: "Results" },
-  { href: "/student/subjects", label: "Subjects" },
-  { href: "/student/announcements", label: "Announcements" },
-  { href: "/student/fees", label: "Fees" },
+export type PortalNavItem = { href: string; label: string; icon: string; soon?: boolean; studentOnly?: boolean };
+
+/**
+ * The portal's menu, in the order of the student web that came with the eSchool package
+ * (Home, Subjects, Assignments, Timetable, Noticeboard, Exams, Result, …). Items whose backend
+ * routes aren't usable from the web yet are marked soon and open a "coming soon" page.
+ */
+export const PORTAL_NAV: PortalNavItem[] = [
+  { href: "/student/home", label: "Home", icon: "⌂" },
+  { href: "/student/subjects", label: "My subjects", icon: "📘" },
+  { href: "/student/homework", label: "Homework", icon: "✎" },
+  { href: "/student/timetable", label: "Timetable", icon: "🗓" },
+  { href: "/student/announcements", label: "Noticeboard", icon: "📣" },
+  { href: "/student/attendance", label: "Attendance", icon: "✓" },
+  { href: "/student/exams", label: "Exams", icon: "📝" },
+  { href: "/student/results", label: "Results", icon: "🏅" },
+  { href: "/student/fees", label: "Fees", icon: "₹" },
+  { href: "/student/teachers", label: "Teachers", icon: "👩‍🏫" },
+  { href: "/student/holidays", label: "Holidays", icon: "🏖" },
+  { href: "/student/guardian", label: "Guardian details", icon: "👪", studentOnly: true },
+  { href: "/student/notifications", label: "Notifications", icon: "🔔" },
+  { href: "/student/more/chats", label: "Chats", icon: "💬", soon: true },
+  { href: "/student/more/diary", label: "Diary", icon: "📔", soon: true },
+  { href: "/student/more/transport", label: "Transportation", icon: "🚌", soon: true },
+  { href: "/student/more/gallery", label: "Gallery", icon: "🖼", soon: true },
+  { href: "/student/more/certificates", label: "Certificates", icon: "📜", soon: true },
 ];
 
 const SessionContext = createContext<PortalSession | null>(null);
@@ -36,14 +52,17 @@ export function usePortalSession(): PortalSession {
 }
 
 /**
- * Frame for every signed-in portal page. With no saved session it opens the sign-in page
- * (keeping this page as ?next=); a session the server refuses does the same with ?expired=1.
+ * Frame for every signed-in portal page: a sidebar menu (a drawer on phones), a header with the
+ * page title, child picker and sign-out, then the page. With no saved session it opens the
+ * sign-in page (keeping this page as ?next=); a session the server refuses does the same with
+ * ?expired=1.
  */
 export default function PortalShell({ children }: { children: ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
   const [session, setSession] = useState<PortalSession | null>(null);
   const [checked, setChecked] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
 
   useEffect(() => {
     const saved = loadPortalSession();
@@ -62,6 +81,8 @@ export default function PortalShell({ children }: { children: ReactNode }) {
     window.addEventListener(PORTAL_EXPIRED_EVENT, onExpired);
     return () => window.removeEventListener(PORTAL_EXPIRED_EVENT, onExpired);
   }, [router]);
+
+  useEffect(() => setMenuOpen(false), [pathname]);
 
   const pickChild = useCallback(
     (childId: number) => {
@@ -84,11 +105,14 @@ export default function PortalShell({ children }: { children: ReactNode }) {
   const student = currentStudent(session);
   const school = student?.school ?? session.parent?.school ?? null;
   const kids = session.parent?.children ?? [];
+  const nav = PORTAL_NAV.filter((item) => !(item.studentOnly && session.role !== "student"));
+  const title = nav.find((item) => pathname === item.href || pathname.startsWith(`${item.href}/`))?.label ?? "Home";
+  const userName = session.role === "parent" ? personName(session.parent) : personName(student);
 
   return (
     <SessionContext.Provider value={session}>
-      <div className="portal">
-        <header className="portal-header">
+      <div className={`portal-app${menuOpen ? " menu-open" : ""}`}>
+        <aside className="portal-sidebar" aria-label="Portal menu">
           <div className="portal-brand">
             <span className="portal-brand-mark" aria-hidden>
               I
@@ -98,59 +122,85 @@ export default function PortalShell({ children }: { children: ReactNode }) {
               <small>{session.role === "student" ? "Student portal" : "Parent portal"}</small>
             </div>
           </div>
-          <div className="portal-header-actions">
-            {session.role === "parent" && kids.length > 1 ? (
-              <label className="portal-child">
-                <span>Child</span>
-                <select value={student?.id ?? ""} onChange={(event) => pickChild(Number(event.target.value))} aria-label="Choose a child">
-                  {kids.map((child) => (
-                    <option key={child.id} value={child.id}>
-                      {personName(child)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            ) : null}
-            <button
-              type="button"
-              className="btn-pill"
-              onClick={async () => {
-                await portalLogout();
-                router.replace("/student");
-              }}
-            >
-              Sign out
-            </button>
+          <nav className="portal-side-nav" aria-label="Portal">
+            {nav.map((item) => {
+              const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
+              return (
+                <Link key={item.href} href={item.href} className={active ? "is-active" : ""} aria-current={active ? "page" : undefined}>
+                  <span className="portal-nav-icon" aria-hidden>
+                    {item.icon}
+                  </span>
+                  <span>{item.label}</span>
+                  {item.soon ? <span className="portal-soon-tag">Soon</span> : null}
+                </Link>
+              );
+            })}
+          </nav>
+          <div className="portal-side-foot">
+            <Link href="/privacy">Privacy</Link>
+            <Link href="/terms">Terms</Link>
           </div>
-        </header>
+        </aside>
+        {menuOpen ? <button type="button" className="portal-scrim" aria-label="Close menu" onClick={() => setMenuOpen(false)} /> : null}
 
-        <div className="portal-who">
-          <strong>{session.role === "parent" ? personName(session.parent) : personName(student)}</strong>
-          <span className="muted">
-            {session.role === "parent"
-              ? student
-                ? `Viewing ${personName(student)}${classLabel(student) ? ` · ${classLabel(student)}` : ""}`
-                : "No children are linked to this account yet."
-              : [classLabel(student), student?.admission_no ? `GR ${student.admission_no}` : ""].filter(Boolean).join(" · ")}
-          </span>
+        <div className="portal-body">
+          <header className="portal-topbar">
+            <button type="button" className="portal-menu-btn" aria-label="Open menu" aria-expanded={menuOpen} onClick={() => setMenuOpen((open) => !open)}>
+              ☰
+            </button>
+            <h1 className="portal-page-title">{title}</h1>
+            <div className="portal-header-actions">
+              {session.role === "parent" && kids.length > 1 ? (
+                <label className="portal-child">
+                  <span>Child</span>
+                  <select value={student?.id ?? ""} onChange={(event) => pickChild(Number(event.target.value))} aria-label="Choose a child">
+                    {kids.map((child) => (
+                      <option key={child.id} value={child.id}>
+                        {personName(child)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : null}
+              <span className="portal-user" title={userName}>
+                <span className="portal-avatar" aria-hidden>
+                  {userName.slice(0, 1)}
+                </span>
+                <span className="portal-user-name">{userName}</span>
+              </span>
+              <button
+                type="button"
+                className="btn-pill"
+                onClick={async () => {
+                  await portalLogout();
+                  router.replace("/student");
+                }}
+              >
+                Sign out
+              </button>
+            </div>
+          </header>
+
+          <div className="portal-who">
+            <strong>{userName}</strong>
+            <span className="muted">
+              {session.role === "parent"
+                ? student
+                  ? `Viewing ${personName(student)}${classLabel(student) ? ` · ${classLabel(student)}` : ""}`
+                  : "No children are linked to this account yet."
+                : [classLabel(student), student?.admission_no ? `GR ${student.admission_no}` : ""].filter(Boolean).join(" · ")}
+            </span>
+          </div>
+
+          {/* key: switching child reloads every section for that child */}
+          <main className="portal-main" key={`${session.role}-${student?.id ?? 0}`}>
+            {session.role === "parent" && !student ? (
+              <div className="resource-card portal-empty">Ask the school to link your child to this parent account, then sign in again.</div>
+            ) : (
+              children
+            )}
+          </main>
         </div>
-
-        <nav className="portal-nav" aria-label="Portal">
-          {PORTAL_NAV.map((item) => (
-            <Link key={item.href} href={item.href} className={pathname === item.href ? "is-active" : ""} aria-current={pathname === item.href ? "page" : undefined}>
-              {item.label}
-            </Link>
-          ))}
-        </nav>
-
-        {/* key: switching child reloads every section for that child */}
-        <main className="portal-main" key={`${session.role}-${student?.id ?? 0}`}>
-          {session.role === "parent" && !student ? (
-            <div className="resource-card portal-empty">Ask the school to link your child to this parent account, then sign in again.</div>
-          ) : (
-            children
-          )}
-        </main>
       </div>
     </SessionContext.Provider>
   );
