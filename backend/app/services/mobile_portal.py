@@ -706,4 +706,5 @@ def student_forgot_password(db: Session, *, school_code: str, gr_no: str, dob: s
     if hasattr(user, "reset_request"):
         user.reset_request = 1
         db.commit()
-    return ok("Request Send Successfully")
+    # Schema has reset_request flag only — no reset-token table / SMTP wire-up here.
+    return ok("Request Send Successfully. Contact the school to complete password reset.")

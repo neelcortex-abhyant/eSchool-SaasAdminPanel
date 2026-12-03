@@ -719,11 +719,21 @@ async def forgot_password(
     else:
         return validation_error("Email or GR number with date of birth is required.")
     if user is None:
+        # Avoid account enumeration: same generic message as success path when email used.
+        if email:
+            return ok(
+                "If the account exists, a password reset request was recorded. Contact the school if email delivery is unavailable."
+            )
         return fail("Invalid user Details", code=INVALID_USER_DETAILS)
     if hasattr(user, "reset_request"):
         user.reset_request = 1
         db.commit()
-    return ok("Forgot Password email send successfully" if email else "Request Send Successfully")
+    # No SMTP/token table in schema: do not claim email delivery succeeded.
+    return ok(
+        "Password reset request recorded. Contact the school administration to complete the reset."
+        if email
+        else "Request Send Successfully"
+    )
 
 
 # --- Student routes ---

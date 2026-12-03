@@ -25,6 +25,7 @@ from app.api.student_offline_exams import router as student_offline_exams_router
 from app.api.student_erp_reads import router as student_erp_reads_router
 from app.api.student_reads import router as student_reads_router
 from app.api.teacher_portal import router as teacher_portal_router
+from app.api.teacher_staff_flutter import router as teacher_staff_flutter_router
 from app.api.stubs import router as stub_router
 from app.api.v1.router import router as v1_router
 from app.core.config import get_settings
@@ -283,6 +284,7 @@ app.include_router(student_online_assessments_router, prefix="/api")
 app.include_router(student_offline_exams_router, prefix="/api")
 app.include_router(student_erp_reads_router, prefix="/api")
 app.include_router(teacher_portal_router, prefix="/api")
+app.include_router(teacher_staff_flutter_router, prefix="/api")
 app.include_router(staff_and_writes_router, prefix="/api")
 app.include_router(staff_transport_router, prefix="/api")
 app.include_router(stub_router, prefix="/api")
