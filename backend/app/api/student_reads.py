@@ -36,6 +36,7 @@ from app.services.mobile_auth import (
     user_roles,
     validation_error,
 )
+from app.services import mobile_portal as portal
 from app.services.v1.school_academic_mgmt import _lazy_publish_announcement
 
 
@@ -453,21 +454,24 @@ async def set_languages(
 async def holidays(
     tenant: Tuple[Session, User, School] = Depends(require_tenant_user),
 ):
-    return ok("Holidays Fetched Successfully", [])
+    db, _user, school = tenant
+    return portal.list_holidays(db, school.id)
 
 
 @router.get("/notifications")
 async def notifications(
     tenant: Tuple[Session, User, School] = Depends(require_tenant_user),
 ):
-    return ok("Data Fetched Successfully", [])
+    db, user, school = tenant
+    return portal.list_notifications(db, school.id, user.id)
 
 
 @router.get("/gallery")
 async def gallery(
     tenant: Tuple[Session, User, School] = Depends(require_tenant_user),
 ):
-    return ok("Data Fetched Successfully", [])
+    db, _user, school = tenant
+    return portal.list_gallery(db, school.id)
 
 
 @router.get("/session-years")
@@ -633,9 +637,14 @@ async def student_subjects(
 
 @router.get("/student/timetable")
 async def student_timetable(
+    day: Optional[str] = Query(default=None),
     tenant: Tuple[Session, User, School] = Depends(require_student_user),
 ):
-    return ok("Timetable Fetched Successfully", [])
+    db, user, school = tenant
+    student = _student_for_user(db, user)
+    if student is None:
+        return fail("Unauthenticated.", code=401)
+    return portal.list_timetable_slots(db, school, student, day=day)
 
 
 @router.get("/student/attendance")
@@ -654,9 +663,14 @@ async def student_attendance(
 
 @router.get("/student/assignments")
 async def student_assignments(
+    page: Optional[int] = Query(default=1),
+    is_submitted: Optional[int] = Query(default=None),
     tenant: Tuple[Session, User, School] = Depends(require_student_user),
 ):
-    return ok("Data Fetched Successfully", [])
+    db, user, school = tenant
+    return portal.list_assignments_for_student(
+        db, school, user, page=page or 1, is_submitted=is_submitted
+    )
 
 
 @router.get("/student/get-exam-list")

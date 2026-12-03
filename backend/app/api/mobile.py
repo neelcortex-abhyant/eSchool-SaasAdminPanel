@@ -7,10 +7,12 @@ from app.api.deps import central_db
 from app.core.responses import INVALID_LOGIN, fail
 from app.services.mobile_auth import (
     find_school,
+    is_valid_school_code,
     login_parent,
     login_student,
     login_teacher,
     logout_user,
+    normalize_school_code,
     validation_error,
 )
 
@@ -38,6 +40,7 @@ async def student_login(
     password: str | None = Form(default=None),
     school_code: str | None = Form(default=None),
     fcm_id: str | None = Form(default=None),
+    web_fcm: str | None = Form(default=None),
     central: Session = Depends(central_db),
 ):
     if not gr_number:
@@ -46,12 +49,19 @@ async def student_login(
         return validation_error("The password is required.")
     if not school_code:
         return validation_error("The school code is required.")
-    if not school_code.isalnum():
-        return validation_error("The school code must contain only letters and numbers.")
-    school = _resolve_school(central, school_code)
+    normalized_code = normalize_school_code(school_code)
+    if not is_valid_school_code(normalized_code):
+        return validation_error(
+            "The school code must contain only letters, numbers, hyphens, and underscores."
+        )
+    school = _resolve_school(central, normalized_code)
     if school is None:
         return fail("Invalid Login Credentials", code=INVALID_LOGIN)
-    return login_student(central, central, school, gr_number, password, fcm_id)
+    # Student web sends web_fcm; native apps send fcm_id — accept either.
+    resolved_fcm = fcm_id or web_fcm
+    if resolved_fcm is not None:
+        resolved_fcm = str(resolved_fcm).strip() or None
+    return login_student(central, central, school, gr_number, password, resolved_fcm)
 
 
 @router.post("/parent/login")
@@ -60,6 +70,7 @@ async def parent_login(
     password: str | None = Form(default=None),
     school_code: str | None = Form(default=None),
     fcm_id: str | None = Form(default=None),
+    web_fcm: str | None = Form(default=None),
     central: Session = Depends(central_db),
 ):
     if not school_code:
@@ -70,10 +81,18 @@ async def parent_login(
         return validation_error("Please provide a valid email address.")
     if not password:
         return validation_error("The password field cannot be empty.")
-    school = _resolve_school(central, school_code)
+    normalized_code = normalize_school_code(school_code)
+    if not is_valid_school_code(normalized_code):
+        return validation_error(
+            "The school code must contain only letters, numbers, hyphens, and underscores."
+        )
+    school = _resolve_school(central, normalized_code)
     if school is None:
         return fail("Invalid Login Credentials", code=INVALID_LOGIN)
-    return login_parent(central, school, email, password, fcm_id)
+    resolved_fcm = fcm_id or web_fcm
+    if resolved_fcm is not None:
+        resolved_fcm = str(resolved_fcm).strip() or None
+    return login_parent(central, school, email, password, resolved_fcm)
 
 
 @router.post("/teacher/login")

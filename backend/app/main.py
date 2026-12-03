@@ -15,6 +15,7 @@ from app.api.admin_writes import router as admin_writes_router
 from app.api.deps import ApiError
 from app.api.docs_access import register_protected_docs
 from app.api.mobile import router as mobile_router
+from app.api.mobile_portal import router as mobile_portal_router
 from app.api.staff_and_writes import router as staff_and_writes_router
 from app.api.staff_transport import router as staff_transport_router
 from app.api.student_homework import router as student_homework_router
@@ -275,6 +276,7 @@ def health_ready():
 
 app.include_router(mobile_router, prefix="/api")
 app.include_router(student_reads_router, prefix="/api")
+app.include_router(mobile_portal_router, prefix="/api")
 app.include_router(student_homework_router, prefix="/api")
 app.include_router(student_study_materials_router, prefix="/api")
 app.include_router(student_online_assessments_router, prefix="/api")

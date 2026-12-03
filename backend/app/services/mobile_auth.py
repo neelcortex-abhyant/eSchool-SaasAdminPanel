@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Any, Optional
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.responses import (
@@ -27,6 +28,19 @@ from app.models.tables import (
     Student,
     User,
 )
+
+# Matches school-create normalization charset (letters, digits, hyphen, underscore).
+_SCHOOL_CODE_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+
+
+def normalize_school_code(code: str) -> str:
+    """Strip whitespace and uppercase — same shape as school creation storage."""
+    return code.strip().upper()
+
+
+def is_valid_school_code(code: str) -> bool:
+    """True when code is non-empty and only contains A-Z, 0-9, -, _."""
+    return bool(code) and _SCHOOL_CODE_RE.fullmatch(code) is not None
 
 
 def user_roles(db: Session, user_id: int) -> set[str]:
@@ -292,6 +306,48 @@ def default_session_year(db: Session, school_id: int) -> SessionYear | None:
     )
 
 
+def _student_for_user(school_db: Session, school_id: int, user_id: int) -> Student | None:
+    return school_db.scalar(
+        select(Student).where(
+            Student.user_id == user_id,
+            Student.school_id == school_id,
+            Student.deleted_at.is_(None),
+        )
+    )
+
+
+def _resolve_student_login_identity(
+    school_db: Session, school: School, gr_number: str
+) -> tuple[User | None, Student | None]:
+    """Resolve student login identity.
+
+    Prefer ``Student.admission_no`` (Admission / GR Number) within the school.
+    Fall back to legacy ``User.email == identifier`` when admission lookup misses.
+    """
+    identifier = (gr_number or "").strip()
+    if not identifier:
+        return None, None
+
+    student = school_db.scalar(
+        select(Student).where(
+            func.lower(func.btrim(Student.admission_no)) == identifier.lower(),
+            Student.school_id == school.id,
+            Student.deleted_at.is_(None),
+        )
+    )
+    if student is not None:
+        user = school_db.get(User, student.user_id)
+        if user is not None and user.school_id == school.id:
+            return user, student
+
+    user = school_db.scalar(
+        select(User).where(User.email == identifier, User.school_id == school.id)
+    )
+    if user is None:
+        return None, None
+    return user, _student_for_user(school_db, school.id, user.id)
+
+
 def login_student(
     central: Session,
     school_db: Session,
@@ -300,20 +356,7 @@ def login_student(
     password: str,
     fcm_id: str | None,
 ) -> dict:
-    user = school_db.scalar(
-        select(User).where(User.email == gr_number, User.school_id == school.id)
-    )
-    student = (
-        None
-        if user is None
-        else school_db.scalar(
-            select(Student).where(
-                Student.user_id == user.id,
-                Student.school_id == school.id,
-                Student.deleted_at.is_(None),
-            )
-        )
-    )
+    user, student = _resolve_student_login_identity(school_db, school, gr_number)
     if user is None or student is None or not verify_password(password, user.password):
         return fail("Invalid Login Credentials", code=INVALID_LOGIN)
     if user.deleted_at is not None:
@@ -332,29 +375,59 @@ def login_student(
     return ok("User logged-in!", data, token=token)
 
 
+def _parent_linked_children(school_db: Session, school: School, guardian: User) -> list[Student]:
+    """Children linked via student_guardians or legacy students.guardian_id."""
+    from app.models.tables import StudentGuardian
+
+    via_table = list(
+        school_db.scalars(
+            select(Student)
+            .join(StudentGuardian, StudentGuardian.student_id == Student.id)
+            .where(
+                StudentGuardian.guardian_user_id == guardian.id,
+                StudentGuardian.deleted_at.is_(None),
+                Student.school_id == school.id,
+                Student.deleted_at.is_(None),
+            )
+        )
+    )
+    if via_table:
+        return via_table
+    return list(
+        school_db.scalars(
+            select(Student).where(
+                Student.guardian_id == guardian.id,
+                Student.school_id == school.id,
+                Student.deleted_at.is_(None),
+            )
+        )
+    )
+
+
 def login_parent(school_db: Session, school: School, email: str, password: str, fcm_id: str | None) -> dict:
-    user = school_db.scalar(select(User).where(User.email == email, User.school_id == school.id))
+    """Parent/Guardian login — identifier is email (never GR/admission number)."""
+    identifier = (email or "").strip()
+    user = school_db.scalar(
+        select(User).where(
+            func.lower(User.email) == identifier.lower(),
+            User.school_id == school.id,
+        )
+    )
     if user is None or not verify_password(password, user.password) or user.deleted_at is not None:
         return fail("Invalid Login Credentials", code=INVALID_LOGIN)
-    if "Guardian" not in user_roles(school_db, user.id):
+    roles = user_roles(school_db, user.id)
+    if "Guardian" not in roles and "Parent" not in roles:
         return fail("Invalid Login Credentials", code=INVALID_LOGIN)
     if user.status != 1:
         return fail("your_account_has_been_deactivated_please_contact_admin", code=INACTIVATED_USER)
+    if school.status == 0:
+        return fail("Your account has been deactivated", code=INVALID_LOGIN)
     session_year = default_session_year(school_db, school.id)
-    children = []
-    if session_year is not None:
-        children = list(
-            school_db.scalars(
-                select(Student).where(
-                    Student.guardian_id == user.id,
-                    Student.school_id == school.id,
-                    Student.session_year_id == session_year.id,
-                    Student.deleted_at.is_(None),
-                )
-            )
-        )
+    children = _parent_linked_children(school_db, school, user)
     active = []
     for child in children:
+        if session_year is not None and child.session_year_id != session_year.id:
+            continue
         child_user = school_db.get(User, child.user_id)
         if child_user and child_user.status == 1 and child_user.deleted_at is None:
             if child_user.school_id is not None and child_user.school_id != school.id:

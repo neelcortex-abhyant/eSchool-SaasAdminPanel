@@ -219,9 +219,10 @@ def require_student_user(
 def require_guardian_user(
     tenant: Tuple[Session, User, School] = Depends(require_tenant_user),
 ) -> Tuple[Session, User, School]:
-    """Parent app routes: the token user must hold the Guardian role."""
+    """Parent app routes: the token user must hold Guardian or Parent role."""
     db, user, _school = tenant
-    if "Guardian" not in user_roles(db, user.id):
+    roles = user_roles(db, user.id)
+    if "Guardian" not in roles and "Parent" not in roles:
         raise ApiError(fail("Unauthorized Access"))
     return tenant
 
