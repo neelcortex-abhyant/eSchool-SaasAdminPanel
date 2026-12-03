@@ -26,6 +26,7 @@ from app.models.tables import (
     School,
     SessionYear,
     Student,
+    StudentElective,
     Subject,
     SystemSetting,
     User,
@@ -178,6 +179,13 @@ def _guardian_child(db: Session, guardian: User, child_id: Optional[int]) -> Opt
     )
 
 
+def _is_elective_subject_type(subject: Subject | None) -> bool:
+    if subject is None:
+        return False
+    raw = (subject.type or "").strip().lower()
+    return raw in {"elective", "optional"}
+
+
 def _subject_payload(row: Subject, *, class_id: int | None = None, class_subject_id: int | None = None) -> dict:
     """Laravel-shaped subject row.
 
@@ -208,19 +216,38 @@ def _subject_payload(row: Subject, *, class_id: int | None = None, class_subject
     return payload
 
 
-def _subjects_bundle(db: Session, school_id: Optional[int], student: Student | None = None) -> dict:
-    """Return core subjects for the student's class with required ``pivot``.
+def _elective_subject_item(
+    subject: Subject, *, class_id: int, class_subject_id: int
+) -> dict:
+    """Flutter ``ElectiveSubject.fromJson`` reads ``class_subject.subject`` + ``class_subject_id``."""
+    subject_payload = _subject_payload(
+        subject, class_id=class_id, class_subject_id=class_subject_id
+    )
+    return {
+        "class_subject_id": class_subject_id,
+        "class_subject": {"subject": subject_payload},
+    }
 
-    Prefer ``class_subjects`` mappings. If none exist, return an empty core list
-    (do not invent class-subject rows). Electives stay empty until elective groups
-    are modeled for this portal path.
+
+def _subjects_bundle(db: Session, school_id: Optional[int], student: Student | None = None) -> dict:
+    """Return class-scoped subjects with Flutter elective-selection contract.
+
+    Flutter navigation rule (``homeContainer.dart``):
+    - ``doesClassHaveElectiveSubjects = (data.elective_subject != null)``
+    - If that flag is true AND selected electives are empty → navigate to Select Subjects.
+
+    Therefore:
+    - **Omit** ``elective_subject`` when the class has no elective mappings (dashboard OK).
+    - Include ``elective_subject: []`` only when electives exist but the student has not selected.
+    - Include selected elective rows when ``student_electives`` has rows for this session.
+    Never invent class_subjects / electives.
     """
     if student is None:
-        return {"core_subject": [], "elective_subject": []}
+        return {"core_subject": []}
 
     link = db.get(ClassSection, student.class_section_id)
     if link is None or link.deleted_at is not None:
-        return {"core_subject": [], "elective_subject": []}
+        return {"core_subject": []}
 
     maps = list(
         db.scalars(
@@ -232,11 +259,15 @@ def _subjects_bundle(db: Session, school_id: Optional[int], student: Student | N
         )
     )
     core: list[dict] = []
+    elective_maps: list[tuple[ClassSubject, Subject]] = []
     for cs in maps:
         subject = db.get(Subject, cs.subject_id)
         if subject is None or subject.deleted_at is not None:
             continue
         if school_id is not None and subject.school_id != school_id:
+            continue
+        if _is_elective_subject_type(subject):
+            elective_maps.append((cs, subject))
             continue
         core.append(
             _subject_payload(
@@ -245,7 +276,40 @@ def _subjects_bundle(db: Session, school_id: Optional[int], student: Student | N
                 class_subject_id=cs.id,
             )
         )
-    return {"core_subject": core, "elective_subject": []}
+
+    bundle: dict = {"core_subject": core}
+
+    # No elective subjects mapped for this class → omit key so Flutter skips Select Subjects.
+    if not elective_maps:
+        return bundle
+
+    selected = list(
+        db.scalars(
+            select(StudentElective).where(
+                StudentElective.school_id == school_id,
+                StudentElective.student_id == student.id,
+                StudentElective.session_year_id == student.session_year_id,
+                StudentElective.deleted_at.is_(None),
+            )
+        )
+    )
+    if not selected:
+        # Electives exist; student has not chosen → empty list forces Select Subjects (correct).
+        bundle["elective_subject"] = []
+        return bundle
+
+    selected_ids = {row.subject_id for row in selected}
+    elective_items: list[dict] = []
+    for cs, subject in elective_maps:
+        if subject.id not in selected_ids:
+            continue
+        elective_items.append(
+            _elective_subject_item(
+                subject, class_id=link.class_id, class_subject_id=cs.id
+            )
+        )
+    bundle["elective_subject"] = elective_items
+    return bundle
 
 
 def _attendance_payload(row: Attendance) -> dict:
