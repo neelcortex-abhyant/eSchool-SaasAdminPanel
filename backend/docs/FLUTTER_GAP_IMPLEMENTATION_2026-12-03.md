@@ -35,6 +35,8 @@ Declared in Flutter constants but unused by live repository calls (audit). **Not
 - Profile updates allowlist fields only (no role/school_id mutation)
 - Leave approve blocks self-approval; student leave status checks student ownership
 - Driver trip actions validate assigned `driver_staff_id`
+- `GET /api/diaries`: student → own only; parent → linked child only (missing id denied); Teacher/School Admin → school-wide; Driver/other denied
+- `POST /api/staff/payroll-create`: Spatie `School Admin` only (aligned with admin `fees.manage` payroll gate)
 
 ## Tests
 

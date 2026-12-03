@@ -1080,23 +1080,13 @@ async def diaries_list(
     from app.services import mobile_teacher_staff_compat as tcompat
 
     db, user, school = tenant
-    # Prefer query params; FormData rare on GET
-    sid = student_id
-    csid = class_section_id
-    if sid is None:
-        # Guardian may pass child_id
-        child_id = request.query_params.get("child_id")
-        if child_id:
-            try:
-                child, err = _child_or_fail(db, user, school, int(child_id))
-                if err is None and child is not None:
-                    sid = child.id
-            except (TypeError, ValueError):
-                pass
+    child_id = request.query_params.get("child_id")
     return tcompat.list_diaries(
         db,
         school,
-        student_id=sid,
+        user,
+        student_id=student_id,
+        child_id=child_id,
         page=page or 1,
-        class_section_id=csid,
+        class_section_id=class_section_id,
     )

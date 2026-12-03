@@ -1199,7 +1199,34 @@ def payroll_staff_list(db: Session, school, user: User, *, month, year) -> dict:
     return body
 
 
+# Admin payroll create is gated by ``fees.manage``. On the Spatie mobile staff
+# surface only the ``School Admin`` role maps to Fees Management
+# (``ROLE_FEATURES`` / ``ROLE_PERMISSIONS`` in student_reads). Teachers, drivers
+# and generic staff must not create payroll runs.
+PAYROLL_CREATE_ROLES = frozenset({"School Admin"})
+
+# School-wide diary listing is for diary authors/managers only.
+DIARY_SCHOOL_WIDE_ROLES = frozenset({"Teacher", "School Admin"})
+
+
+def can_create_payroll_run(roles: set[str]) -> bool:
+    return bool(roles & PAYROLL_CREATE_ROLES)
+
+
+def can_list_school_diaries(roles: set[str]) -> bool:
+    return bool(roles & DIARY_SCHOOL_WIDE_ROLES)
+
+
 def payroll_create(db: Session, school, user: User, body: dict) -> dict:
+    """Create a draft payroll run — School Admin only (matches admin fees.manage gate)."""
+    from app.services.mobile_auth import user_roles
+
+    if user.school_id != school.id:
+        return fail("Unauthorized Access")
+    roles = user_roles(db, user.id)
+    if not can_create_payroll_run(roles):
+        return fail("Unauthorized Access")
+
     # Do not invent payment completion — create draft run via ERP if possible.
     period = str(body.get("period_label") or "").strip()
     if not period:
@@ -1212,6 +1239,8 @@ def payroll_create(db: Session, school, user: User, body: dict) -> dict:
                 period = f"{year}-{month}"
         elif month:
             period = str(month)
+    if not str(period or "").strip():
+        return validation_error("period_label is required.")
     try:
         result = mgmt.create_payroll_run(
             db,
@@ -1627,13 +1656,31 @@ def staff_attendance_store(db: Session, school, user: User, body: dict) -> dict:
 # --- Diary ---
 
 
-def list_diaries(db: Session, school, *, student_id=None, page=1, class_section_id=None, **_filters) -> dict:
+def _diary_rows(
+    db: Session,
+    school,
+    *,
+    student_id: int | None,
+    page: int = 1,
+    class_section_id=None,
+) -> dict:
+    """Tenant-scoped diary query. Caller must already authorize ``student_id``."""
     q = select(StudentDiaryEntry).where(
         StudentDiaryEntry.school_id == school.id,
         StudentDiaryEntry.deleted_at.is_(None),
     )
-    if student_id not in (None, "", 0, "0"):
+    if student_id is not None:
         q = q.where(StudentDiaryEntry.student_id == int(student_id))
+    if class_section_id not in (None, "", 0, "0"):
+        try:
+            cs_id = int(class_section_id)
+        except (TypeError, ValueError):
+            return validation_error("Invalid class section id.")
+        q = q.join(Student, Student.id == StudentDiaryEntry.student_id).where(
+            Student.school_id == school.id,
+            Student.deleted_at.is_(None),
+            Student.class_section_id == cs_id,
+        )
     rows = list(db.scalars(q.order_by(StudentDiaryEntry.entry_date.desc())))
     items = [
         {
@@ -1648,6 +1695,90 @@ def list_diaries(db: Session, school, *, student_id=None, page=1, class_section_
         for r in rows
     ]
     return ok("Data Fetched Successfully", _paginate(items, page=max(1, int(page or 1))))
+
+
+def _resolve_school_student(db: Session, school, raw_id: int) -> Student | None:
+    row = db.get(Student, raw_id)
+    if row is not None and row.deleted_at is None and row.school_id == school.id:
+        return row
+    return db.scalar(
+        select(Student).where(
+            Student.user_id == raw_id,
+            Student.school_id == school.id,
+            Student.deleted_at.is_(None),
+        )
+    )
+
+
+def list_diaries(
+    db: Session,
+    school,
+    user: User,
+    *,
+    student_id=None,
+    child_id=None,
+    page=1,
+    class_section_id=None,
+    **_filters,
+) -> dict:
+    """List diaries with ownership enforcement.
+
+    - Student: own entries only (client ids ignored unless they match self).
+    - Parent/Guardian: linked child only; missing/invalid ids denied (never school-wide).
+    - Teacher / School Admin: school-wide (optional same-school student filter).
+    - Other staff (e.g. Driver): denied.
+    """
+    from app.services import mobile_portal as portal
+    from app.services.mobile_auth import user_roles
+
+    if user.school_id != school.id:
+        return fail("Unauthorized Access")
+
+    roles = user_roles(db, user.id)
+    requested: int | None = None
+    for raw in (student_id, child_id):
+        if raw in (None, "", 0, "0"):
+            continue
+        try:
+            requested = int(raw)
+        except (TypeError, ValueError):
+            return validation_error("Invalid student id.")
+        break
+
+    if can_list_school_diaries(roles):
+        filter_sid: int | None = None
+        if requested is not None:
+            target = _resolve_school_student(db, school, requested)
+            if target is None:
+                return fail("Student not found", code=VALIDATION_ERROR)
+            filter_sid = target.id
+        return _diary_rows(
+            db,
+            school,
+            student_id=filter_sid,
+            page=page,
+            class_section_id=class_section_id,
+        )
+
+    if "Guardian" in roles or "Parent" in roles:
+        if requested is None:
+            return validation_error("The child id field is required.")
+        child = portal.resolve_child_for_guardian(db, user, school, requested)
+        if child is None:
+            return fail("Unauthorized Access")
+        return _diary_rows(db, school, student_id=child.id, page=page)
+
+    own = portal.student_for_user(db, user, school.id)
+    if own is not None:
+        if requested is not None and int(requested) not in {
+            int(own.id),
+            int(own.user_id),
+            int(user.id),
+        }:
+            return fail("Unauthorized Access")
+        return _diary_rows(db, school, student_id=own.id, page=page)
+
+    return fail("Unauthorized Access")
 
 
 def teacher_diary_categories(db: Session, school, *, type_filter=None) -> dict:
