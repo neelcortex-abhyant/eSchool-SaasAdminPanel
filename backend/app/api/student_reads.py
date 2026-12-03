@@ -20,6 +20,8 @@ from app.core.security import hash_password, verify_password
 from app.models.tables import (
     Announcement,
     Attendance,
+    ClassSection,
+    ClassSubject,
     Exam,
     School,
     SessionYear,
@@ -176,8 +178,13 @@ def _guardian_child(db: Session, guardian: User, child_id: Optional[int]) -> Opt
     )
 
 
-def _subject_payload(row: Subject) -> dict:
-    return {
+def _subject_payload(row: Subject, *, class_id: int | None = None, class_subject_id: int | None = None) -> dict:
+    """Laravel-shaped subject row.
+
+    Flutter ``CoreSubject.fromJson`` requires ``pivot.class_id`` (see
+    ``lib/data/models/coreSubject.dart``). Missing ``pivot`` crashes the dashboard.
+    """
+    payload = {
         "id": row.id,
         "name": row.name,
         "code": row.code,
@@ -186,15 +193,59 @@ def _subject_payload(row: Subject) -> dict:
         "medium_id": row.medium_id,
         "type": row.type,
         "school_id": row.school_id,
+        "name_with_type": f"{row.name} - {row.type}" if row.name else row.type,
     }
+    if class_subject_id is not None:
+        payload["class_subject_id"] = class_subject_id
+    # Always include pivot when class_id is known — never leave pivot null.
+    if class_id is not None:
+        payload["pivot"] = {
+            "class_id": class_id,
+            "subject_id": row.id,
+            "class_subject_id": class_subject_id,
+            "type": row.type,
+        }
+    return payload
 
 
-def _subjects_bundle(db: Session, school_id: Optional[int]) -> dict:
-    q = select(Subject).where(Subject.deleted_at.is_(None))
-    if school_id is not None:
-        q = q.where(Subject.school_id == school_id)
-    rows = list(db.scalars(q))
-    return {"core_subject": [_subject_payload(r) for r in rows], "elective_subject": []}
+def _subjects_bundle(db: Session, school_id: Optional[int], student: Student | None = None) -> dict:
+    """Return core subjects for the student's class with required ``pivot``.
+
+    Prefer ``class_subjects`` mappings. If none exist, return an empty core list
+    (do not invent class-subject rows). Electives stay empty until elective groups
+    are modeled for this portal path.
+    """
+    if student is None:
+        return {"core_subject": [], "elective_subject": []}
+
+    link = db.get(ClassSection, student.class_section_id)
+    if link is None or link.deleted_at is not None:
+        return {"core_subject": [], "elective_subject": []}
+
+    maps = list(
+        db.scalars(
+            select(ClassSubject).where(
+                ClassSubject.school_id == school_id,
+                ClassSubject.class_id == link.class_id,
+                ClassSubject.deleted_at.is_(None),
+            )
+        )
+    )
+    core: list[dict] = []
+    for cs in maps:
+        subject = db.get(Subject, cs.subject_id)
+        if subject is None or subject.deleted_at is not None:
+            continue
+        if school_id is not None and subject.school_id != school_id:
+            continue
+        core.append(
+            _subject_payload(
+                subject,
+                class_id=link.class_id,
+                class_subject_id=cs.id,
+            )
+        )
+    return {"core_subject": core, "elective_subject": []}
 
 
 def _attendance_payload(row: Attendance) -> dict:
@@ -632,7 +683,13 @@ async def student_subjects(
     tenant: Tuple[Session, User, School] = Depends(require_student_user),
 ):
     db, user, school = tenant
-    return ok("Student Subject Fetched Successfully.", _subjects_bundle(db, school.id))
+    student = _student_for_user(db, user)
+    if student is None:
+        return fail("Unauthenticated.", code=401)
+    return ok(
+        "Student Subject Fetched Successfully.",
+        _subjects_bundle(db, school.id, student),
+    )
 
 
 @router.get("/student/timetable")
@@ -744,7 +801,10 @@ async def parent_subjects(
     child = _guardian_child(db, user, child_id)
     if child is None:
         return fail("Child's Account is not Active.Contact School Support", code=INACTIVE_CHILD)
-    return ok("Student Subject Fetched Successfully.", _subjects_bundle(db, school.id))
+    return ok(
+        "Student Subject Fetched Successfully.",
+        _subjects_bundle(db, school.id, child),
+    )
 
 
 @router.get("/parent/attendance")

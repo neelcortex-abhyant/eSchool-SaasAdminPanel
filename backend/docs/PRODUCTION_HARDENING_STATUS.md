@@ -1,8 +1,8 @@
 # InstituteEra Production Hardening Status
 
-**Date:** 2026-11-24  
+**Date:** 2026-11-26  
 **Git branch:** `main`  
-**Code status:** hardening committed for deploy after secret rotation approval  
+**Code status:** HostDzire + Render share `SESSION_SECRET` (SHA12 `380d8406176d`); Render `ae930c3` **Live** (2026-11-26)  
 
 ---
 
@@ -22,11 +22,11 @@
 
 | Phase | Item | Status |
 |-------|------|--------|
-| A | Production refuses empty / `dev-session-secret` / short `SESSION_SECRET` | **IMPLEMENTED — NOT DEPLOYED** |
-| A | `APP_DEBUG=true` refused in production | **IMPLEMENTED — NOT DEPLOYED** |
-| A | New 64-char secret prepared on HostDzire (`secrets/session_secret.new`, SHA12 `380d8406176d`) | **BLOCKED — APPROVAL REQUIRED** to apply |
-| A | Apply same secret on Render Environment | **BLOCKED — APPROVAL REQUIRED** |
-| A | Deploy fail-safe build after secrets set | **BLOCKED — APPROVAL REQUIRED** |
+| A | Production refuses empty / `dev-session-secret` / short `SESSION_SECRET` | **PASS — live on Render `ae930c3`** |
+| A | `APP_DEBUG=true` refused in production | **PASS — live on Render `ae930c3`** |
+| A | New 64-char secret prepared on HostDzire (`secrets/session_secret.new`, SHA12 `380d8406176d`) | **PASS — applied 2026-11-26** (backup `.env.bak.session.20261126T154517Z`) |
+| A | Apply same secret on Render Environment | **PASS — `SESSION_SECRET` present** (SHA12 `380d8406176d`) |
+| A | Deploy fail-safe build after secrets set | **PASS — Render `ae930c3` Live**; `/health` + `/ready` HTTP 200 |
 | A | Opaque v1 Bearer sessions | **PASS** (SHA-256 hashed; not signed with `SESSION_SECRET`) |
 | A | Razorpay rejects `rzp_test_` when `APP_ENV=production` | **PASS** (existing code; HD currently has test key → payments 503) |
 | B | S3/R2 document storage adapter | **PASS** (code already present) |
@@ -42,7 +42,7 @@
 | G | Orphan `instituteera-db` audit | **PASS** (unused; localhost-only; no compose depends_on) |
 | G | Stop orphan DB (`stop-orphan-db.sh`) | **BLOCKED — APPROVAL REQUIRED** |
 | H | Authenticated E2E / RBAC / tenant / docs upload | **BLOCKED — CREDENTIAL REQUIRED** (QA accounts) |
-| I | Deploy hardened build to HD + Render | **BLOCKED — APPROVAL REQUIRED** (must rotate `SESSION_SECRET` first or boot fails) |
+| I | Deploy hardened build to HD + Render | **PASS** — HD + Render both healthy on shared secret; Render Live `ae930c3` |
 
 ---
 
@@ -73,7 +73,7 @@ Do **not** deploy the fail-safe build while HD still has a 9-character secret or
 |----------|-----------|---------------------------|
 | `APP_ENV` | production | present |
 | `APP_DEBUG` | false | present |
-| `SESSION_SECRET` | set, **len=9 (weak)** | **missing** → code default insecure until fail-safe deploys |
+| `SESSION_SECRET` | set, **len=64** (SHA12 `380d8406176d`) | **present**, same SHA12 `380d8406176d` |
 | `NEON_DATABASE_URL` | set → same Neon DB | present |
 | `SCHOOL_SECRETS_KEY` | **missing** (`school_secrets_configured=false`) | present |
 | `DOCUMENT_STORAGE_BACKEND` | `local` | **missing** (default `none`) |

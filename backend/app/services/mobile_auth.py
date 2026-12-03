@@ -154,12 +154,21 @@ def _class_section_payload(db: Session, class_section_id: int) -> Optional[dict]
         return {"id": class_section_id}
     school_class = db.get(SchoolClass, cs.class_id)
     section = db.get(Section, cs.section_id)
+    class_name = school_class.name if school_class is not None else ""
+    section_name = section.name if section is not None else ""
+    # Flutter home header uses class_section.full_name (not nested class/section).
+    if class_name and section_name:
+        full_name = f"{class_name} - {section_name}"
+    else:
+        full_name = class_name or section_name or ""
     return {
         "id": cs.id,
         "class_id": cs.class_id,
         "section_id": cs.section_id,
         "medium_id": cs.medium_id,
         "school_id": cs.school_id,
+        "name": full_name,
+        "full_name": full_name,
         "class": None if school_class is None else {"id": school_class.id, "name": school_class.name},
         "section": None if section is None else {"id": section.id, "name": section.name},
     }

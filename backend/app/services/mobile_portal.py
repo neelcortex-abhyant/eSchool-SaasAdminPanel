@@ -468,32 +468,10 @@ def list_lesson_topics(
 
 
 def list_class_subjects(db: Session, school: School, student: Student) -> dict:
-    link = db.get(ClassSection, student.class_section_id)
-    if link is None:
-        return ok("Data Fetched Successfully", [])
-    rows = list(
-        db.scalars(
-            select(ClassSubject).where(
-                ClassSubject.school_id == school.id,
-                ClassSubject.class_id == link.class_id,
-                ClassSubject.deleted_at.is_(None),
-            )
-        )
-    )
-    data = []
-    for cs in rows:
-        subject = db.get(Subject, cs.subject_id)
-        payload = _subject_payload(subject)
-        payload["class_subject_id"] = cs.id
-        data.append(
-            {
-                "id": cs.id,
-                "class_id": cs.class_id,
-                "subject_id": cs.subject_id,
-                "subject": payload,
-            }
-        )
-    return ok("Data Fetched Successfully", data)
+    """Flutter ClassRepository expects ``data.elective_subject_group``."""
+    from app.services import mobile_flutter_compat as flutter_compat
+
+    return flutter_compat.class_subjects_elective_groups(db, school, student)
 
 
 def exam_marks_for_student(db: Session, school: School, user: User, *, page: int = 1) -> dict:
@@ -543,42 +521,15 @@ def exam_details(db: Session, school: School, user: User, exam_id: int) -> dict:
 
 
 def online_exam_list(db: Session, school: School, user: User, *, page: int = 1) -> dict:
-    try:
-        envelope = online_svc.list_student_assessments(
-            db, school.id, user, page=page or 1, page_size=20
-        )
-    except AcademicError as exc:
-        return fail(exc.detail, code=exc.status_code)
-    items = envelope.get("items") or envelope.get("data") or []
-    if isinstance(items, dict):
-        items = items.get("data") or items.get("items") or []
-    return ok("Data Fetched Successfully", _paginate(items, page=page or 1))
+    from app.services import mobile_flutter_compat as flutter_compat
+
+    return flutter_compat.online_exam_list_flutter(db, school, user, page=page or 1)
 
 
 def leave_settings(db: Session, school_id: int) -> dict:
-    row = db.scalar(
-        select(SchoolLeaveSetting).where(
-            SchoolLeaveSetting.school_id == school_id,
-            SchoolLeaveSetting.deleted_at.is_(None),
-        )
-    )
-    policy: dict = {}
-    if row and row.policy_json:
-        try:
-            loaded = json.loads(row.policy_json)
-            if isinstance(loaded, dict):
-                policy = loaded
-        except json.JSONDecodeError:
-            policy = {}
-    data = {
-        "id": row.id if row else None,
-        "school_id": school_id,
-        "notes": row.notes if row else None,
-        "holiday": policy.get("holiday") or policy.get("holidays") or [],
-        "session_year": policy.get("session_year"),
-        "weekly_off": policy.get("weekly_off") or policy.get("week_off") or [],
-    }
-    return ok("Data Fetched Successfully", data)
+    from app.services import mobile_flutter_compat as flutter_compat
+
+    return flutter_compat.leave_settings_flutter(db, school_id)
 
 
 def list_teachers_for_child(db: Session, school: School, student: Student) -> dict:
