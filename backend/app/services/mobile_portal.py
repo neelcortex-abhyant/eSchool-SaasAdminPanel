@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 from typing import Any, Optional
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.responses import INVALID_USER_DETAILS, VALIDATION_ERROR, fail, ok
@@ -26,6 +26,7 @@ from app.models.tables import (
     Student,
     StudentGuardian,
     Subject,
+    TeacherAssignment,
     User,
 )
 from app.services.mobile_auth import find_school, validation_error
@@ -45,18 +46,52 @@ def _dt(value: Any) -> Any:
     return value
 
 
-def _subject_payload(row: Subject | None) -> dict:
+def _subject_payload(row: Subject | None, *, class_subject_id: int | None = None) -> dict:
     if row is None:
         return {}
-    return {
+    subject_type = getattr(row, "type", None) or "Theory"
+    payload = {
         "id": row.id,
         "name": row.name,
         "code": getattr(row, "code", None),
         "bg_color": getattr(row, "bg_color", None) or "#000000",
         "image": getattr(row, "image", None) or "",
         "medium_id": getattr(row, "medium_id", None),
-        "type": getattr(row, "type", None) or "Theory",
+        "type": subject_type,
         "school_id": row.school_id,
+        "name_with_type": f"{row.name} - {subject_type}" if row.name else subject_type,
+    }
+    if class_subject_id is not None:
+        payload["class_subject_id"] = class_subject_id
+    return payload
+
+
+def _teacher_payload(user: User | None) -> dict | None:
+    """Flutter ``Teacher.fromJson`` — UI uses ``full_name`` and optional ``mobile``."""
+    if user is None:
+        return None
+    first = (user.first_name or "").strip()
+    last = (user.last_name or "").strip()
+    full_name = f"{first} {last}".strip() or first or last
+    return {
+        "id": user.id,
+        "first_name": user.first_name,
+        "last_name": user.last_name,
+        "country_code": getattr(user, "country_code", None),
+        "mobile": user.mobile,
+        "email": user.email,
+        "gender": user.gender,
+        "image": user.image or "",
+        "dob": _dt(getattr(user, "dob", None)),
+        "current_address": getattr(user, "current_address", None),
+        "permanent_address": getattr(user, "permanent_address", None),
+        "status": getattr(user, "status", None),
+        "reset_request": getattr(user, "reset_request", None),
+        "school_id": user.school_id,
+        "created_at": _dt(getattr(user, "created_at", None)),
+        "updated_at": _dt(getattr(user, "updated_at", None)),
+        "full_name": full_name,
+        "role": "Teacher",
     }
 
 
@@ -533,35 +568,117 @@ def leave_settings(db: Session, school_id: int) -> dict:
 
 
 def list_teachers_for_child(db: Session, school: School, student: Student) -> dict:
-    """Teachers assigned via class timetable entries for the child's section."""
-    teacher_ids = list(
+    """Return Flutter ``SubjectTeacher`` rows for the child's class section.
+
+    Sources (real rows only, never invented):
+    1. ``teacher_assignments`` for this class_section (+ session match or null session)
+    2. Distinct ``class_timetable_entries`` teacher/subject pairs for the same section
+
+    Flutter ``ParentRepository.fetchChildTeachers`` expects ``data`` to be a **list** of
+    subject-teacher objects with nested ``teacher`` (incl. ``full_name``) and ``subject``
+    (incl. ``name_with_type``). A flat teacher list causes parse failures.
+    """
+    if student.class_section_id is None:
+        return ok("Data Fetched Successfully", [])
+
+    link = db.get(ClassSection, student.class_section_id)
+    class_id = link.class_id if link is not None and link.deleted_at is None else None
+
+    class_subject_by_subject: dict[int, int] = {}
+    if class_id is not None:
+        for cs in db.scalars(
+            select(ClassSubject).where(
+                ClassSubject.school_id == school.id,
+                ClassSubject.class_id == class_id,
+                ClassSubject.deleted_at.is_(None),
+            )
+        ):
+            class_subject_by_subject[cs.subject_id] = cs.id
+
+    assignments = list(
         db.scalars(
-            select(ClassTimetableEntry.teacher_user_id)
-            .where(
+            select(TeacherAssignment).where(
+                TeacherAssignment.school_id == school.id,
+                TeacherAssignment.class_section_id == student.class_section_id,
+                TeacherAssignment.deleted_at.is_(None),
+                or_(
+                    TeacherAssignment.session_year_id.is_(None),
+                    TeacherAssignment.session_year_id == student.session_year_id,
+                ),
+            )
+        )
+    )
+
+    # Deduplicate by (teacher_user_id, subject_id); prefer assignment rows.
+    seen: set[tuple[int, int]] = set()
+    pairs: list[tuple[int, int, int | None, int | None]] = []
+    # tuple: teacher_user_id, subject_id, row_id, class_subject_id
+    for row in assignments:
+        key = (row.teacher_user_id, row.subject_id)
+        if key in seen:
+            continue
+        seen.add(key)
+        pairs.append(
+            (
+                row.teacher_user_id,
+                row.subject_id,
+                row.id,
+                class_subject_by_subject.get(row.subject_id),
+            )
+        )
+
+    timetable_rows = list(
+        db.scalars(
+            select(ClassTimetableEntry).where(
                 ClassTimetableEntry.school_id == school.id,
                 ClassTimetableEntry.class_section_id == student.class_section_id,
                 ClassTimetableEntry.session_year_id == student.session_year_id,
                 ClassTimetableEntry.deleted_at.is_(None),
-                ClassTimetableEntry.teacher_user_id.is_not(None),
             )
-            .distinct()
         )
     )
-    data = []
-    for tid in teacher_ids:
-        user = db.get(User, tid)
-        if user is None or user.deleted_at is not None:
+    for row in timetable_rows:
+        key = (row.teacher_user_id, row.subject_id)
+        if key in seen:
             continue
+        seen.add(key)
+        pairs.append(
+            (
+                row.teacher_user_id,
+                row.subject_id,
+                row.id,
+                class_subject_by_subject.get(row.subject_id),
+            )
+        )
+
+    data: list[dict] = []
+    for teacher_user_id, subject_id, row_id, class_subject_id in pairs:
+        teacher_user = db.get(User, teacher_user_id)
+        if teacher_user is None or teacher_user.deleted_at is not None:
+            continue
+        if teacher_user.school_id is not None and teacher_user.school_id != school.id:
+            continue
+        subject = db.get(Subject, subject_id)
+        if subject is None or subject.deleted_at is not None:
+            continue
+        if school.id is not None and subject.school_id != school.id:
+            continue
+        subject_payload = _subject_payload(subject, class_subject_id=class_subject_id)
         data.append(
             {
-                "id": user.id,
-                "first_name": user.first_name,
-                "last_name": user.last_name,
-                "email": user.email,
-                "mobile": user.mobile,
-                "image": user.image,
+                "id": row_id,
+                "class_section_id": student.class_section_id,
+                "subject_id": subject_id,
+                "teacher_id": teacher_user_id,
+                "class_subject_id": class_subject_id,
+                "semester_id": None,
+                "school_id": school.id,
+                "subject_with_name": subject.name,
+                "subject": subject_payload,
+                "teacher": _teacher_payload(teacher_user),
             }
         )
+
     return ok("Data Fetched Successfully", data)
 
 

@@ -15,6 +15,7 @@ from app.api.deps import (
     require_guardian_user,
     require_student_user,
     require_tenant_user,
+    tenant_student,
 )
 from app.core.responses import INACTIVE_CHILD, fail, ok
 from app.models.tables import School, User
@@ -23,6 +24,7 @@ from app.services import mobile_portal as portal
 from app.services.mobile_auth import (
     normalize_school_code,
     student_user_resource,
+    user_roles,
     validation_error,
 )
 from app.services.v1.school_academics import AcademicError
@@ -281,13 +283,39 @@ async def parent_sliders(
 @router.get("/teachers")
 async def teachers_for_child(
     child_id: Optional[int] = Query(default=None),
-    tenant: Tuple[Session, User, School] = Depends(require_guardian_user),
+    student_id: Optional[int] = Query(default=None),
+    tenant: Tuple[Session, User, School] = Depends(require_tenant_user),
 ):
+    """Flutter Teachers screen (student + parent).
+
+    - ParentRepository always calls ``GET /api/teachers?student_id=<id>``.
+    - Student app navigates here with the logged-in profile id (Laravel user id).
+    - Parent app passes a child id (student row id or child user id).
+
+    Must accept student tokens (not guardian-only) and return SubjectTeacher-shaped
+    rows (or ``[]``), never Unauthorized / non-list ``data``.
+    """
     db, user, school = tenant
-    child, err = _child_or_fail(db, user, school, child_id)
-    if err is not None:
-        return err
-    return portal.list_teachers_for_child(db, school, child)
+    target_id = child_id if child_id is not None else student_id
+    roles = user_roles(db, user.id)
+
+    if "Guardian" in roles or "Parent" in roles:
+        child, err = _child_or_fail(db, user, school, target_id)
+        if err is not None:
+            return err
+        return portal.list_teachers_for_child(db, school, child)
+
+    student = tenant_student(db, user, school)
+    if student is None:
+        return fail("Unauthorized Access")
+    # Student may only request their own teachers (profile id is user.id).
+    if target_id is not None and int(target_id) not in {
+        int(student.id),
+        int(student.user_id),
+        int(user.id),
+    }:
+        return fail("Unauthorized Access")
+    return portal.list_teachers_for_child(db, school, student)
 
 
 @router.get("/leave-settings")
