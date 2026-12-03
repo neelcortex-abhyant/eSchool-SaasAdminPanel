@@ -39,6 +39,8 @@ __all__ = [
     "SupportTicketListOut",
     "ContactInquiryListOut",
     "IntegrationSettingsListOut",
+    "DomainVerificationOut",
+    "DomainSettingsOut",
 ]
 
 
@@ -346,3 +348,23 @@ class OnlineAssessmentAttemptListOut(_Out):
     total: int = 0
     page: int = 1
     page_size: int = 20
+
+
+class DomainVerificationOut(_Out):
+    txt_name: str | None = None
+    txt_value: str | None = None
+    cname_name: str | None = None
+    cname_target: str | None = None
+
+
+class DomainSettingsOut(_Out):
+    """Named success model for school-admin domain GET/PATCH/verify."""
+
+    slug: str | None = None
+    default_url: str | None = None
+    domain_type: str = "default"
+    custom_domain: str | None = None
+    domain_status: str | None = None
+    verification: DomainVerificationOut | dict[str, Any] | None = None
+    last_checked_at: str | None = None
+    last_error: str | None = None

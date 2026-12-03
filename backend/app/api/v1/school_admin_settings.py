@@ -721,7 +721,7 @@ class DomainPatchBody(BaseModel):
     custom_domain: str | None = Field(default=None, max_length=253)
 
 
-@router.get("/domain")
+@router.get("/domain", responses=settings_out.json_response(settings_out.DomainSettingsOut))
 def get_domain_settings(
     auth: Annotated[AuthContext, Depends(require_settings)],
     db: Annotated[Session, Depends(central_db)],
@@ -729,7 +729,7 @@ def get_domain_settings(
     return _run(lambda: domain_svc.get_domain_settings(db, _school_id(auth)))
 
 
-@router.patch("/domain")
+@router.patch("/domain", responses=settings_out.json_response(settings_out.DomainSettingsOut))
 def patch_domain_settings(
     body: DomainPatchBody,
     auth: Annotated[AuthContext, Depends(require_settings)],
@@ -744,7 +744,10 @@ def patch_domain_settings(
     )
 
 
-@router.post("/domain/verify")
+@router.post(
+    "/domain/verify",
+    responses=settings_out.json_response(settings_out.DomainSettingsOut),
+)
 def verify_domain_settings(
     auth: Annotated[AuthContext, Depends(require_settings)],
     db: Annotated[Session, Depends(central_db)],

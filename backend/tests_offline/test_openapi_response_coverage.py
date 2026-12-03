@@ -33,6 +33,8 @@ _REQUIRED_NAMED_RESPONSES = {
     ("POST", "/api/v1/school-admin/support-tickets", "201"),
     ("PUT", "/api/v1/school-admin/online-exam-terms", "200"),
     ("PUT", "/api/v1/school-admin/subjects/{subject_id}/classes", "200"),
+    ("PATCH", "/api/v1/school-admin/domain", "200"),
+    ("POST", "/api/v1/school-admin/domain/verify", "200"),
 }
 
 

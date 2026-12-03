@@ -39,7 +39,8 @@ def test_alembic_single_head_0045():
 
     cfg = Config("alembic.ini")
     script = ScriptDirectory.from_config(cfg)
-    assert script.get_heads() == ["20261106_0048"]
+    assert script.get_heads() == ["20261126_0049"]
+    assert script.get_revision("20261126_0049").down_revision == "20261106_0048"
     assert script.get_revision("20261106_0048").down_revision == "20261106_0047"
     rev47 = script.get_revision("20261106_0047")
     assert rev47 is not None
