@@ -22,6 +22,14 @@ import {
   type HomeworkPage,
   type PortalResult,
   type SubjectBundle,
+  type ExamMarks,
+  type LaravelAssignment,
+  type LaravelFee,
+  type TimetableSlot,
+  clockTime,
+  feesFromParentList,
+  homeworkFromAssignments,
+  timetableByDay,
 } from "@/lib/portal/api";
 
 type Load<T> = { state: "loading" } | { state: "ok"; data: T } | { state: "soon"; message: string } | { state: "error"; message: string };
@@ -46,6 +54,11 @@ export function usePortalData<T>(load: () => Promise<PortalResult<T>>, deps: unk
     };
   }, [run, tick]);
   return { ...result, reload: () => setTick((t) => t + 1) };
+}
+
+/** The same load, with its data converted (for parent routes that answer in another shape). */
+function mapLoad<T, U>(load: Load<T> & { reload: () => void }, convert: (data: T) => U): Load<U> & { reload: () => void } {
+  return load.state === "ok" ? { state: "ok", data: convert(load.data), reload: load.reload } : (load as Load<U> & { reload: () => void });
 }
 
 function Section({ title, description, children }: { title: string; description?: string; children: ReactNode }) {
@@ -164,12 +177,35 @@ export function AttendanceSection() {
 export function TimetableSection() {
   const session = usePortalSession();
   const student = currentStudent(session);
-  // The backend's student timetable route is still a placeholder (it always answers an empty list),
-  // and the parent one isn't ported: both are shown as coming soon rather than "no classes".
-  const load = usePortalData(() => (session.role === "student" ? portalGet<unknown[]>("/student/timetable") : portalGet<unknown[]>("/parent/timetable", childQuery(session))), [session.role, student?.id]);
+  const load = usePortalData(() => portalGet<TimetableSlot[]>(rolePath(session, "timetable"), childQuery(session)), [session.role, student?.id]);
+  const today = new Date().toLocaleDateString("en-US", { weekday: "long" });
   return (
-    <Section title="Timetable">
-      {load.state === "loading" ? <div className="skeleton" style={{ height: 120 }} /> : <ComingSoon what="The class timetable" />}
+    <Section title="Timetable" description="The class timetable for this week.">
+      <Loaded load={load} what="The class timetable" empty={(rows) => !rows?.length}>
+        {(rows) => (
+          <div className="portal-timetable">
+            {timetableByDay(rows).map(({ day, slots }) => (
+              <section key={day} className={`portal-day${day === today ? " is-today" : ""}`} aria-label={day}>
+                <h2>
+                  {day}
+                  {day === today ? <Chip tone="amber">Today</Chip> : null}
+                </h2>
+                <ul className="portal-list">
+                  {slots.map((slot) => (
+                    <li key={slot.id}>
+                      <span>
+                        {clockTime(slot.start_time)} – {clockTime(slot.end_time)}
+                      </span>
+                      <strong>{slot.subject?.name || slot.note || "Break"}</strong>
+                      <span className="muted">{[slot.teacher_first_name, slot.teacher_last_name].filter(Boolean).join(" ")}</span>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            ))}
+          </div>
+        )}
+      </Loaded>
     </Section>
   );
 }
@@ -179,10 +215,17 @@ export function TimetableSection() {
 export function HomeworkSection() {
   const session = usePortalSession();
   const student = currentStudent(session);
-  const load = usePortalData(() => (session.role === "student" ? portalGet<HomeworkPage>("/student/homework", { page_size: 50 }) : Promise.resolve<PortalResult<HomeworkPage>>({ ok: false, comingSoon: true, message: "", status: 501 })), [session.role, student?.id]);
+  const load = usePortalData(
+    async (): Promise<PortalResult<HomeworkPage>> => {
+      if (session.role === "student") return portalGet<HomeworkPage>("/student/homework", { page_size: 50 });
+      const result = await portalGet<{ data?: LaravelAssignment[] }>("/parent/assignments", childQuery(session));
+      return result.ok ? { ok: true, data: homeworkFromAssignments(result.data) } : result;
+    },
+    [session.role, student?.id],
+  );
   const tones: Record<string, "amber" | "green" | "blue" | "red"> = { pending: "amber", submitted: "blue", late: "red", graded: "green" };
   return (
-    <Section title="Homework" description={session.role === "student" ? "Set by your teachers, newest deadline first." : undefined}>
+    <Section title="Homework" description={session.role === "student" ? "Set by your teachers, newest deadline first." : "Homework set for your child, newest deadline first."}>
       <Loaded load={load} what={session.role === "parent" ? "Your child's homework" : "Homework"} empty={(page) => !page.items?.length}>
         {(page) => (
           <ul className="portal-cards">
@@ -315,13 +358,23 @@ export function AnnouncementsSection() {
 export function FeesSection() {
   const session = usePortalSession();
   const student = currentStudent(session);
-  const parentSoon = (): Promise<PortalResult<never>> => Promise.resolve({ ok: false, comingSoon: true, message: "", status: 501 });
-  const balance = usePortalData(() => (session.role === "student" ? portalGet<FeeBalance>("/student/fees/balance") : parentSoon()), [session.role, student?.id]);
-  const payments = usePortalData(() => (session.role === "student" ? portalGet<FeePayments>("/student/fees/payments") : parentSoon()), [session.role, student?.id]);
+  // Students: /student/fees/balance + /payments. Parents: /parent/fees?child_id, converted to the same shape.
+  const parentFees = usePortalData(
+    async (): Promise<PortalResult<ReturnType<typeof feesFromParentList>>> => {
+      if (session.role !== "parent") return { ok: false, comingSoon: false, message: "", status: 0 };
+      const result = await portalGet<{ data?: LaravelFee[] }>("/parent/fees", childQuery(session));
+      return result.ok ? { ok: true, data: feesFromParentList(result.data) } : result;
+    },
+    [session.role, student?.id],
+  );
+  const studentBalance = usePortalData(() => (session.role === "student" ? portalGet<FeeBalance>("/student/fees/balance") : Promise.resolve<PortalResult<FeeBalance>>({ ok: false, comingSoon: false, message: "", status: 0 })), [session.role, student?.id]);
+  const studentPayments = usePortalData(() => (session.role === "student" ? portalGet<FeePayments>("/student/fees/payments") : Promise.resolve<PortalResult<FeePayments>>({ ok: false, comingSoon: false, message: "", status: 0 })), [session.role, student?.id]);
+  const balance = session.role === "student" ? studentBalance : mapLoad(parentFees, (d) => d.balance);
+  const payments = session.role === "student" ? studentPayments : mapLoad(parentFees, (d) => d.payments);
   return (
     <>
       <Section title="Fees" description="What's due, by installment. Pay at the school office; online payment isn't available here yet.">
-        <Loaded load={balance} what={session.role === "parent" ? "Your child's fees" : "Fees"}>
+        <Loaded load={balance} what="Fees">
           {(data) => (
             <>
               <div className="portal-stats">
@@ -359,7 +412,7 @@ export function FeesSection() {
           )}
         </Loaded>
       </Section>
-      {session.role === "student" ? (
+      {balance.state === "ok" ? (
         <Section title="Payments">
           <Loaded load={payments} what="Payment history" empty={(data) => !data.items?.length}>
             {(data) => (
@@ -378,5 +431,40 @@ export function FeesSection() {
         </Section>
       ) : null}
     </>
+  );
+}
+
+// ---------- Results ----------
+
+export function ResultsSection() {
+  const session = usePortalSession();
+  const student = currentStudent(session);
+  const load = usePortalData(() => portalGet<{ data?: ExamMarks[] }>(rolePath(session, "exam-marks"), childQuery(session)), [session.role, student?.id]);
+  return (
+    <Section title="Results" description="Exams whose results the school has published.">
+      <Loaded load={load} what="Results" empty={(page) => !page?.data?.length}>
+        {(page) => (
+          <ul className="portal-cards">
+            {(page.data ?? []).map((exam) => (
+              <li key={exam.id} className="portal-card">
+                <div className="portal-card-head">
+                  <strong>{exam.name}</strong>
+                  {exam.result ? exam.result.passed ? <Chip tone="green">Passed</Chip> : <Chip tone="red">Not passed</Chip> : <Chip tone="grey">Result not ready</Chip>}
+                </div>
+                {exam.result ? (
+                  <p>
+                    <strong>
+                      {exam.result.total_obtained ?? "—"} / {exam.result.total_max_marks ?? "—"}
+                    </strong>
+                    {exam.result.percentage !== null && exam.result.percentage !== undefined ? <span className="muted"> · {Number(exam.result.percentage).toFixed(1)}%</span> : null}
+                  </p>
+                ) : null}
+                {exam.exam_date ? <p className="muted">{shortDate(exam.exam_date)}</p> : null}
+              </li>
+            ))}
+          </ul>
+        )}
+      </Loaded>
+    </Section>
   );
 }

@@ -465,6 +465,10 @@ export const httpPeopleService: PeopleService = {
     return parentOut(await requestAt<Raw>(`${PARENTS}/${id}/status`, json("PATCH", { status: value }), "Unable to change the parent's status."));
   },
 
+  async resetParentPassword(id, password) {
+    await requestAt<Raw>(`${PARENTS}/${id}/reset-password`, json("POST", { password }), "Unable to reset the parent's password.");
+  },
+
   async listEmployees(kind: EmployeeKind, query: EmployeeQuery = {}) {
     const params = new URLSearchParams({
       page: String(query.page ?? 1),

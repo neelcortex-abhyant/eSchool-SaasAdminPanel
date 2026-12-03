@@ -8,6 +8,7 @@ import { ChildrenManager } from "@/components/people/Links";
 import { PeoplePage, routeId } from "@/components/people/PeoplePage";
 import { InfoCard, ProfileHeader, ProfileSkeleton, useRecord } from "@/components/people/Profile";
 import { StatusAction } from "@/components/people/StatusAction";
+import { ResetParentPassword } from "@/components/people/ResetParentPassword";
 import { peopleService, peopleSupport } from "@/lib/people";
 import { IconUsers } from "@/lib/icons";
 
@@ -40,6 +41,7 @@ function ParentProfile({ id }: { id: number }) {
         meta={`${parent.children.length} linked ${parent.children.length === 1 ? "student" : "students"}`}
         actions={
           <>
+            <ResetParentPassword parent={parent} variant="button" />
             {support.edit ? (
               <Link className="btn-pill btn-pill-green" href={`/school/parents/${parent.id}/edit`}>
                 Edit parent

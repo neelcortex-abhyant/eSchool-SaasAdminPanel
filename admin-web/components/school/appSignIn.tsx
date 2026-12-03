@@ -6,10 +6,10 @@ import { api } from "@/lib/api";
 
 /**
  * Whether the server's student sign-in (POST /api/student/login, field gr_number) accepts the
- * admission number. Today it matches the student's email only; flip this once Nitish's backend
- * also matches admission_no, and every screen below switches its wording.
+ * admission number. It does since backend a095331 (3 Dec 2026): admission number first, then
+ * email. Set to false only if that is ever rolled back.
  */
-export const STUDENT_LOGIN_BY_ADMISSION_NO = false;
+export const STUDENT_LOGIN_BY_ADMISSION_NO = true;
 
 /** The signed-in school admin's school code (GET /school-admin/school, cached with the header's call). */
 export function useSchoolCode(): string | null {

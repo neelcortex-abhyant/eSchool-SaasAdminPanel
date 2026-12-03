@@ -103,7 +103,7 @@ export const LIVE_LIMITS_NOTE: Record<PeopleModule, string> = {
   students:
     "Connected to the school's server. A student can have up to 4 guardians and must keep at least one. Photos and documents are PDF, JPG or PNG (photos up to 2 MB, documents up to 5 MB).",
   parents:
-    "Connected to the school's server. New parents don't get a password here: they set one with “Forgot password” on the sign-in page.",
+    "Connected to the school's server. New parents don't get a password here: set one with Reset password on the parent's row or page, then give it to them with your school code.",
   teachers:
     "Connected to the school's server. Employment shows the employee's status (active, on leave, resigned or terminated).",
   staff:

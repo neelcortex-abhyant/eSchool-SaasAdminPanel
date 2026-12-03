@@ -81,9 +81,9 @@ const browser = await chromium.launch({ executablePath: CHROME, headless: true }
     await page.click("button.login-submit");
     const errors = await page.locator(".field-error").allTextContents();
     expect(errors.length === 3, errors.join(" | "));
-    await page.fill("#portal-school", "SCH-12");
+    await page.fill("#portal-school", "SCH 12");
     await page.click("button.login-submit");
-    expect(/without spaces or dashes/.test((await page.locator(".field-error").first().textContent()) || ""), "dash not flagged");
+    expect(/without spaces/.test((await page.locator(".field-error").first().textContent()) || ""), "space not flagged");
     return errors.join(" | ");
   });
 
@@ -113,7 +113,7 @@ const browser = await chromium.launch({ executablePath: CHROME, headless: true }
 }
 
 // ---------- student ----------
-const SECTIONS = ["home", "attendance", "timetable", "homework", "exams", "subjects", "announcements", "fees"];
+const SECTIONS = ["home", "attendance", "timetable", "homework", "exams", "results", "subjects", "announcements", "fees"];
 if (CODE && STUDENT && STUDENT_PW) {
   const context = await browser.newContext({ viewport: { width: 1366, height: 860 } });
   const page = watch(await context.newPage());
@@ -132,7 +132,7 @@ if (CODE && STUDENT && STUDENT_PW) {
       await page.waitForFunction(() => !document.querySelector(".portal-main .skeleton"), null, { timeout: 60_000 });
       expect((await page.locator(".portal-main .portal-error").count()) === 0, (await page.locator(".portal-error").first().textContent().catch(() => "")) || "error shown");
       const soon = await page.locator(".portal-main .portal-soon").count();
-      await shot(page, `${11 + i}-student-${name}`);
+      await shot(page, `${String(11 + i).padStart(2, "0")}-student-${name}`);
       return soon ? "coming soon" : "data";
     });
   }
@@ -205,7 +205,7 @@ if (CODE && PARENT && PARENT_PW) {
     await shot(page, "31-parent-second-child-attendance");
     return `now viewing ${options[1]}`;
   });
-  for (const [i, name] of ["exams", "fees", "homework"].entries()) {
+  for (const [i, name] of ["timetable", "homework", "results", "fees"].entries()) {
     await step(`R${i + 3}`, `Parent: ${name} opens without an error`, async () => {
       await page.click(`.portal-nav a[href='/student/${name}']`);
       await page.waitForFunction(() => !document.querySelector(".portal-main .skeleton"), null, { timeout: 60_000 });

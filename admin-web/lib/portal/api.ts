@@ -191,8 +191,8 @@ export function loginProblems(input: LoginInput): Partial<Record<"schoolCode" | 
   const problems: Partial<Record<"schoolCode" | "login" | "password", string>> = {};
   const code = input.schoolCode.trim();
   if (!code) problems.schoolCode = "Enter your school code.";
-  else if (!/^[A-Za-z0-9]+$/.test(code)) problems.schoolCode = "Use only the letters and numbers of the school code, without spaces or dashes.";
-  if (!input.login.trim()) problems.login = input.role === "student" ? "Enter your GR number or email." : "Enter your email address.";
+  else if (!/^[A-Za-z0-9_-]+$/.test(code)) problems.schoolCode = "Use only the letters, numbers, - and _ of the school code, without spaces.";
+  if (!input.login.trim()) problems.login = input.role === "student" ? "Enter your admission (GR) number or email." : "Enter your email address.";
   else if (input.role === "parent" && !input.login.includes("@")) problems.login = "Enter a valid email address.";
   if (!input.password) problems.password = "Enter your password.";
   return problems;
@@ -226,7 +226,7 @@ export async function portalLogin(input: LoginInput): Promise<LoginOutcome> {
   if (body.error || !body.token || !body.data) {
     const message = body.message || "";
     if (/invalid login/i.test(message)) {
-      return { ok: false, message: input.role === "student" ? "Wrong school code, GR number/email or password." : "Wrong school code, email or password." };
+      return { ok: false, message: input.role === "student" ? "Wrong school code, admission number/email or password." : "Wrong school code, email or password." };
     }
     if (/deactivated/i.test(message)) return { ok: false, message: "This account has been deactivated. Contact your school." };
     return { ok: false, message: message.replace(/_/g, " ") || "Sign-in failed. Please try again." };
@@ -312,3 +312,114 @@ export function shortDate(value: string | null | undefined): string {
   const date = new Date(value.length <= 10 ? `${value}T00:00:00` : value);
   return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
 }
+
+// ---------- routes Nitish ported on 3 Dec 2026 (backend a095331..5f077df) ----------
+
+/** GET /student/timetable, /parent/timetable?child_id: one row per period. */
+export type TimetableSlot = {
+  id: number;
+  day: string;
+  start_time: string;
+  end_time: string;
+  subject?: { name?: string | null; code?: string | null } | null;
+  teacher_first_name?: string | null;
+  teacher_last_name?: string | null;
+  note?: string | null;
+};
+
+export const WEEK_DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+
+/** Periods grouped by weekday (Monday first), each day sorted by start time. */
+export function timetableByDay(slots: TimetableSlot[]): { day: string; slots: TimetableSlot[] }[] {
+  const groups = new Map<string, TimetableSlot[]>();
+  for (const slot of slots) {
+    const day = slot.day || "Other";
+    groups.set(day, [...(groups.get(day) ?? []), slot]);
+  }
+  const rank = (day: string) => {
+    const i = WEEK_DAYS.indexOf(day);
+    return i < 0 ? 99 : i;
+  };
+  return [...groups.entries()]
+    .sort((a, b) => rank(a[0]) - rank(b[0]))
+    .map(([day, list]) => ({ day, slots: [...list].sort((a, b) => a.start_time.localeCompare(b.start_time)) }));
+}
+
+/** "09:00:00" → "9:00 AM". */
+export function clockTime(value: string | null | undefined): string {
+  const match = /^(\d{1,2}):(\d{2})/.exec(value ?? "");
+  if (!match) return value || "";
+  const h = Number(match[1]);
+  return `${h % 12 || 12}:${match[2]} ${h < 12 ? "AM" : "PM"}`;
+}
+
+/** GET /parent/assignments?child_id (Laravel shape) → the portal's Homework rows. */
+export type LaravelAssignment = {
+  id: number;
+  name?: string | null;
+  instructions?: string | null;
+  due_date?: string | null;
+  points?: number | null;
+  class_subject?: { subject?: { name?: string | null } | null } | null;
+  submission?: { id?: number; status?: number } | Record<string, never> | null;
+};
+
+export function homeworkFromAssignments(page: { data?: LaravelAssignment[] } | null | undefined): HomeworkPage {
+  const items = (page?.data ?? []).map((row): Homework => {
+    const sub = (row.submission ?? {}) as { id?: number; status?: number };
+    const status = !sub.id ? "pending" : sub.status === 2 ? "graded" : "submitted";
+    return {
+      id: row.id,
+      title: row.name || "Homework",
+      instructions: row.instructions,
+      subject_name: row.class_subject?.subject?.name ?? null,
+      deadline_at: row.due_date ?? null,
+      max_marks: row.points ?? null,
+      my_submission_status: status,
+    };
+  });
+  return { items, total: items.length };
+}
+
+/** GET /parent/fees?child_id (Laravel shape) → the same totals the student's fee screen shows. */
+export type LaravelFee = {
+  id: number;
+  name?: string | null;
+  net_payable_amount?: number | null;
+  total_compulsory_fees?: number | null;
+  installments?: { id: number; name: string; due_date?: string | null; amount: number; paid?: number | null }[];
+  fees_paid?: { id: number; amount: number; mode?: string | null; status?: string | null; date?: string | null; cheque_no?: string | null }[];
+};
+
+export function feesFromParentList(page: { data?: LaravelFee[] } | null | undefined): { balance: FeeBalance; payments: FeePayments } {
+  const fees = page?.data ?? [];
+  let payable = 0;
+  let paid = 0;
+  const payments: FeePayment[] = [];
+  const assignments = fees.map((fee) => {
+    const feePayable = Number(fee.net_payable_amount ?? fee.total_compulsory_fees ?? 0);
+    const feePaid = (fee.fees_paid ?? []).filter((p) => (p.status ?? "Success") === "Success").reduce((sum, p) => sum + Number(p.amount || 0), 0);
+    payable += feePayable;
+    paid += feePaid;
+    for (const p of fee.fees_paid ?? []) payments.push({ id: p.id, amount: Number(p.amount || 0), method: p.mode ?? null, paid_on: p.date ?? null, receipt_no: p.cheque_no || null, status: (p.status ?? "Success") === "Success" ? "success" : String(p.status).toLowerCase() });
+    const installments: FeeInstallment[] = (fee.installments ?? []).map((inst) => ({
+      id: inst.id,
+      name: inst.name,
+      due_date: (inst.due_date ?? "").slice(0, 10),
+      amount: Number(inst.amount || 0),
+      allocated: Number(inst.paid || 0),
+      outstanding: Math.max(0, Number(inst.amount || 0) - Number(inst.paid || 0)),
+    }));
+    return { assignment_id: fee.id, structure_id: fee.id, payable: feePayable, paid: feePaid, outstanding: Math.max(0, feePayable - feePaid), installments };
+  });
+  payments.sort((a, b) => String(b.paid_on).localeCompare(String(a.paid_on)));
+  return { balance: { payable, paid, outstanding: Math.max(0, payable - paid), assignments }, payments: { items: payments, total: payments.length } };
+}
+
+/** GET /student/exam-marks, /parent/exam-marks?child_id: published exams with the student's result. */
+export type ExamMarks = {
+  id: number;
+  name: string;
+  exam_date?: string | null;
+  result?: { total_max_marks?: number | null; total_obtained?: number | null; percentage?: number | null; passed?: boolean | null } | null;
+};

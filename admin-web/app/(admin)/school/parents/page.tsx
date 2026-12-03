@@ -8,6 +8,7 @@ import { StatusBadge } from "@/components/ui/StatusBadge";
 import { useDebounced, usePagedList } from "@/components/ui/hooks";
 import { PeoplePage } from "@/components/people/PeoplePage";
 import { StatusAction } from "@/components/people/StatusAction";
+import { ResetParentPassword } from "@/components/people/ResetParentPassword";
 import { peopleService, peopleSupport, type Parent } from "@/lib/people";
 import { IconUsers } from "@/lib/icons";
 
@@ -126,6 +127,7 @@ function ParentList() {
                     onChanged={() => reload()}
                   />
                 ) : null}
+                <ResetParentPassword parent={row} />
               </>
             )}
           />

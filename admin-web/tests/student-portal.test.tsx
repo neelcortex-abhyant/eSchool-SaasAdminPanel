@@ -6,6 +6,10 @@ import {
   PORTAL_SESSION_KEY,
   TIMEOUT_MESSAGE,
   attendanceSummary,
+  clockTime,
+  feesFromParentList,
+  homeworkFromAssignments,
+  timetableByDay,
   currentStudent,
   loadPortalSession,
   loginProblems,
@@ -65,7 +69,7 @@ describe("portal sign-in (Nitish's /api/student/login and /api/parent/login)", (
 
   it("turns the backend's refusals into plain messages", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => json(200, { error: true, message: "Invalid Login Credentials", code: 101 })));
-    expect(await portalLogin({ role: "student", schoolCode: "X1", login: "GR1", password: "p" })).toEqual({ ok: false, message: "Wrong school code, GR number/email or password." });
+    expect(await portalLogin({ role: "student", schoolCode: "X1", login: "GR1", password: "p" })).toEqual({ ok: false, message: "Wrong school code, admission number/email or password." });
     vi.stubGlobal("fetch", vi.fn(async () => json(200, { error: true, message: "your_account_has_been_deactivated_please_contact_admin", code: 103 })));
     expect(await portalLogin({ role: "parent", schoolCode: "X1", login: "a@b.co", password: "p" })).toEqual({ ok: false, message: "This account has been deactivated. Contact your school." });
     vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("Failed to fetch"); }));
@@ -73,8 +77,9 @@ describe("portal sign-in (Nitish's /api/student/login and /api/parent/login)", (
   });
 
   it("checks the form before sending", () => {
-    expect(loginProblems({ role: "student", schoolCode: "", login: "", password: "" })).toEqual({ schoolCode: "Enter your school code.", login: "Enter your GR number or email.", password: "Enter your password." });
-    expect(loginProblems({ role: "student", schoolCode: "SCH-12", login: "GR1", password: "x" }).schoolCode).toMatch(/without spaces or dashes/);
+    expect(loginProblems({ role: "student", schoolCode: "", login: "", password: "" })).toEqual({ schoolCode: "Enter your school code.", login: "Enter your admission (GR) number or email.", password: "Enter your password." });
+    expect(loginProblems({ role: "student", schoolCode: "SCH-12", login: "GR1", password: "x" }).schoolCode).toBeUndefined();
+    expect(loginProblems({ role: "student", schoolCode: "SCH 12", login: "GR1", password: "x" }).schoolCode).toMatch(/without spaces/);
     expect(loginProblems({ role: "parent", schoolCode: "SCH12", login: "ravi", password: "x" }).login).toBe("Enter a valid email address.");
   });
 
@@ -84,7 +89,7 @@ describe("portal sign-in (Nitish's /api/student/login and /api/parent/login)", (
     vi.stubGlobal("fetch", fetchMock);
     render(<PortalLogin />);
     fireEvent.change(screen.getByLabelText("School code"), { target: { value: "qasunrise1" } });
-    fireEvent.change(screen.getByLabelText("GR number or email"), { target: { value: "GR100" } });
+    fireEvent.change(screen.getByLabelText("Admission (GR) number or email"), { target: { value: "GR100" } });
     fireEvent.change(screen.getByLabelText("Password"), { target: { value: "secret-1" } });
     const form = screen.getByRole("button", { name: /Sign in/ }).closest("form") as HTMLFormElement;
     fireEvent.submit(form);
@@ -99,7 +104,7 @@ describe("portal sign-in (Nitish's /api/student/login and /api/parent/login)", (
     vi.stubGlobal("fetch", vi.fn(async () => json(200, { error: true, message: "Invalid Login Credentials", code: 101 })));
     render(<PortalLogin />);
     fireEvent.change(screen.getByLabelText("School code"), { target: { value: "QASUNRISE1" } });
-    fireEvent.change(screen.getByLabelText("GR number or email"), { target: { value: "GR100" } });
+    fireEvent.change(screen.getByLabelText("Admission (GR) number or email"), { target: { value: "GR100" } });
     fireEvent.change(screen.getByLabelText("Password"), { target: { value: "wrong" } });
     fireEvent.click(screen.getByRole("button", { name: /Sign in/ }));
     expect((await screen.findByRole("alert")).textContent).toContain("Wrong school code");
@@ -155,5 +160,52 @@ describe("portal requests", () => {
   it("summarises attendance (1 present, 0 absent)", () => {
     expect(attendanceSummary([{ id: 1, date: "2026-11-02", type: 1 }, { id: 2, date: "2026-11-03", type: 0 }, { id: 3, date: "2026-11-04", type: 1 }, { id: 4, date: "2026-11-05", type: 1 }])).toEqual({ present: 3, absent: 1, marked: 4, percent: 75 });
     expect(attendanceSummary([]).percent).toBeNull();
+  });
+});
+
+describe("routes ported on 3 Dec (timetable, parent homework and fees)", () => {
+  it("groups the timetable by weekday, Monday first, periods in order", () => {
+    const days = timetableByDay([
+      { id: 3, day: "Tuesday", start_time: "09:00:00", end_time: "09:45:00", subject: { name: "Science" } },
+      { id: 2, day: "Monday", start_time: "10:00:00", end_time: "10:45:00", subject: { name: "English" } },
+      { id: 1, day: "Monday", start_time: "09:00:00", end_time: "09:45:00", subject: { name: "Maths" } },
+    ]);
+    expect(days.map((d) => d.day)).toEqual(["Monday", "Tuesday"]);
+    expect(days[0].slots.map((s) => s.subject?.name)).toEqual(["Maths", "English"]);
+    expect(clockTime("13:05:00")).toBe("1:05 PM");
+    expect(clockTime("09:00:00")).toBe("9:00 AM");
+  });
+
+  it("reads a parent's homework list (Laravel shape) with submission status", () => {
+    const page = homeworkFromAssignments({
+      data: [
+        { id: 1, name: "Fractions", due_date: "2026-12-05", class_subject: { subject: { name: "Maths" } }, submission: {} },
+        { id: 2, name: "Leaf diagram", submission: { id: 9, status: 2 } },
+      ],
+    });
+    expect(page.items.map((h) => [h.title, h.subject_name, h.my_submission_status])).toEqual([
+      ["Fractions", "Maths", "pending"],
+      ["Leaf diagram", null, "graded"],
+    ]);
+  });
+
+  it("totals a parent's fees and lists payments, newest first", () => {
+    const { balance, payments } = feesFromParentList({
+      data: [
+        {
+          id: 1,
+          name: "Class 5 annual fees",
+          net_payable_amount: 12000,
+          installments: [
+            { id: 1, name: "Installment 1", due_date: "2026-07-01", amount: 6000, paid: 6000 },
+            { id: 2, name: "Installment 2", due_date: "2026-12-01", amount: 6000, paid: 0 },
+          ],
+          fees_paid: [{ id: 5, amount: 6000, mode: "cash", status: "Success", date: "2026-06-28" }],
+        },
+      ],
+    });
+    expect([balance.payable, balance.paid, balance.outstanding]).toEqual([12000, 6000, 6000]);
+    expect(balance.assignments[0].installments.map((i) => i.outstanding)).toEqual([0, 6000]);
+    expect(payments.items[0]).toMatchObject({ amount: 6000, method: "cash", status: "success" });
   });
 });

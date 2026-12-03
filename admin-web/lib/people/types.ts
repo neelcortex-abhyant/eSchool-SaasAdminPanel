@@ -257,6 +257,8 @@ export interface PeopleService {
   createParent(input: ParentCreateInput): Promise<Parent>;
   updateParent(id: number, input: ParentInput): Promise<Parent>;
   setParentStatus(id: number, status: RecordStatus): Promise<Parent>;
+  /** Sets a new parent-app password (POST /school-admin/parents/{id}/reset-password, min 8). */
+  resetParentPassword(id: number, password: string): Promise<void>;
 
   listEmployees(kind: EmployeeKind, query?: EmployeeQuery): Promise<Page<EmployeeRow>>;
   listDepartments(kind: EmployeeKind): Promise<string[]>;

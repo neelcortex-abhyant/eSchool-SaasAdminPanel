@@ -870,6 +870,12 @@ export const mockPeopleService: PeopleService = {
     save();
     return delay(parentDetail(row));
   },
+  async resetParentPassword(id, password) {
+    ownParent(id);
+    if (password.length < 8) throw Object.assign(new Error("password must be at least 8 characters"), { status: 422 });
+    await delay(null); // sample data keeps no passwords
+  },
+
 
   async listEmployees(kind: EmployeeKind, query: EmployeeQuery = {}) {
     const data = db();

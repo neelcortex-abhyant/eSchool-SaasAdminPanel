@@ -9,6 +9,7 @@ export const MISMATCH = "Passwords do not match.";
 export function newPasswordProblems(password: string, confirm: string, min = MIN_PASSWORD): { password?: string; confirm?: string } {
   const problems: { password?: string; confirm?: string } = {};
   if (password.length < min) problems.password = `Use at least ${min} characters.`;
+  else if (password !== password.trim()) problems.password = "Don't start or end the password with a space.";
   else if (password.length > 128) problems.password = "Use 128 characters or fewer.";
   if (!confirm) problems.confirm = "Type the password again.";
   else if (confirm !== password) problems.confirm = MISMATCH;

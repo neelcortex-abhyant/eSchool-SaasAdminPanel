@@ -124,7 +124,7 @@ export default function PortalLogin() {
           </div>
 
           <div className="form-field">
-            <label htmlFor="portal-login">{isStudent ? "GR number or email" : "Email address"}</label>
+            <label htmlFor="portal-login">{isStudent ? "Admission (GR) number or email" : "Email address"}</label>
             <input
               id="portal-login"
               type={isStudent ? "text" : "email"}
@@ -133,7 +133,7 @@ export default function PortalLogin() {
                 setLogin(event.target.value);
                 setErrors((current) => ({ ...current, login: undefined }));
               }}
-              placeholder={isStudent ? "The GR number or email your school registered" : "name@example.com"}
+              placeholder={isStudent ? "e.g. ADM20260001" : "name@example.com"}
               autoComplete="username"
               spellCheck={false}
               disabled={pending}

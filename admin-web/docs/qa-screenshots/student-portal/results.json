@@ -1,6 +1,6 @@
 {
   "base": "http://localhost:3004",
-  "at": "2026-11-28T10:30:07.217Z",
+  "at": "2026-12-03T08:57:40.610Z",
   "results": [
     {
       "id": "P1",
@@ -12,13 +12,13 @@
       "id": "P2",
       "check": "Form checks fields before sending",
       "status": "PASSED",
-      "detail": "Enter your school code. | Enter your GR number or email. | Enter your password."
+      "detail": "Enter your school code. | Enter your admission (GR) number or email. | Enter your password."
     },
     {
       "id": "P3",
       "check": "Wrong details show a plain error and re-enable Sign in",
       "status": "PASSED",
-      "detail": "Wrong school code, GR number/email or password."
+      "detail": "Wrong school code, admission number/email or password."
     },
     {
       "id": "P4",
@@ -48,7 +48,7 @@
       "id": "S3",
       "check": "Student: timetable opens without an error",
       "status": "PASSED",
-      "detail": "coming soon"
+      "detail": "data"
     },
     {
       "id": "S4",
@@ -64,18 +64,24 @@
     },
     {
       "id": "S6",
-      "check": "Student: subjects opens without an error",
+      "check": "Student: results opens without an error",
       "status": "PASSED",
       "detail": "data"
     },
     {
       "id": "S7",
-      "check": "Student: announcements opens without an error",
+      "check": "Student: subjects opens without an error",
       "status": "PASSED",
       "detail": "data"
     },
     {
       "id": "S8",
+      "check": "Student: announcements opens without an error",
+      "status": "PASSED",
+      "detail": "data"
+    },
+    {
+      "id": "S9",
       "check": "Student: fees opens without an error",
       "status": "PASSED",
       "detail": "data"
@@ -118,21 +124,27 @@
     },
     {
       "id": "R3",
-      "check": "Parent: exams opens without an error",
+      "check": "Parent: timetable opens without an error",
       "status": "PASSED",
       "detail": "data"
     },
     {
       "id": "R4",
-      "check": "Parent: fees opens without an error",
+      "check": "Parent: homework opens without an error",
       "status": "PASSED",
-      "detail": "coming soon"
+      "detail": "data"
     },
     {
       "id": "R5",
-      "check": "Parent: homework opens without an error",
+      "check": "Parent: results opens without an error",
       "status": "PASSED",
-      "detail": "coming soon"
+      "detail": "data"
+    },
+    {
+      "id": "R6",
+      "check": "Parent: fees opens without an error",
+      "status": "PASSED",
+      "detail": "data"
     },
     {
       "id": "C1",

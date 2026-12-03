@@ -20,6 +20,7 @@ export const PORTAL_NAV = [
   { href: "/student/timetable", label: "Timetable" },
   { href: "/student/homework", label: "Homework" },
   { href: "/student/exams", label: "Exams" },
+  { href: "/student/results", label: "Results" },
   { href: "/student/subjects", label: "Subjects" },
   { href: "/student/announcements", label: "Announcements" },
   { href: "/student/fees", label: "Fees" },
