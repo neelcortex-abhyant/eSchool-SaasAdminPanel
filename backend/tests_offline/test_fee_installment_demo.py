@@ -24,11 +24,61 @@ from app.services.v1.school_academics import AcademicError
 
 SCHOOL = 1
 OTHER_SCHOOL = 2
+BRANCH = 1          # Main branch for SCHOOL
+OTHER_BRANCH = 2    # Main branch for OTHER_SCHOOL
+BRANCH_B = 3        # Second branch for SCHOOL (multi-branch regression)
 TABLES = [
-    t.SessionYear, t.SchoolClass, t.ClassSection, t.Student, t.FeeType, t.FeeStructure,
-    t.FeeStructureAmount, t.FeeAssignment, t.FeeConcession, t.FeePayment, t.FeeInstallment,
-    t.FeePaymentAllocation, t.AuditLog, t.User,
+    t.School,
+    t.SchoolBranch,
+    t.SessionYear,
+    t.SchoolClass,
+    t.ClassSection,
+    t.Student,
+    t.FeeType,
+    t.FeeStructure,
+    t.FeeStructureAmount,
+    t.FeeAssignment,
+    t.FeeConcession,
+    t.FeePayment,
+    t.FeeInstallment,
+    t.FeePaymentAllocation,
+    t.AuditLog,
+    t.User,
 ]
+
+
+def _seed_school_and_branch(session, school_id: int, branch_id: int, *, name: str, code: str) -> None:
+    """Create a school + its Main branch when missing (same session as dependents)."""
+    if session.get(t.School, school_id) is None:
+        # Distinct support_email/domain: SQLite ignores postgresql_where on unique indexes.
+        session.add(
+            t.School(
+                id=school_id,
+                name=name,
+                code=code,
+                database_name=f"legacy_{code.lower()}",
+                support_email=f"{code.lower()}@schools.test",
+                domain=f"{code.lower()}.schools.test",
+                status=1,
+                installed=1,
+                branch_creation_enabled=True,
+                max_branches=5,
+            )
+        )
+        session.flush()
+    if session.get(t.SchoolBranch, branch_id) is None:
+        session.add(
+            t.SchoolBranch(
+                id=branch_id,
+                school_id=school_id,
+                name="Main",
+                code="MAIN",
+                address="",
+                status=1,
+                is_default=1,
+            )
+        )
+        session.flush()
 
 
 @pytest.fixture()
@@ -42,23 +92,27 @@ def db():
     t.Base.metadata.create_all(engine, tables=[m.__table__ for m in TABLES])
     session = sessionmaker(bind=engine, expire_on_commit=False)()
     now = datetime(2026, 11, 13, 9, 0)
+
+    _seed_school_and_branch(session, SCHOOL, BRANCH, name="Demo School", code="SCH001")
+    _seed_school_and_branch(session, OTHER_SCHOOL, OTHER_BRANCH, name="Other School", code="SCH002")
+
     session.add_all(
         [
             t.SessionYear(id=1, name="2026-27", start_date=date(2026, 4, 1), end_date=date(2027, 3, 31), school_id=SCHOOL),
             t.SchoolClass(id=5, name="Class 5", medium_id=1, school_id=SCHOOL),
             t.SchoolClass(id=6, name="Class 6", medium_id=1, school_id=SCHOOL),
-            t.ClassSection(id=50, class_id=5, section_id=1, medium_id=1, school_id=SCHOOL),
-            t.ClassSection(id=51, class_id=5, section_id=2, medium_id=1, school_id=SCHOOL),
-            t.ClassSection(id=60, class_id=6, section_id=1, medium_id=1, school_id=SCHOOL),
+            t.ClassSection(id=50, class_id=5, section_id=1, medium_id=1, school_id=SCHOOL, branch_id=BRANCH),
+            t.ClassSection(id=51, class_id=5, section_id=2, medium_id=1, school_id=SCHOOL, branch_id=BRANCH),
+            t.ClassSection(id=60, class_id=6, section_id=1, medium_id=1, school_id=SCHOOL, branch_id=BRANCH),
             t.FeeType(id=1, school_id=SCHOOL, name="Tuition"),
             t.FeeType(id=2, school_id=SCHOOL, name="Transport"),
         ]
     )
 
-    def student(sid, section, status="active", session_year=1, school=SCHOOL, deleted=None):
+    def student(sid, section, status="active", session_year=1, school=SCHOOL, branch=BRANCH, deleted=None):
         return t.Student(
             id=sid, user_id=sid, class_section_id=section, admission_no=f"A{sid}",
-            admission_date=date(2026, 4, 1), school_id=school, guardian_id=1,
+            admission_date=date(2026, 4, 1), school_id=school, branch_id=branch, guardian_id=1,
             session_year_id=session_year, enrollment_status=status, deleted_at=deleted,
         )
 
@@ -71,7 +125,7 @@ def db():
             student(105, 50, deleted=now),         # excluded (deleted)
             student(106, 50, session_year=2),      # other session: excluded
             student(107, 60),                      # class 6: excluded
-            student(108, 50, school=OTHER_SCHOOL),  # other school: excluded
+            student(108, 50, school=OTHER_SCHOOL, branch=OTHER_BRANCH),  # other school: excluded
         ]
     )
     session.commit()
@@ -79,7 +133,7 @@ def db():
     session.close()
 
 
-def _structure(db, *, amounts=((1, "1200"),), class_id=5, installments=None, status=1):
+def _structure(db, *, amounts=((1, "1200"),), class_id=5, installments=None, status=1, branch_id=BRANCH, school_id=SCHOOL):
     body = {
         "name": f"Fees {class_id}",
         "session_year_id": 1,
@@ -89,7 +143,7 @@ def _structure(db, *, amounts=((1, "1200"),), class_id=5, installments=None, sta
     }
     if installments is not None:
         body["installments"] = installments
-    return mgmt.create_fee_structure(db, SCHOOL, body)
+    return mgmt.create_fee_structure(db, school_id, body, branch_id=branch_id)
 
 
 def _inst(*amounts, names=None):
@@ -128,7 +182,7 @@ def test_class_assignment_is_idempotent_and_picks_up_new_admissions(db):
     again = mgmt.assign_structure_to_class(db, SCHOOL, item["id"])
     assert again["created"] == 0 and again["already_assigned"] == 2
     db.add(t.Student(id=109, user_id=109, class_section_id=51, admission_no="A109",
-                     admission_date=date(2026, 6, 1), school_id=SCHOOL, guardian_id=1,
+                     admission_date=date(2026, 6, 1), school_id=SCHOOL, branch_id=BRANCH, guardian_id=1,
                      session_year_id=1, enrollment_status="admitted"))
     db.commit()
     later = mgmt.assign_structure_to_class(db, SCHOOL, item["id"])
@@ -167,15 +221,30 @@ def test_concurrent_class_assignment_never_duplicates(db):
 
     def racing(session, school_id, structure, *, branch_id):
         calls["n"] += 1
+        bid = branch_id if branch_id is not None else getattr(structure, "branch_id", None) or BRANCH
         if calls["n"] == 1:  # another request commits the same assignments first
             other = sessionmaker(bind=session.get_bind())()
             for sid in (101, 102):
-                other.add(t.FeeAssignment(school_id=SCHOOL, structure_id=structure.id, student_id=sid))
+                other.add(
+                    t.FeeAssignment(
+                        school_id=SCHOOL,
+                        structure_id=structure.id,
+                        student_id=sid,
+                        branch_id=bid,
+                    )
+                )
             other.commit()
             other.close()
             # this run still believes nobody is assigned
             for sid in (101, 102):
-                session.add(t.FeeAssignment(school_id=SCHOOL, structure_id=structure.id, student_id=sid))
+                session.add(
+                    t.FeeAssignment(
+                        school_id=SCHOOL,
+                        structure_id=structure.id,
+                        student_id=sid,
+                        branch_id=bid,
+                    )
+                )
             return {"eligible_students": 2, "created": 2, "already_assigned": 0}
         return real(session, school_id, structure, branch_id=branch_id)
 
@@ -212,7 +281,14 @@ def test_student_specific_fee_is_additional_and_duplicate_is_409(db):
 def test_unique_index_blocks_duplicate_even_without_precheck(db):
     """The DB is the last line of defence for concurrent POST /fee-assignments."""
     s = _structure(db, class_id=None)
-    db.add(t.FeeAssignment(school_id=SCHOOL, structure_id=s["id"], student_id=101))
+    db.add(
+        t.FeeAssignment(
+            school_id=SCHOOL,
+            structure_id=s["id"],
+            student_id=101,
+            branch_id=BRANCH,
+        )
+    )
     db.commit()
     real = mgmt._active_assignment
     mgmt._active_assignment = lambda *a, **k: None  # simulate the race: pre-check saw nothing
@@ -435,6 +511,115 @@ def test_idempotent_collect_returns_same_payment(db):
     first = _pay(db, a.id, "100", idempotency_key="k-1")
     second = _pay(db, a.id, "100", idempotency_key="k-1")
     assert first["id"] == second["id"] and db.query(t.FeePayment).count() == 1
+
+
+# ---------------------------------------------------------------- branch isolation (Inventory B)
+
+
+def test_fee_installments_persist_valid_branch_and_school_scope(db):
+    s = _structure(db, installments=_inst("600", "600"))
+    structure = db.query(t.FeeStructure).filter_by(id=s["id"]).one()
+    assert structure.school_id == SCHOOL and structure.branch_id == BRANCH
+    installments = db.query(t.FeeInstallment).filter_by(structure_id=s["id"], deleted_at=None).all()
+    assert installments and all(r.branch_id == BRANCH and r.school_id == SCHOOL for r in installments)
+    assignments = db.query(t.FeeAssignment).filter_by(structure_id=s["id"]).all()
+    assert assignments and all(r.branch_id == BRANCH and r.school_id == SCHOOL for r in assignments)
+    scoped = erp.list_installments(db, SCHOOL, s["id"], branch_id=BRANCH)
+    assert scoped["total"] == 2 and len(scoped["items"]) == 2
+    with pytest.raises(AcademicError) as exc:
+        erp.list_installments(db, SCHOOL, s["id"], branch_id=999)
+    assert exc.value.status_code == 404
+
+
+def test_invalid_and_cross_school_branch_ids_rejected(db):
+    from app.services.v1.school_branches import BranchError, resolve_required_branch_id
+
+    s = _structure(db, class_id=None)
+    # Caller branch that does not match the structure is rejected before insert.
+    with pytest.raises(AcademicError) as exc:
+        mgmt.create_fee_assignment(
+            db, SCHOOL, {"structure_id": s["id"], "student_id": 101}, branch_id=999
+        )
+    assert exc.value.status_code == 422
+    with pytest.raises(AcademicError) as exc:
+        mgmt.create_fee_assignment(
+            db, SCHOOL, {"structure_id": s["id"], "student_id": 101}, branch_id=OTHER_BRANCH
+        )
+    assert exc.value.status_code == 422
+    # Shared resolver also refuses foreign / unknown branch ids for this school.
+    with pytest.raises(BranchError) as exc:
+        resolve_required_branch_id(db, SCHOOL, 999)
+    assert exc.value.status_code == 422
+    with pytest.raises(BranchError) as exc:
+        resolve_required_branch_id(db, SCHOOL, OTHER_BRANCH)
+    assert exc.value.status_code == 422
+    # Foreign school's student remains unreachable even with its own branch id.
+    with pytest.raises(AcademicError) as exc:
+        mgmt.create_fee_assignment(
+            db, SCHOOL, {"structure_id": s["id"], "student_id": 108}, branch_id=OTHER_BRANCH
+        )
+    assert exc.value.status_code == 404
+
+
+def test_multi_branch_fee_structures_stay_isolated(db):
+    if db.get(t.SchoolBranch, BRANCH_B) is None:
+        db.add(
+            t.SchoolBranch(
+                id=BRANCH_B,
+                school_id=SCHOOL,
+                name="North",
+                code="NORTH",
+                address="",
+                status=1,
+                is_default=0,
+            )
+        )
+        db.flush()
+    db.add(
+        t.ClassSection(
+            id=70, class_id=5, section_id=3, medium_id=1, school_id=SCHOOL, branch_id=BRANCH_B
+        )
+    )
+    db.add(
+        t.Student(
+            id=201,
+            user_id=201,
+            class_section_id=70,
+            admission_no="A201",
+            admission_date=date(2026, 4, 1),
+            school_id=SCHOOL,
+            branch_id=BRANCH_B,
+            guardian_id=1,
+            session_year_id=1,
+            enrollment_status="active",
+        )
+    )
+    db.commit()
+
+    main = _structure(db, branch_id=BRANCH)
+    north = _structure(db, amounts=((1, "900"),), branch_id=BRANCH_B)
+    assert main["id"] != north["id"]
+    main_ids = {r.student_id for r in db.query(t.FeeAssignment).filter_by(structure_id=main["id"]).all()}
+    north_ids = {r.student_id for r in db.query(t.FeeAssignment).filter_by(structure_id=north["id"]).all()}
+    assert main_ids == {101, 102}
+    assert north_ids == {201}
+    assert all(r.branch_id == BRANCH for r in db.query(t.FeeAssignment).filter_by(structure_id=main["id"]))
+    assert all(r.branch_id == BRANCH_B for r in db.query(t.FeeAssignment).filter_by(structure_id=north["id"]))
+
+    with pytest.raises(AcademicError) as exc:
+        mgmt.create_fee_assignment(
+            db, SCHOOL, {"structure_id": north["id"], "student_id": 101}, branch_id=BRANCH
+        )
+    assert exc.value.status_code == 422
+
+
+def test_fixture_rollback_isolates_fee_rows_across_tests(db):
+    """Each db fixture uses a fresh in-memory engine; prior test writes must not leak."""
+    assert db.query(t.FeeStructure).count() == 0
+    assert db.query(t.FeeInstallment).count() == 0
+    assert db.query(t.SchoolBranch).filter_by(school_id=SCHOOL, deleted_at=None).count() >= 1
+    s = _structure(db, installments=_inst("1200"))
+    assert db.query(t.FeeInstallment).filter_by(structure_id=s["id"]).count() == 1
 
 
 @pytest.mark.parametrize(
