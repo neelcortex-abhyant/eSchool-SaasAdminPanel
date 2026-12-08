@@ -2,17 +2,90 @@
 
 from __future__ import annotations
 
+import logging
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
-from sqlalchemy import func, select
+from sqlalchemy import event, func, select, text
 from sqlalchemy.orm import Session
 
 from app.models.tables import School, SchoolBranch, Staff, Student
 from app.models.v1.branch_access import UserBranchAccess
 from app.models.v1.user import User
 from app.services.v1 import rbac
+
+logger = logging.getLogger(__name__)
+
+# Keep in sync with alembic 20261105_0046 BRANCH_SCOPED_REQUIRED (NOT NULL in prod).
+BRANCH_SCOPED_REQUIRED_TABLES: frozenset[str] = frozenset(
+    {
+        "class_sections",
+        "class_subjects",
+        "teacher_assignments",
+        "class_timetable_entries",
+        "students",
+        "student_guardians",
+        "student_electives",
+        "student_transfers",
+        "student_promotions",
+        "attendances",
+        "attendance_locks",
+        "attendance_events",
+        "homeworks",
+        "homework_submissions",
+        "study_materials",
+        "online_assessments",
+        "online_assessment_questions",
+        "online_assessment_choices",
+        "online_assessment_attempts",
+        "online_assessment_answers",
+        "exams",
+        "offline_exam_schedules",
+        "offline_exam_marks",
+        "offline_exam_mark_audits",
+        "offline_exam_results",
+        "report_cards",
+        "fee_structures",
+        "fee_structure_amounts",
+        "fee_installments",
+        "fee_assignments",
+        "fee_concessions",
+        "fee_payments",
+        "fee_payment_allocations",
+        "fees",
+        "announcements",
+        "staff_attendance_records",
+        "staff_qr_attendance_settings",
+        "staff_tasks",
+        "leaves",
+        "expenses",
+        "income_records",
+        "salary_assignments",
+        "payroll_runs",
+        "payroll_items",
+        "payroll_audit_events",
+        "message_conversations",
+        "conversation_messages",
+        "conversation_reads",
+        "transport_vehicles",
+        "transport_routes",
+        "transport_stops",
+        "student_transport_assignments",
+        "transport_trips",
+        "transport_gps_points",
+        "transport_attendance_events",
+        "certificate_issues",
+        "person_documents",
+        "admission_inquiries",
+        "online_classes",
+        "syllabi",
+        "diary_categories",
+        "student_diary_entries",
+        "support_tickets",
+        "support_ticket_messages",
+    }
+)
 
 
 class BranchError(Exception):
@@ -47,16 +120,32 @@ def _branch_item(row: SchoolBranch) -> dict:
     }
 
 
-def ensure_default_branch(db: Session, school_id: int) -> SchoolBranch:
-    """Idempotent: return existing active branch, else create Main default."""
-    existing = db.scalars(
-        select(SchoolBranch).where(
-            SchoolBranch.school_id == school_id,
-            SchoolBranch.deleted_at.is_(None),
-        )
-    ).first()
-    if existing is not None:
-        return existing
+def _active_branches(db: Session, school_id: int) -> list[SchoolBranch]:
+    return list(
+        db.scalars(
+            select(SchoolBranch)
+            .where(
+                SchoolBranch.school_id == school_id,
+                SchoolBranch.deleted_at.is_(None),
+                SchoolBranch.status == 1,
+            )
+            .order_by(SchoolBranch.is_default.desc(), SchoolBranch.id.asc())
+        ).all()
+    )
+
+
+def ensure_default_branch(db: Session, school_id: int, *, flush: bool = True) -> SchoolBranch:
+    """Idempotent: return default/active branch, else create Main default.
+
+    Prefer is_default=1 among active branches. flush=False for before_flush hooks.
+    """
+    active = _active_branches(db, school_id)
+    if active:
+        for row in active:
+            if int(row.is_default or 0) == 1:
+                return row
+        return active[0]
+    # No active branch — create Main (do not reuse disabled branches for new writes).
     school = db.get(School, school_id)
     if school is None or school.deleted_at is not None:
         raise BranchError(404, "School not found")
@@ -71,8 +160,116 @@ def ensure_default_branch(db: Session, school_id: int) -> SchoolBranch:
         updated_at=_now(),
     )
     db.add(row)
-    db.flush()
+    if flush:
+        db.flush()
     return row
+
+
+def _insert_main_branch_core(session: Session, school_id: int) -> int:
+    """Insert Main branch via Core SQL (safe inside Session.before_flush)."""
+    school = session.get(School, school_id)
+    if school is None or school.deleted_at is not None:
+        raise BranchError(404, "School not found")
+    now = _now()
+    result = session.connection().execute(
+        text(
+            """
+            INSERT INTO school_branches
+                (school_id, name, code, address, status, is_default, created_at, updated_at)
+            VALUES
+                (:school_id, 'Main', 'MAIN', '', 1, 1, :created_at, :updated_at)
+            RETURNING id
+            """
+        ),
+        {
+            "school_id": int(school_id),
+            "created_at": now,
+            "updated_at": now,
+        },
+    )
+    new_id = result.scalar()
+    if new_id is None:
+        raise BranchError(500, "Unable to create default branch")
+    session.expire_all()
+    return int(new_id)
+
+
+def resolve_required_branch_id(
+    db: Session, school_id: int, branch_id: int | None = None, *, flush: bool = True
+) -> int:
+    """Return a positive branch_id for Inventory B inserts (prod NOT NULL).
+
+    Explicit branch_id must belong to the school and be active.
+    If omitted: only auto-resolve when the school has zero or one active branch.
+    Multi-branch schools must pass branch_id — never silently pick a default.
+    """
+    if branch_id is not None and int(branch_id) > 0:
+        bid = int(branch_id)
+        row = db.get(SchoolBranch, bid)
+        if (
+            row is None
+            or row.deleted_at is not None
+            or int(row.school_id) != int(school_id)
+            or int(row.status or 0) != 1
+        ):
+            raise BranchError(422, "Invalid branch_id for this school")
+        return bid
+
+    active = _active_branches(db, school_id)
+    if len(active) == 1:
+        return int(active[0].id)
+    if len(active) > 1:
+        raise BranchError(
+            422,
+            "branch_id is required when the school has multiple branches",
+        )
+    # Zero active branches — create Main.
+    if db.info.get("_branch_autofill_running"):
+        return _insert_main_branch_core(db, school_id)
+    return int(ensure_default_branch(db, school_id, flush=flush).id)
+
+
+def _fill_missing_branch_ids(session: Session) -> None:
+    """Safety net for Inventory B: fill only when unambiguous; else abort flush."""
+    if session.info.get("_branch_autofill_running"):
+        return
+    pending_new = [obj for obj in session.new if obj is not None]
+    if not pending_new:
+        return
+    cache: dict[int, int] = {}
+    session.info["_branch_autofill_running"] = True
+    try:
+        for obj in pending_new:
+            table = getattr(getattr(obj, "__table__", None), "name", None)
+            if table not in BRANCH_SCOPED_REQUIRED_TABLES:
+                continue
+            if getattr(obj, "branch_id", None) is not None:
+                school_id = getattr(obj, "school_id", None)
+                bid = int(obj.branch_id)
+                if school_id is not None:
+                    row = session.get(SchoolBranch, bid)
+                    if (
+                        row is None
+                        or row.deleted_at is not None
+                        or int(row.school_id) != int(school_id)
+                    ):
+                        raise BranchError(422, "branch_id does not belong to this school")
+                continue
+            school_id = getattr(obj, "school_id", None)
+            if school_id is None:
+                raise BranchError(422, f"school_id is required for {table}")
+            sid = int(school_id)
+            if sid not in cache:
+                # flush=True so a newly created Main branch receives a PK before dependents insert.
+                cache[sid] = resolve_required_branch_id(session, sid, None, flush=True)
+            obj.branch_id = cache[sid]
+    finally:
+        session.info.pop("_branch_autofill_running", None)
+
+
+@event.listens_for(Session, "before_flush")
+def _before_flush_fill_branch_ids(session: Session, _flush_context, _instances) -> None:
+    _fill_missing_branch_ids(session)
 
 
 def list_branches(db: Session, school_id: int, *, include_disabled: bool = False) -> list[dict]:

@@ -949,7 +949,9 @@ def reset_student_password(db: Session, school_id: int, student_id: int, body: d
     return {"student_id": student.id, "user_id": user.id, "reset": True}
 
 
-def bulk_import_students(db: Session, school_id: int, rows: list[dict]) -> dict:
+def bulk_import_students(
+    db: Session, school_id: int, rows: list[dict], *, branch_id: int | None = None
+) -> dict:
     if not isinstance(rows, list) or not rows:
         raise AcademicError(422, "rows must be a non-empty list")
     if len(rows) > 500:
@@ -999,6 +1001,8 @@ def bulk_import_students(db: Session, school_id: int, rows: list[dict]) -> dict:
             )
             db.add(user)
             db.flush()
+            from app.services.v1.school_branches import resolve_required_branch_id
+
             db.add(
                 Student(
                     user_id=user.id,
@@ -1007,6 +1011,7 @@ def bulk_import_students(db: Session, school_id: int, rows: list[dict]) -> dict:
                     roll_number=item["roll_number"],
                     admission_date=item["admission_date"],
                     school_id=school_id,
+                    branch_id=resolve_required_branch_id(db, school_id, branch_id),
                     guardian_id=item["guardian_id"],
                     session_year_id=item["session_year_id"],
                     enrollment_status="admitted",
@@ -1019,9 +1024,13 @@ def bulk_import_students(db: Session, school_id: int, rows: list[dict]) -> dict:
     except AcademicError:
         db.rollback()
         raise
-    except Exception:
+    except IntegrityError as exc:
         db.rollback()
-        raise AcademicError(409, "A record with these details already exists")
+        from app.services.v1.db_integrity import raise_mapped_integrity_error
+
+        raise_mapped_integrity_error(
+            exc, error_factory=lambda status, detail: AcademicError(status, detail)
+        )
     return {"created": created}
 
 
@@ -1340,10 +1349,14 @@ def create_fee_assignment(
     if _active_assignment(db, school_id, structure_id, student_id) is not None:
         # Includes a student who already pays this structure through their class.
         raise AcademicError(409, ASSIGNMENT_EXISTS_DETAIL)
-    resolved_branch = (
+    from app.services.v1.school_branches import resolve_required_branch_id
+
+    resolved_branch = resolve_required_branch_id(
+        db,
+        school_id,
         branch_id
         if branch_id is not None
-        else getattr(student, "branch_id", None) or getattr(structure, "branch_id", None)
+        else getattr(student, "branch_id", None) or getattr(structure, "branch_id", None),
     )
     row = FeeAssignment(
         school_id=school_id,
@@ -2699,15 +2712,23 @@ def list_vehicles(db: Session, school_id: int, page: int = 1, page_size: int = 2
     )
 
 
-def create_vehicle(db: Session, school_id: int, body: dict) -> dict:
+def create_vehicle(
+    db: Session, school_id: int, body: dict, *, branch_id: int | None = None
+) -> dict:
     from app.services.v1 import school_erp_transport as erp_transport
+    from app.services.v1.school_branches import BranchError, resolve_required_branch_id
 
     name = str(body.get("name") or "").strip()
     reg = str(body.get("registration_no") or "").strip()
     if not name or not reg:
         raise AcademicError(422, "name and registration_no are required")
+    try:
+        resolved_branch = resolve_required_branch_id(db, school_id, branch_id)
+    except BranchError as exc:
+        raise AcademicError(exc.status_code, exc.detail) from None
     row = TransportVehicle(
         school_id=school_id,
+        branch_id=resolved_branch,
         name=name,
         registration_no=reg,
         capacity=int(body["capacity"]) if body.get("capacity") is not None else None,
@@ -2767,15 +2788,24 @@ def list_transport_routes(db: Session, school_id: int, page: int = 1, page_size:
     )
 
 
-def create_transport_route(db: Session, school_id: int, body: dict) -> dict:
+def create_transport_route(
+    db: Session, school_id: int, body: dict, *, branch_id: int | None = None
+) -> dict:
+    from app.services.v1.school_branches import BranchError, resolve_required_branch_id
+
     name = str(body.get("name") or "").strip()
     if not name:
         raise AcademicError(422, "name is required")
     vehicle_id = body.get("vehicle_id")
     if vehicle_id is not None:
         _owned(db, TransportVehicle, int(vehicle_id), school_id)
+    try:
+        resolved_branch = resolve_required_branch_id(db, school_id, branch_id)
+    except BranchError as exc:
+        raise AcademicError(exc.status_code, exc.detail) from None
     row = TransportRoute(
         school_id=school_id,
+        branch_id=resolved_branch,
         name=name,
         vehicle_id=int(vehicle_id) if vehicle_id is not None else None,
         description=body.get("description"),
@@ -2827,14 +2857,27 @@ def list_transport_stops(db: Session, school_id: int, page: int = 1, page_size: 
     return _list_active(db, TransportStop, school_id, page=page, page_size=page_size, filters=filt)
 
 
-def create_transport_stop(db: Session, school_id: int, body: dict) -> dict:
+def create_transport_stop(
+    db: Session, school_id: int, body: dict, *, branch_id: int | None = None
+) -> dict:
+    from app.services.v1.school_branches import BranchError, resolve_required_branch_id
+
     route_id = int(body.get("route_id") or 0)
     name = str(body.get("name") or "").strip()
     if not route_id or not name:
         raise AcademicError(422, "route_id and name are required")
-    _owned(db, TransportRoute, route_id, school_id)
+    route = _owned(db, TransportRoute, route_id, school_id)
+    try:
+        resolved_branch = resolve_required_branch_id(
+            db,
+            school_id,
+            branch_id if branch_id is not None else getattr(route, "branch_id", None),
+        )
+    except BranchError as exc:
+        raise AcademicError(exc.status_code, exc.detail) from None
     row = TransportStop(
         school_id=school_id,
+        branch_id=resolved_branch,
         route_id=route_id,
         name=name,
         stop_order=int(body.get("stop_order") or 0),

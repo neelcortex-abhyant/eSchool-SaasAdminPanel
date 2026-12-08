@@ -425,7 +425,9 @@ def create(
 
     def save():
         if resource == "students":
-            return academics.create_student(db, school_id, data)
+            return academics.create_student(
+                db, school_id, data, branch_id=branch.branch_id
+            )
         if resource in {"teachers", "parents"}:
             return academics.create_person(db, school_id, resource, data)
         if resource == "mediums":
@@ -441,7 +443,9 @@ def create(
                 db, school_id, data, branch_id=branch.branch_id
             )
         if resource == "class-subjects":
-            return academics.create_class_subject(db, school_id, data)
+            return academics.create_class_subject(
+                db, school_id, data, branch_id=branch.branch_id
+            )
         if resource == "teacher-assignments":
             return academics.create_teacher_assignment(
                 db, school_id, data, branch_id=branch.branch_id
@@ -453,17 +457,25 @@ def create(
                 db, school_id, data, branch_id=branch.branch_id
             )
         if resource == "exams":
-            return academics.create_exam(db, school_id, data)
+            return academics.create_exam(
+                db, school_id, data, branch_id=branch.branch_id
+            )
         if resource == "fees":
-            return academics.create_fee(db, school_id, data)
+            return academics.create_fee(
+                db, school_id, data, branch_id=branch.branch_id
+            )
         if resource == "expenses":
-            return academics.create_expense(db, school_id, data)
+            return academics.create_expense(
+                db, school_id, data, branch_id=branch.branch_id
+            )
         if resource == "notices":
             return academics.create_announcement(
                 db, school_id, data, branch_id=branch.branch_id
             )
         if resource == "leaves":
-            return academics.create_leave(db, school_id, data)
+            return academics.create_leave(
+                db, school_id, data, branch_id=branch.branch_id
+            )
         raise academics.AcademicError(404, "Unknown school record")
 
     return _run(save)

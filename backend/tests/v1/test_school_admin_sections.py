@@ -157,6 +157,11 @@ def test_section_cross_school_and_invalid_class(v1_client, v1_db):
     )
     assert created.status_code == 201
     section_id = created.json()["id"]
+    assert created.json().get("branch_id") is not None
+    link = v1_db.get(ClassSection, created.json()["class_section_id"])
+    assert link is not None
+    assert link.branch_id is not None
+    assert link.school_id == school_a
 
     assert (
         v1_client.post(
@@ -175,6 +180,54 @@ def test_section_cross_school_and_invalid_class(v1_client, v1_db):
         v1_client.get(SECTIONS, headers=admin_a, params={"class_id": ids_b["class_1"]}).status_code
         == 404
     )
+
+
+def test_multi_school_same_section_name_isolated(v1_client, v1_db):
+    """Same section name must succeed independently per school; duplicate only within school+class."""
+    sa = _super(v1_client, v1_db, "sec-iso-sa@eschool.com")
+    school_a = _school(v1_client, sa, "ISOA")
+    school_b = _school(v1_client, sa, "ISOB")
+    school_c = _school(v1_client, sa, "ISOC")
+    admin_a = _school_admin(v1_client, sa, school_a, "sec-iso-a@eschool.com")
+    admin_b = _school_admin(v1_client, sa, school_b, "sec-iso-b@eschool.com")
+    admin_c = _school_admin(v1_client, sa, school_c, "sec-iso-c@eschool.com")
+    ids_a = _seed_classes(v1_client, admin_a)
+    ids_b = _seed_classes(v1_client, admin_b)
+    ids_c = _seed_classes(v1_client, admin_c)
+
+    a = v1_client.post(
+        SECTIONS, headers=admin_a, json={"name": "A", "class_id": ids_a["class_1"]}
+    )
+    b = v1_client.post(
+        SECTIONS, headers=admin_b, json={"name": "A", "class_id": ids_b["class_1"]}
+    )
+    c = v1_client.post(
+        SECTIONS, headers=admin_c, json={"name": "A", "class_id": ids_c["class_1"]}
+    )
+    assert a.status_code == 201, a.text
+    assert b.status_code == 201, b.text
+    assert c.status_code == 201, c.text
+    assert len({a.json()["id"], b.json()["id"], c.json()["id"]}) == 3
+    for resp, school_id in ((a, school_a), (b, school_b), (c, school_c)):
+        link = v1_db.get(ClassSection, resp.json()["class_section_id"])
+        assert link is not None
+        assert link.school_id == school_id
+        assert link.branch_id is not None
+
+    dup = v1_client.post(
+        SECTIONS, headers=admin_a, json={"name": "A", "class_id": ids_a["class_1"]}
+    )
+    assert dup.status_code == 409, dup.text
+    assert "already exists" in dup.json()["detail"].lower()
+    assert "details already exists" not in dup.json()["detail"].lower()
+
+    assert v1_client.get(f"{SECTIONS}/{a.json()['id']}", headers=admin_b).status_code == 404
+    listed_b = v1_client.get(SECTIONS, headers=admin_b)
+    assert listed_b.status_code == 200
+    b_ids = {item["id"] for item in listed_b.json()["items"]}
+    assert b.json()["id"] in b_ids
+    assert a.json()["id"] not in b_ids
+    assert c.json()["id"] not in b_ids
 
 
 def test_section_class_reassign_and_academics_compat(v1_client, v1_db):

@@ -39,6 +39,9 @@ settings = get_settings()
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     """Promote V1_SUPER_ADMIN_EMAIL to super_admin if that user already exists."""
+    # Register Session before_flush branch_id safety net (Inventory B NOT NULL).
+    from app.services.v1 import school_branches as _school_branches  # noqa: F401
+
     if settings.neon_configured and (settings.v1_super_admin_email or "").strip():
         try:
             from app.core.v1_database import get_v1_session_factory

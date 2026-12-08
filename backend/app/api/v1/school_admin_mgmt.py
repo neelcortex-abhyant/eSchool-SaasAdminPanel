@@ -341,9 +341,14 @@ def import_students(
     body: mgmt_schemas.StudentsImportBody,
     auth: Annotated[AuthContext, Depends(require_students)],
     db: Annotated[Session, Depends(central_db)],
+    branch: Annotated[BranchContext, Depends(get_branch_context)],
 ):
     rows = body.row_list()
-    return _run(lambda: mgmt.bulk_import_students(db, _school_id(auth), rows))
+    return _run(
+        lambda: mgmt.bulk_import_students(
+            db, _school_id(auth), rows, branch_id=branch.branch_id
+        )
+    )
 
 
 @router.post("/students/promote", responses=mgmt_out.json_response(mgmt_out.StudentsPromoteOut))
@@ -1562,8 +1567,13 @@ def create_vehicle(
     body: erp_schemas.VehicleCreateBody,
     auth: Annotated[AuthContext, Depends(require_school)],
     db: Annotated[Session, Depends(central_db)],
+    branch: Annotated[BranchContext, Depends(get_branch_context)],
 ):
-    return _run(lambda: mgmt.create_vehicle(db, _school_id(auth), _erp_body(body)))
+    return _run(
+        lambda: mgmt.create_vehicle(
+            db, _school_id(auth), _erp_body(body), branch_id=branch.branch_id
+        )
+    )
 
 
 @router.patch("/vehicles/{row_id}", responses=json_response(VehicleOut))
@@ -1604,8 +1614,13 @@ def create_transport_route(
     body: erp_schemas.TransportRouteCreateBody,
     auth: Annotated[AuthContext, Depends(require_school)],
     db: Annotated[Session, Depends(central_db)],
+    branch: Annotated[BranchContext, Depends(get_branch_context)],
 ):
-    return _run(lambda: mgmt.create_transport_route(db, _school_id(auth), _erp_body(body)))
+    return _run(
+        lambda: mgmt.create_transport_route(
+            db, _school_id(auth), _erp_body(body), branch_id=branch.branch_id
+        )
+    )
 
 
 @router.patch("/transport-routes/{row_id}", responses=json_response(TransportRouteOut))
@@ -1651,8 +1666,13 @@ def create_transport_stop(
     body: erp_schemas.TransportStopCreateBody,
     auth: Annotated[AuthContext, Depends(require_school)],
     db: Annotated[Session, Depends(central_db)],
+    branch: Annotated[BranchContext, Depends(get_branch_context)],
 ):
-    return _run(lambda: mgmt.create_transport_stop(db, _school_id(auth), _erp_body(body)))
+    return _run(
+        lambda: mgmt.create_transport_stop(
+            db, _school_id(auth), _erp_body(body), branch_id=branch.branch_id
+        )
+    )
 
 
 @router.patch("/transport-stops/{row_id}", responses=json_response(TransportStopOut))

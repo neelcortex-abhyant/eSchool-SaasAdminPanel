@@ -131,10 +131,22 @@ def check_references(db: Session, school_id: int, row, data: dict) -> None:
 def _commit(db: Session) -> None:
     try:
         db.commit()
-    except IntegrityError:
+    except IntegrityError as exc:
         db.rollback()
-        # Never surface SQL / constraint text to clients.
-        raise AcademicError(409, "A record with these details already exists")
+        from app.services.v1.db_integrity import raise_mapped_integrity_error
+
+        raise_mapped_integrity_error(
+            exc,
+            error_factory=lambda status, detail: AcademicError(status, detail),
+        )
+    except Exception as exc:
+        # before_flush branch safety raises BranchError during commit/flush.
+        from app.services.v1.school_branches import BranchError
+
+        if isinstance(exc, BranchError):
+            db.rollback()
+            raise AcademicError(exc.status_code, exc.detail) from None
+        raise
 
 
 def _ensure_school_role(db: Session, school_id: int, role_name: str) -> Role:
@@ -270,14 +282,18 @@ def _finance_months(db: Session, school_id: int, session_year_id: int | None) ->
     return [months[key] for key in sorted(months)]
 
 
-def create_expense(db: Session, school_id: int, body: dict) -> dict:
+def create_expense(
+    db: Session, school_id: int, body: dict, *, branch_id: int | None = None
+) -> dict:
     _same_school(db, SessionYear, int(body["session_year_id"]), school_id, "Session year")
+    resolved_branch = _resolve_class_section_branch_id(db, school_id, branch_id)
     row = Expense(
         title=body["title"].strip(),
         amount=float(body.get("amount") or 0),
         date=body["date"],
         session_year_id=int(body["session_year_id"]),
         school_id=school_id,
+        branch_id=resolved_branch,
         created_at=_now(),
         updated_at=_now(),
     )
@@ -364,10 +380,16 @@ def list_students(db: Session, school_id: int, q: str, page: int, page_size: int
     return _envelope(items, total, page, page_size)
 
 
-def create_student(db: Session, school_id: int, body: dict) -> dict:
-    _same_school(db, ClassSection, int(body["class_section_id"]), school_id, "Class section")
+def create_student(
+    db: Session, school_id: int, body: dict, *, branch_id: int | None = None
+) -> dict:
+    cs = _same_school(db, ClassSection, int(body["class_section_id"]), school_id, "Class section")
     _same_school(db, SessionYear, int(body["session_year_id"]), school_id, "Session year")
     guardian = _same_school(db, User, int(body["guardian_id"]), school_id, "Guardian")
+    raw_branch = branch_id if branch_id is not None else getattr(cs, "branch_id", None)
+    resolved_branch = _resolve_class_section_branch_id(
+        db, school_id, int(raw_branch) if raw_branch is not None else None
+    )
     user = User(
         first_name=body["first_name"].strip(),
         last_name=body["last_name"].strip(),
@@ -387,6 +409,7 @@ def create_student(db: Session, school_id: int, body: dict) -> dict:
         roll_number=body.get("roll_number"),
         admission_date=body["admission_date"],
         school_id=school_id,
+        branch_id=resolved_branch,
         guardian_id=guardian.id,
         session_year_id=int(body["session_year_id"]),
         created_at=_now(),
@@ -928,14 +951,34 @@ def create_section(db: Session, school_id: int, name: str) -> dict:
     return _section_item(row)
 
 
-def create_section_for_class(db: Session, school_id: int, body: dict) -> dict:
-    """Create or reuse a school section and link it to a class via class_sections."""
+def _resolve_class_section_branch_id(
+    db: Session, school_id: int, branch_id: int | None
+) -> int:
+    """Inventory B branch_id is NOT NULL in production (migration 0046)."""
+    from app.services.v1.school_branches import BranchError, resolve_required_branch_id
+
+    try:
+        return resolve_required_branch_id(db, school_id, branch_id)
+    except BranchError as exc:
+        raise AcademicError(exc.status_code, exc.detail) from None
+
+
+def create_section_for_class(
+    db: Session, school_id: int, body: dict, *, branch_id: int | None = None
+) -> dict:
+    """Create or reuse a school section and link it to a class via class_sections.
+
+    Uniqueness of section name is school+class scoped (not global). The class_sections
+    link must carry the authenticated branch — omitting branch_id caused IntegrityError
+    NotNullViolation on production, surfaced as a false 'already exists' 409.
+    """
     if "name" not in body or "class_id" not in body:
         raise AcademicError(422, "name and class_id are required")
     name = _normalize_section_name(body["name"])
     class_id = int(body["class_id"])
     klass = _owned(db, SchoolClass, class_id, school_id)
     _assert_unique_section_name_in_class(db, school_id, class_id, name)
+    resolved_branch = _resolve_class_section_branch_id(db, school_id, branch_id)
 
     section = _find_section_by_name(db, school_id, name)
     if section is None:
@@ -962,6 +1005,7 @@ def create_section_for_class(db: Session, school_id: int, body: dict) -> dict:
         section_id=section.id,
         medium_id=klass.medium_id,
         school_id=school_id,
+        branch_id=resolved_branch,
         created_at=_now(),
         updated_at=_now(),
     )
@@ -975,10 +1019,18 @@ def create_section_for_class(db: Session, school_id: int, body: dict) -> dict:
         "class_name": klass.name,
         "medium_id": link.medium_id,
         "class_section_id": link.id,
+        "branch_id": link.branch_id,
     }
 
 
-def update_section(db: Session, school_id: int, section_id: int, body: dict) -> dict:
+def update_section(
+    db: Session,
+    school_id: int,
+    section_id: int,
+    body: dict,
+    *,
+    branch_id: int | None = None,
+) -> dict:
     """Partial update. class_id reassigns a single ClassSection mapping when present."""
     row = _owned(db, Section, section_id, school_id)
     links = _section_class_links(db, school_id, section_id)
@@ -1007,12 +1059,14 @@ def update_section(db: Session, school_id: int, section_id: int, body: dict) -> 
             db, school_id, target_class_id, row.name, exclude_section_id=row.id
         )
         if not links:
+            resolved_branch = _resolve_class_section_branch_id(db, school_id, branch_id)
             db.add(
                 ClassSection(
                     class_id=klass.id,
                     section_id=row.id,
                     medium_id=klass.medium_id,
                     school_id=school_id,
+                    branch_id=resolved_branch,
                     created_at=_now(),
                     updated_at=_now(),
                 )
@@ -1216,18 +1270,21 @@ def create_class_section(
     _same_school(db, SchoolClass, int(body["class_id"]), school_id, "Class")
     _same_school(db, Section, int(body["section_id"]), school_id, "Section")
     _same_school(db, Medium, int(body["medium_id"]), school_id, "Medium")
-    resolved_branch = branch_id if branch_id is not None else body.get("branch_id")
-    if resolved_branch is not None:
-        resolved_branch = int(resolved_branch)
-    existing_q = db.query(ClassSection).filter(
-        ClassSection.school_id == school_id,
-        ClassSection.class_id == int(body["class_id"]),
-        ClassSection.section_id == int(body["section_id"]),
-        ClassSection.deleted_at.is_(None),
+    raw_branch = branch_id if branch_id is not None else body.get("branch_id")
+    resolved_branch = _resolve_class_section_branch_id(
+        db, school_id, int(raw_branch) if raw_branch is not None else None
     )
-    if resolved_branch is not None:
-        existing_q = existing_q.filter(ClassSection.branch_id == resolved_branch)
-    existing = existing_q.first()
+    # DB unique is (school_id, class_id, section_id) for active rows — school-wide.
+    existing = (
+        db.query(ClassSection)
+        .filter(
+            ClassSection.school_id == school_id,
+            ClassSection.class_id == int(body["class_id"]),
+            ClassSection.section_id == int(body["section_id"]),
+            ClassSection.deleted_at.is_(None),
+        )
+        .first()
+    )
     if existing is not None:
         raise AcademicError(409, "This class and section are already linked")
     row = ClassSection(
@@ -1391,14 +1448,23 @@ def list_subject_classes(
     return _envelope(items, total, page, page_size)
 
 
-def replace_subject_classes(db: Session, school_id: int, subject_id: int, class_ids: list[int]) -> dict:
+def replace_subject_classes(
+    db: Session,
+    school_id: int,
+    subject_id: int,
+    class_ids: list[int],
+    *,
+    branch_id: int | None = None,
+) -> dict:
     """Replace active class associations for a subject using soft-delete + revive.
 
     Soft-deleted historical ClassSubject rows are never hard-deleted. Desired
     classes that already have a soft-deleted mapping are revived. All target
     classes must belong to the school and match the subject's medium.
+    class_subjects.branch_id is NOT NULL in production — set from auth branch.
     """
     subject = _owned(db, Subject, subject_id, school_id)
+    resolved_branch = _resolve_class_section_branch_id(db, school_id, branch_id)
     # Deduplicate while preserving order for stable responses.
     seen: set[int] = set()
     desired: list[int] = []
@@ -1442,10 +1508,13 @@ def replace_subject_classes(db: Session, school_id: int, subject_id: int, class_
             row = deleted_by_class[class_id]
             row.deleted_at = None
             row.updated_at = now
+            if getattr(row, "branch_id", None) is None:
+                row.branch_id = resolved_branch
             continue
         db.add(
             ClassSubject(
                 school_id=school_id,
+                branch_id=resolved_branch,
                 class_id=class_id,
                 subject_id=subject_id,
                 created_at=now,
@@ -1523,6 +1592,9 @@ def create_attendance(
             raise AcademicError(422, "class_section_id must belong to the active branch")
         if getattr(student, "branch_id", None) not in (None, branch_id):
             raise AcademicError(422, "student_id must belong to the active branch")
+    resolved_branch = _resolve_class_section_branch_id(
+        db, school_id, int(resolved_branch) if resolved_branch is not None else None
+    )
     kind = int(body.get("type") or 1)
     if kind not in (0, 1, 2):
         raise AcademicError(422, "Attendance type must be 1 present, 0 absent, or 2 late")
@@ -1550,6 +1622,9 @@ def create_attendance(
             db.add(
                 AttendanceEvent(
                     school_id=school_id,
+                    branch_id=resolved_branch
+                    if resolved_branch is not None
+                    else _resolve_class_section_branch_id(db, school_id, branch_id),
                     attendance_id=row.id,
                     student_id=row.student_id,
                     session_year_id=row.session_year_id,
@@ -1575,9 +1650,12 @@ def create_attendance(
     return {"id": row.id, "student_id": row.student_id, "class_section_id": row.class_section_id, "session_year_id": row.session_year_id, "type": row.type, "date": row.date.isoformat(), "remark": row.remark, "name": row.date.isoformat()}
 
 
-def create_exam(db: Session, school_id: int, body: dict) -> dict:
+def create_exam(
+    db: Session, school_id: int, body: dict, *, branch_id: int | None = None
+) -> dict:
     _same_school(db, SchoolClass, int(body["class_id"]), school_id, "Class")
     _same_school(db, SessionYear, int(body["session_year_id"]), school_id, "Session year")
+    resolved_branch = _resolve_class_section_branch_id(db, school_id, branch_id)
     row = Exam(
         name=body["name"].strip(),
         description=body.get("description"),
@@ -1585,6 +1663,7 @@ def create_exam(db: Session, school_id: int, body: dict) -> dict:
         session_year_id=int(body["session_year_id"]),
         publish=1 if int(body.get("publish") or 0) else 0,
         school_id=school_id,
+        branch_id=resolved_branch,
         created_at=_now(),
         updated_at=_now(),
     )
@@ -1594,14 +1673,18 @@ def create_exam(db: Session, school_id: int, body: dict) -> dict:
     return {"id": row.id, "name": row.name, "class_id": row.class_id, "session_year_id": row.session_year_id, "publish": row.publish, "description": row.description}
 
 
-def create_fee(db: Session, school_id: int, body: dict) -> dict:
+def create_fee(
+    db: Session, school_id: int, body: dict, *, branch_id: int | None = None
+) -> dict:
     _same_school(db, SessionYear, int(body["session_year_id"]), school_id, "Session year")
+    resolved_branch = _resolve_class_section_branch_id(db, school_id, branch_id)
     row = Fee(
         name=body["name"].strip(),
         due_date=body["due_date"],
         due_charges=float(body.get("due_charges") or 0),
         session_year_id=int(body["session_year_id"]),
         school_id=school_id,
+        branch_id=resolved_branch,
         created_at=_now(),
         updated_at=_now(),
     )
@@ -1625,9 +1708,10 @@ def create_announcement(
     audience = body.get("audience") or ["all"]
     if isinstance(audience, str):
         audience = [audience]
-    resolved_branch = branch_id if branch_id is not None else body.get("branch_id")
-    if resolved_branch is not None:
-        resolved_branch = int(resolved_branch)
+    raw_branch = branch_id if branch_id is not None else body.get("branch_id")
+    resolved_branch = _resolve_class_section_branch_id(
+        db, school_id, int(raw_branch) if raw_branch is not None else None
+    )
     row = Announcement(
         title=body["title"].strip(),
         description=body.get("description"),
@@ -1854,7 +1938,9 @@ def _assert_leave_balance_allows(
         )
 
 
-def create_leave(db: Session, school_id: int, body: dict) -> dict:
+def create_leave(
+    db: Session, school_id: int, body: dict, *, branch_id: int | None = None
+) -> dict:
     """Create leave for a school user.
 
     Accepts ``user_id`` (users.id) and/or ``student_id`` (students.id).
@@ -1867,10 +1953,12 @@ def create_leave(db: Session, school_id: int, body: dict) -> dict:
     raw_student_id = body.get("student_id")
     user_id: int | None = int(raw_user_id) if raw_user_id is not None else None
     student_id: int | None = int(raw_student_id) if raw_student_id is not None else None
+    student_branch: int | None = None
 
     if student_id is not None:
         student = _owned(db, Student, student_id, school_id)
         resolved = int(student.user_id)
+        student_branch = getattr(student, "branch_id", None)
         if user_id is not None and user_id != resolved:
             raise AcademicError(422, "student_id does not match user_id")
         user_id = resolved
@@ -1893,6 +1981,10 @@ def create_leave(db: Session, school_id: int, body: dict) -> dict:
     _assert_leave_balance_allows(
         db, school_id, user.id, leave_type_id, body["from_date"], body["to_date"]
     )
+    raw_branch = branch_id if branch_id is not None else student_branch
+    resolved_branch = _resolve_class_section_branch_id(
+        db, school_id, int(raw_branch) if raw_branch is not None else None
+    )
     row = Leave(
         user_id=user.id,
         reason=str(body["reason"]).strip(),
@@ -1901,6 +1993,7 @@ def create_leave(db: Session, school_id: int, body: dict) -> dict:
         status=LEAVE_STATUS_PENDING,
         session_year_id=int(body["session_year_id"]),
         school_id=school_id,
+        branch_id=resolved_branch,
         leave_type_id=leave_type_id,
         created_at=_now(),
         updated_at=_now(),
@@ -2207,7 +2300,9 @@ def list_class_subjects(
     return _envelope([_class_subject_item(db, row) for row in rows], total, page, page_size)
 
 
-def create_class_subject(db: Session, school_id: int, body: dict) -> dict:
+def create_class_subject(
+    db: Session, school_id: int, body: dict, *, branch_id: int | None = None
+) -> dict:
     _same_school(db, SchoolClass, int(body["class_id"]), school_id, "Class")
     _same_school(db, Subject, int(body["subject_id"]), school_id, "Subject")
     existing = (
@@ -2222,8 +2317,10 @@ def create_class_subject(db: Session, school_id: int, body: dict) -> dict:
     )
     if existing is not None:
         raise AcademicError(409, "This subject is already mapped to the class")
+    resolved_branch = _resolve_class_section_branch_id(db, school_id, branch_id)
     row = ClassSubject(
         school_id=school_id,
+        branch_id=resolved_branch,
         class_id=int(body["class_id"]),
         subject_id=int(body["subject_id"]),
         created_at=_now(),
@@ -2565,13 +2662,16 @@ def create_teacher_assignment(
             raise AcademicError(422, "class_section_id must belong to the active branch")
         if resolved_branch is None:
             resolved_branch = getattr(link, "branch_id", None)
+    resolved_branch = _resolve_class_section_branch_id(
+        db, school_id, int(resolved_branch) if resolved_branch is not None else None
+    )
     if _find_open_assignment(
         db, school_id, staff.id, subject_id, class_section_id, session_year_id
     ):
         raise AcademicError(409, "This teacher assignment already exists")
     row = TeacherAssignment(
         school_id=school_id,
-        branch_id=int(resolved_branch) if resolved_branch is not None else None,
+        branch_id=resolved_branch,
         staff_id=staff.id,
         teacher_user_id=staff.user_id,
         subject_id=subject_id,

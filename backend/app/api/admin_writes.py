@@ -258,7 +258,14 @@ def create_student(body: StudentWrite, request: Request, context=Depends(student
             db.commit()
         except IntegrityError as exc:
             db.rollback()
-            raise HTTPException(status_code=409, detail="A record with these details already exists") from exc
+            from app.services.v1.db_integrity import raise_mapped_integrity_error
+
+            try:
+                raise_mapped_integrity_error(exc)
+            except Exception as mapped:
+                status = getattr(mapped, "status_code", 500)
+                detail = getattr(mapped, "detail", "Unable to save this record")
+                raise HTTPException(status_code=status, detail=detail) from None
         db.refresh(row)
         return {"error": False, "data": _student(row)}
     finally:
@@ -300,7 +307,14 @@ def _simple_create(db, row, serializer):
         db.commit()
     except IntegrityError as exc:
         db.rollback()
-        raise HTTPException(status_code=409, detail="A record with these details already exists") from exc
+        from app.services.v1.db_integrity import raise_mapped_integrity_error
+
+        try:
+            raise_mapped_integrity_error(exc)
+        except Exception as mapped:
+            status = getattr(mapped, "status_code", 500)
+            detail = getattr(mapped, "detail", "Unable to save this record")
+            raise HTTPException(status_code=status, detail=detail) from None
     db.refresh(row)
     return {"error": False, "data": serializer(row)}
 

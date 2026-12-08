@@ -646,11 +646,12 @@ def create_section(
     body: SectionWriteBody,
     auth: Annotated[AuthContext, Depends(require_structure_write)],
     db: Annotated[Session, Depends(central_db)],
+    branch: Annotated[BranchContext, Depends(get_branch_context)],
 ) -> dict:
-    """Create/reuse a school section and link it to a class. school_id from auth only."""
+    """Create/reuse a school section and link it to a class. school_id/branch from auth only."""
     return _run(
         lambda: academics.create_section_for_class(
-            db, _school_id(auth), _write_body(body)
+            db, _school_id(auth), _write_body(body), branch_id=branch.branch_id
         )
     )
 
@@ -671,11 +672,16 @@ def update_section(
     body: SectionWriteBody,
     auth: Annotated[AuthContext, Depends(require_structure_write)],
     db: Annotated[Session, Depends(central_db)],
+    branch: Annotated[BranchContext, Depends(get_branch_context)],
 ) -> dict:
     """Partial update. Does not cascade-delete classes or other academic records."""
     return _run(
         lambda: academics.update_section(
-            db, _school_id(auth), section_id, _write_body(body)
+            db,
+            _school_id(auth),
+            section_id,
+            _write_body(body),
+            branch_id=branch.branch_id,
         )
     )
 
@@ -769,11 +775,16 @@ def replace_subject_classes(
     body: SubjectClassesBody,
     auth: Annotated[AuthContext, Depends(require_structure_write)],
     db: Annotated[Session, Depends(central_db)],
+    branch: Annotated[BranchContext, Depends(get_branch_context)],
 ) -> dict:
     """Replace active class associations (soft-delete removed links; revive historical)."""
     return _run(
         lambda: academics.replace_subject_classes(
-            db, _school_id(auth), subject_id, body.class_ids
+            db,
+            _school_id(auth),
+            subject_id,
+            body.class_ids,
+            branch_id=branch.branch_id,
         )
     )
 

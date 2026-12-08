@@ -35,12 +35,31 @@ def pg():
     db.add(school)
     db.flush()
     sid = school.id
+    main = t.SchoolBranch(
+        school_id=sid,
+        name="Main",
+        code="MAIN",
+        address="",
+        status=1,
+        is_default=1,
+        created_at=utcnow(),
+        updated_at=utcnow(),
+    )
+    db.add(main)
+    db.flush()
     db.add_all(
         [
             t.SessionYear(id=900, name="2026-27", start_date=date(2026, 4, 1), end_date=date(2027, 3, 31), school_id=sid),
             t.SchoolClass(id=905, name="Class 5", medium_id=1, school_id=sid),
             t.Section(id=901, name="A", school_id=sid),
-            t.ClassSection(id=950, class_id=905, section_id=901, medium_id=1, school_id=sid),
+            t.ClassSection(
+                id=950,
+                class_id=905,
+                section_id=901,
+                medium_id=1,
+                school_id=sid,
+                branch_id=main.id,
+            ),
             t.FeeType(id=901, school_id=sid, name="Tuition"),
         ]
     )
@@ -48,9 +67,20 @@ def pg():
         user = t.User(first_name=f"S{n}", last_name="QA", email=f"fee-student-{n}@feeqa-example.com", password="x", school_id=sid)
         db.add(user)
         db.flush()
-        db.add(t.Student(id=9000 + n, user_id=user.id, class_section_id=950, admission_no=f"FQ{n}",
-                         admission_date=date(2026, 4, 1), school_id=sid, guardian_id=user.id,
-                         session_year_id=900, enrollment_status=status))
+        db.add(
+            t.Student(
+                id=9000 + n,
+                user_id=user.id,
+                class_section_id=950,
+                admission_no=f"FQ{n}",
+                admission_date=date(2026, 4, 1),
+                school_id=sid,
+                branch_id=main.id,
+                guardian_id=user.id,
+                session_year_id=900,
+                enrollment_status=status,
+            )
+        )
     db.commit()
     yield {"db": db, "school_id": sid, "factory": factory}
     db.close()

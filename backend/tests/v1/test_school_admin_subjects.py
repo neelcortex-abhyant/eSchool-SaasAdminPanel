@@ -247,6 +247,73 @@ def test_subject_class_replace_soft_delete_and_revive(v1_client, v1_db):
     assert classes.json()["total"] == 2
 
 
+def test_multi_school_same_subject_and_class_links(v1_client, v1_db):
+    """Same subject name + class assignment must succeed independently per school."""
+    sa = _super(v1_client, v1_db, "sub-iso-sa@eschool.com")
+    schools = []
+    admins = []
+    seeds = []
+    for code in ("ISO1", "ISO2", "ISO3"):
+        sid = _school(v1_client, sa, code)
+        admin = _school_admin(v1_client, sa, sid, f"sub-{code.lower()}@eschool.com")
+        seed = _seed(v1_client, admin)
+        schools.append(sid)
+        admins.append(admin)
+        seeds.append(seed)
+
+    subject_ids = []
+    for admin, seed, school_id in zip(admins, seeds, schools):
+        created = v1_client.post(
+            SUBJECTS,
+            headers=admin,
+            json={
+                "name": "HINDI",
+                "code": "HIN",
+                "type": "Theory",
+                "medium_id": seed["medium_id"],
+            },
+        )
+        assert created.status_code == 201, created.text
+        subject_id = created.json()["id"]
+        subject_ids.append(subject_id)
+        linked = v1_client.put(
+            f"{SUBJECTS}/{subject_id}/classes",
+            headers=admin,
+            json={"class_ids": [seed["class_1"], seed["class_2"]]},
+        )
+        assert linked.status_code == 200, linked.text
+        assert linked.json()["total"] == 2
+        rows = (
+            v1_db.query(ClassSubject)
+            .filter(
+                ClassSubject.school_id == school_id,
+                ClassSubject.subject_id == subject_id,
+                ClassSubject.deleted_at.is_(None),
+            )
+            .all()
+        )
+        assert len(rows) == 2
+        assert all(row.branch_id is not None for row in rows)
+
+    assert len(set(subject_ids)) == 3
+    # Duplicate class link within same school → 409 via academics class-subjects
+    dup = v1_client.post(
+        f"{ACADEMICS}/class-subjects",
+        headers=admins[0],
+        json={"class_id": seeds[0]["class_1"], "subject_id": subject_ids[0]},
+    )
+    assert dup.status_code == 409, dup.text
+    assert "details already exists" not in dup.json()["detail"].lower()
+
+    listed_b = v1_client.get(SUBJECTS, headers=admins[1])
+    assert listed_b.status_code == 200
+    b_ids = {item["id"] for item in listed_b.json()["items"]}
+    assert subject_ids[1] in b_ids
+    assert subject_ids[0] not in b_ids
+    assert subject_ids[2] not in b_ids
+    assert v1_client.get(f"{SUBJECTS}/{subject_ids[0]}", headers=admins[1]).status_code == 404
+
+
 def test_subject_cross_school_and_rbac(v1_client, v1_db):
     sa = _super(v1_client, v1_db, "sub-x-sa@eschool.com")
     school_a = _school(v1_client, sa, "SUBA")
