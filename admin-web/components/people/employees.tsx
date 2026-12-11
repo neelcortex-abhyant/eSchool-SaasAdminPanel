@@ -493,7 +493,7 @@ export function EmployeeForm({
               <StoredDocuments documents={employee.documents} onRemove={onRemoveDocument} />
             </div>
           ) : null}
-          <DocumentPicker id="emp-documents" pending={documents} onChange={setDocuments} existingCount={employee?.documents.length ?? 0} suggestions={support.documentTitles ?? copy.documents} />
+          <DocumentPicker id="emp-documents" pending={documents} onChange={setDocuments} existingCount={employee?.documents.length ?? 0} storedTitles={employee?.documents.map((document) => document.title) ?? []} suggestions={support.documentTitles ?? copy.documents} />
         </FormSection>
       ) : null}
 
@@ -638,6 +638,7 @@ function EmployeeProfile({ kind, id }: { kind: EmployeeKind; id: number }) {
     <div className="people-grid">
       <ProfileHeader
         name={employee.name}
+        phone={employee.mobile}
         photoUrl={employee.photo_url}
         active={employee.status === 1}
         meta={support.details ? `${employee.employee_code} · ${employee.designation}, ${employee.department}` : employee.email}

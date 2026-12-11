@@ -14,6 +14,8 @@ import { PlacementFilters, usePlacementFilter } from "@/components/teaching/Pick
 import { attendanceRoster, attendanceService, attendanceSupport, STATUS_LABEL, tally } from "@/lib/teaching/attendance";
 import type { AttendanceRecord, AttendanceStatus } from "@/lib/teaching/types";
 import { IconCheck } from "@/lib/icons";
+import { StudentSearch } from "@/components/extras/Frame";
+import type { StudentRow } from "@/lib/people";
 
 export default function AttendanceHistoryPage() {
   return (
@@ -42,6 +44,8 @@ function HistoryBody() {
   const [from, setFrom] = useState(monthStart());
   const [to, setTo] = useState(todayIso());
   const [correcting, setCorrecting] = useState<AttendanceRecord | null>(null);
+  /** A student found by name or GR number anywhere in the school (IE-016). */
+  const [found, setFound] = useState<StudentRow | null>(null);
 
   const rosterLoader = useCallback(() => attendanceRoster(filter.sessionId, filter.sectionId), [filter.sessionId, filter.sectionId]);
   const roster = useOptions(filter.sectionId ? rosterLoader : null);
@@ -54,8 +58,15 @@ function HistoryBody() {
   const records = useOptions(ready ? loader : null);
   const rows = useMemo(() => [...records.options].sort((a, b) => b.date.localeCompare(a.date)), [records.options]);
   const counts = tally(rows);
+  const fromRoster = roster.options.find((student) => student.id === studentId);
+  const selected = found && found.id === studentId
+    ? { name: found.name, admission_no: found.admission_no, roll_number: found.roll_number, place: `${found.class_name} ${found.section_name}`.trim() }
+    : fromRoster
+      ? { name: fromRoster.name, admission_no: fromRoster.admission_no, roll_number: fromRoster.roll_number, place: "" }
+      : null;
 
   const columns: Column<AttendanceRecord>[] = [
+    { key: "student", label: "Student", render: (row) => `${selected?.name || row.student_name}${row.admission_no ? ` (${row.admission_no})` : ""}` },
     { key: "date", label: "Date", render: (row) => new Date(`${row.date}T00:00:00`).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short", year: "numeric" }) },
     { key: "status", label: "Status", render: (row) => <AttendanceChip status={row.status} /> },
     { key: "remark", label: "Remark", render: (row) => row.remark ?? "—" },
@@ -80,6 +91,22 @@ function HistoryBody() {
 
   return (
     <>
+      <div className="school-filters attendance-find">
+        <StudentSearch
+          id="history-find"
+          label="Find a student by name or GR (admission) number"
+          value={found}
+          onChange={(student) => {
+            setFound(student);
+            if (student) {
+              setFilter({ sessionId: student.session_year_id, classId: student.class_id, sectionId: student.class_section_id });
+              setStudentId(student.id);
+            } else {
+              setStudentId("");
+            }
+          }}
+        />
+      </div>
       <div className="school-filters">
         <PlacementFilters
           sessionId={filter.sessionId}
@@ -88,9 +115,10 @@ function HistoryBody() {
           onChange={(next) => {
             setFilter(next);
             setStudentId("");
+            setFound(null);
           }}
         />
-        <select aria-label="Student" value={studentId} disabled={!filter.sectionId} onChange={(event) => setStudentId(event.target.value ? Number(event.target.value) : "")}>
+        <select aria-label="Student" value={studentId} disabled={!filter.sectionId} onChange={(event) => { setFound(null); setStudentId(event.target.value ? Number(event.target.value) : ""); }}>
           <option value="">{!filter.sectionId ? "Choose a section first" : roster.loading ? "Loading students…" : "Choose a student"}</option>
           {roster.options.map((student) => (
             <option key={student.id} value={student.id}>
@@ -108,11 +136,19 @@ function HistoryBody() {
         </div>
       ) : (
         <>
+          {selected ? (
+            <div className="resource-card attendance-student">
+              <strong>{selected.name}</strong>
+              <span className="muted">
+                {[selected.admission_no ? `GR ${selected.admission_no}` : "", selected.place, selected.roll_number !== null && selected.roll_number !== undefined ? `Roll ${selected.roll_number}` : "", `${from} to ${to}`].filter(Boolean).join(" · ")}
+              </span>
+            </div>
+          ) : null}
           <div className="teach-stats">
             <Stat label="Days marked" value={records.loading ? "…" : counts.marked} />
             <Stat label="Present" value={counts.present} tone="green" />
             <Stat label="Absent" value={counts.absent} tone="red" />
-            <Stat label="Late" value={counts.late} tone="amber" />
+            <Stat label="Late (counts as present)" value={counts.late} tone="amber" />
             {support.leave ? <Stat label="Leave" value={counts.leave} tone="blue" /> : null}
             <Stat label="Attendance" value={percentText(counts.percent, counts.marked)} />
           </div>
@@ -120,6 +156,7 @@ function HistoryBody() {
             <DataTable
               columns={columns}
               rows={rows}
+              exportTitle={selected ? `Attendance history: ${selected.name}${selected.admission_no ? ` (GR ${selected.admission_no})` : ""}, ${from} to ${to}` : undefined}
               loading={records.loading}
               emptyText={records.error ? "Attendance couldn't be loaded." : "No attendance recorded for this student in these dates."}
               actions={

@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
+import { TableToolbar } from "@/components/ui/TableTools";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { SelectField, TextField } from "@/components/ui/Fields";
 import { FormModal } from "@/components/ui/FormModal";
@@ -161,6 +162,7 @@ export function WeekGridView({
   onAdd,
   emptyText,
   days,
+  exportTitle,
 }: {
   grid: WeekGrid | null;
   loading: boolean;
@@ -170,12 +172,43 @@ export function WeekGridView({
   emptyText: string;
   /** Limit to these days (the daily view passes one). */
   days?: WeekDay[];
+  /** Name for Download/PDF/Share, e.g. "Timetable: Class 7 A". */
+  exportTitle?: string;
 }) {
+  const scope = useRef<HTMLDivElement>(null);
   const shown = useMemo(() => (grid ?? WEEK_DAYS.map((day) => ({ day, entries: [] as TimetableEntry[] }))).filter((item) => !days || days.includes(item.day)), [grid, days]);
   const total = shown.reduce((sum, day) => sum + day.entries.length, 0);
   const clashes = useMemo(() => conflictIds(shown), [shown]);
   if (loading && !grid) return <div className="resource-card"><div className="skeleton" style={{ height: 220 }} /></div>;
   return (
+    <div ref={scope}>
+    {total > 0 ? <TableToolbar scope={scope} title={exportTitle ?? defaultTitle(shown, show)} /> : null}
+    {total > 0 ? (
+      <table hidden data-export-source aria-hidden>
+        <thead>
+          <tr>
+            <th>Day</th>
+            <th>Time</th>
+            <th>Subject</th>
+            <th>{show === "class" ? "Teacher" : "Class"}</th>
+            <th>Note</th>
+          </tr>
+        </thead>
+        <tbody>
+          {shown.flatMap(({ day, entries }) =>
+            entries.map((entry) => (
+              <tr key={entry.id}>
+                <td>{DAY_LABEL[day]}</td>
+                <td>{entry.start_time}–{entry.end_time}</td>
+                <td>{entry.subject_name}</td>
+                <td>{show === "class" ? entry.teacher_name : `${entry.class_name} ${entry.section_name}`}</td>
+                <td>{[entry.room, entry.note].filter(Boolean).join(" · ")}</td>
+              </tr>
+            )),
+          )}
+        </tbody>
+      </table>
+    ) : null}
     <div className={`teach-week${loading ? " is-stale" : ""}${days?.length === 1 ? " is-single" : ""}`}>
       {total === 0 ? <div className="empty-state teach-week-empty">{emptyText}</div> : null}
       {shown.map(({ day, entries }) => (
@@ -209,7 +242,15 @@ export function WeekGridView({
         </section>
       ))}
     </div>
+    </div>
   );
+}
+
+/** "Timetable: Class 7 A" for a class, "Timetable: <teacher>" for a teacher. */
+function defaultTitle(shown: { entries: TimetableEntry[] }[], show: "teacher" | "class"): string {
+  const first = shown.flatMap((day) => day.entries)[0];
+  if (!first) return "Timetable";
+  return show === "class" ? `Timetable: ${first.class_name} ${first.section_name}` : `Timetable: ${first.teacher_name}`;
 }
 
 const PALETTE = ["#16a34a", "#2563eb", "#d97706", "#9333ea", "#db2777", "#0891b2", "#65a30d", "#dc2626"];

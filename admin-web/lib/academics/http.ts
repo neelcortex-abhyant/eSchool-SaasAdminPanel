@@ -293,6 +293,16 @@ export const httpAcademicsService: AcademicsService = {
     mediumNames = null;
     return { id: num(row.id ?? id), name: str(row.name, name.trim()) };
   },
+  // The server's generic soft delete; it doesn't check for linked records, so the pages do.
+  async deleteSession(id) {
+    await send<Raw>("DELETE", `${ACADEMICS}/sessions/${id}`, undefined, "Unable to delete the session.");
+  },
+  async deleteClass(id) {
+    await send<Raw>("DELETE", `${ACADEMICS}/classes/${id}`, undefined, "Unable to delete the class.");
+  },
+  async deleteSection(id) {
+    await send<Raw>("DELETE", `${ACADEMICS}/class-sections/${id}`, undefined, "Unable to delete the section.");
+  },
   async deleteMedium(id) {
     await send<Raw>("DELETE", `${ACADEMICS}/mediums/${id}`, undefined, "Unable to delete the medium.");
     mediumNames = null;

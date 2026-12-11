@@ -6,6 +6,7 @@ import { Chip, Stat } from "@/components/ui/Badge";
 import { usePortalSession } from "@/components/portal/PortalShell";
 import {
   attendanceSummary,
+  portalExamOutcome,
   childQuery,
   classLabel,
   currentStudent,
@@ -235,6 +236,7 @@ export function AttendanceSection() {
             <>
               <div className="portal-stats">
                 <Stat label="Present" value={summary.present} tone="green" />
+                {summary.late ? <Stat label="Late (counted as present)" value={summary.late} tone="amber" /> : null}
                 <Stat label="Absent" value={summary.absent} tone={summary.absent ? "red" : undefined} />
                 <Stat label="Attendance" value={summary.percent === null ? "—" : `${summary.percent}%`} />
               </div>
@@ -532,7 +534,14 @@ export function ResultsSection() {
               <li key={exam.id} className="portal-card">
                 <div className="portal-card-head">
                   <strong>{exam.name}</strong>
-                  {exam.result ? exam.result.passed ? <Chip tone="green">Passed</Chip> : <Chip tone="red">Not passed</Chip> : <Chip tone="grey">Result not ready</Chip>}
+                  {exam.result ? (
+                    (() => {
+                      const outcome = portalExamOutcome(exam.result).outcome;
+                      return outcome === "pass" ? <Chip tone="green">Passed</Chip> : outcome === "absent" ? <Chip tone="amber">Absent</Chip> : <Chip tone="red">Not passed</Chip>;
+                    })()
+                  ) : (
+                    <Chip tone="grey">Result not ready</Chip>
+                  )}
                 </div>
                 {exam.result ? (
                   <p>
@@ -542,6 +551,19 @@ export function ResultsSection() {
                     {exam.result.percentage !== null && exam.result.percentage !== undefined ? <span className="muted"> · {Number(exam.result.percentage).toFixed(1)}%</span> : null}
                   </p>
                 ) : null}
+                {exam.result?.subjects?.length ? (
+                  <ul className="portal-subject-marks">
+                    {exam.result.subjects
+                      .filter((subject) => subject.status !== "withheld")
+                      .map((subject, index) => (
+                        <li key={`${subject.subject_name}-${index}`}>
+                          {subject.subject_name ?? "Subject"}:{" "}
+                          {subject.status === "absent" ? <strong className="ops-absent">AB (0 / {subject.max_marks ?? "—"})</strong> : `${subject.marks_obtained ?? "—"} / ${subject.max_marks ?? "—"}`}
+                        </li>
+                      ))}
+                  </ul>
+                ) : null}
+                {exam.result && portalExamOutcome(exam.result).absent.length ? <p className="muted">Absent in {portalExamOutcome(exam.result).absent.join(", ")} (counted as 0).</p> : null}
                 {exam.exam_date ? <p className="muted">{shortDate(exam.exam_date)}</p> : null}
               </li>
             ))}

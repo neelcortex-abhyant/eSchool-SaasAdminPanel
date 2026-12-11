@@ -366,6 +366,29 @@ export const mockAcademicsService: AcademicsService = {
     save();
     return delay(row);
   },
+  async deleteSession(id) {
+    const data = db();
+    const row = data.sessions.find((s) => s.id === id) ?? notFound("Session");
+    if (row.default) conflict("The current session can't be deleted. Make another session current first.");
+    data.sessions = data.sessions.filter((s) => s.id !== id);
+    save();
+    await delay(null);
+  },
+  async deleteClass(id) {
+    const data = db();
+    const row = data.classes.find((c) => c.id === id) ?? notFound("Class");
+    if (data.class_sections.some((cs) => cs.class_id === id)) conflict(`${row.name} still has sections. Delete them first.`);
+    data.classes = data.classes.filter((c) => c.id !== id);
+    save();
+    await delay(null);
+  },
+  async deleteSection(id) {
+    const data = db();
+    data.class_sections.find((cs) => cs.id === id) ?? notFound("Section");
+    data.class_sections = data.class_sections.filter((cs) => cs.id !== id);
+    save();
+    await delay(null);
+  },
   async deleteMedium(id) {
     const data = db();
     const row = data.mediums.find((m) => m.id === id) ?? notFound("Medium");

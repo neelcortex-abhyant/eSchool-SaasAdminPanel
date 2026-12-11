@@ -133,7 +133,7 @@ function DashboardBody() {
         <Stat label="Students" value={state.loading ? "…" : totals.students} />
         <Stat label="Present" value={totals.present} tone="green" />
         <Stat label="Absent" value={totals.absent} tone="red" />
-        <Stat label="Late" value={totals.late} tone="amber" />
+        <Stat label="Late (counts as present)" value={totals.late} tone="amber" />
         {support.leave ? <Stat label="Leave" value={totals.leave} tone="blue" /> : null}
         <Stat label="Attendance" value={percentText(totals.percent, totals.marked)} />
       </div>

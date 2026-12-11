@@ -4,6 +4,8 @@ import Link from "next/link";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { sessionLabel, useSessions } from "@/components/people/academicOptions";
 import { api, apiErrorMessage } from "@/lib/api";
+import type { Announcement } from "@/lib/operations/types";
+import { dashboardAnnouncements, dashboardLeaves, LEAVE_STATUS_LABEL, type DashboardLeave } from "@/lib/schoolDashboard";
 import { readWorkspace, writeWorkspace } from "@/lib/workspace";
 import { IconClasses, IconExam, IconFees, IconHome, IconUsers } from "@/lib/icons";
 import type { SchoolRecord } from "@/lib/school";
@@ -110,7 +112,8 @@ type Summary = {
   fees?: number;
   teachers?: number;
   attendance_today?: { present?: number; absent?: number };
-  leaves_today?: { count?: number; items?: { id: number; reason: string | null }[] };
+  announcements?: number;
+  leaves_today?: { count?: number; items?: { id: number; reason: string | null; user_id?: number | null }[] };
   finance_months?: { month: string; expenses: number; fee_charges: number }[];
 };
 
@@ -121,7 +124,9 @@ type Summary = {
 function SchoolDashboard({ schoolId }: { schoolId: number }) {
   const [counts, setCounts] = useState<Record<string, number> | null>(null);
   const [attendance, setAttendance] = useState<{ present: number; absent: number } | null>(null);
-  const [leaves, setLeaves] = useState<{ count: number; items: { id: number; reason: string }[] } | null>(null);
+  const [leaves, setLeaves] = useState<{ count: number; items: DashboardLeave[] } | null>(null);
+  const [notices, setNotices] = useState<Announcement[] | null>(null);
+  const [noticeError, setNoticeError] = useState("");
   const [months, setMonths] = useState<{ month: string; expenses: number; fee_charges: number }[]>([]);
   const sessions = useSessions();
   const [sessionId, setSessionId] = useState("");
@@ -160,9 +165,14 @@ function SchoolDashboard({ schoolId }: { schoolId: number }) {
         fees: Number(data.fees ?? 0),
       });
       setAttendance({ present: Number(data.attendance_today?.present ?? 0), absent: Number(data.attendance_today?.absent ?? 0) });
+      const leaveItems = data.leaves_today?.items ?? [];
+      // Show the reasons straight away, then the names and IDs once they're looked up.
       setLeaves({
         count: Number(data.leaves_today?.count ?? 0),
-        items: (data.leaves_today?.items ?? []).map((row) => ({ id: row.id, reason: row.reason || "Leave" })),
+        items: leaveItems.map((row) => ({ id: row.id, name: "", code: "", kind: "student", group: "", type: "Leave", reason: row.reason || "Leave", from_date: "", to_date: "", status: 0 })),
+      });
+      void dashboardLeaves(leaveItems).then((items) => {
+        if (!cancelled) setLeaves({ count: Number(data.leaves_today?.count ?? 0), items });
       });
       setMonths((data.finance_months ?? []).map((row) => ({ month: row.month, expenses: Number(row.expenses || 0), fee_charges: Number(row.fee_charges || 0) })));
       setLoading(false);
@@ -188,6 +198,21 @@ function SchoolDashboard({ schoolId }: { schoolId: number }) {
       if (cancelled || !collection.ok || !outstanding.ok) return;
       setFees({ collected: Number(collection.data.total_collected ?? 0), payments: Number(collection.data.payment_count ?? 0), pending: Number(outstanding.data.summary?.outstanding ?? 0) });
     });
+    return () => {
+      cancelled = true;
+    };
+  }, [schoolId]);
+
+  // Latest announcements (IE-001): the same list as Announcements, newest first.
+  useEffect(() => {
+    let cancelled = false;
+    dashboardAnnouncements()
+      .then((rows) => {
+        if (!cancelled) setNotices(rows);
+      })
+      .catch((caught: unknown) => {
+        if (!cancelled) setNoticeError(caught instanceof Error ? caught.message : "Unable to load announcements.");
+      });
     return () => {
       cancelled = true;
     };
@@ -257,7 +282,46 @@ function SchoolDashboard({ schoolId }: { schoolId: number }) {
           ) : (
             <ul className="school-leave-list">
               {leaves.items.map((item) => (
-                <li key={item.id}>{item.reason}</li>
+                <li key={item.id} className="school-leave-item">
+                  <div className="school-leave-who">
+                    <strong>{item.name || "Loading name…"}</strong>
+                    <small>{[item.code, item.group, item.kind === "staff" ? "Staff" : item.name ? "Student" : ""].filter(Boolean).join(" · ")}</small>
+                  </div>
+                  <div className="school-leave-what">
+                    <span>{item.type !== "Leave" ? `${item.type}: ` : ""}{item.reason}</span>
+                    <small>
+                      {item.from_date ? `${item.from_date}${item.to_date && item.to_date !== item.from_date ? ` to ${item.to_date}` : ""}` : ""}
+                      {item.from_date ? " · " : ""}
+                      {LEAVE_STATUS_LABEL[item.status] ?? ""}
+                    </small>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </article>
+        <article className="panel-card school-notice-card">
+          <div className="school-card-head">
+            <h2>Announcements</h2>
+            <Link className="workspace-pill" href="/school/announcement">View all</Link>
+          </div>
+          {noticeError ? (
+            <p className="school-empty-note">{noticeError}</p>
+          ) : notices === null ? (
+            <div className="skeleton" style={{ height: 80 }} />
+          ) : notices.length === 0 ? (
+            <p className="school-leave-empty">No announcements yet. <Link href="/school/announcement">Post one</Link>.</p>
+          ) : (
+            <ul className="school-notice-list">
+              {notices.map((notice) => (
+                <li key={notice.id}>
+                  <div className="school-notice-head">
+                    <strong>{notice.title}</strong>
+                    <span className={`school-notice-status is-${notice.status}`}>{notice.status === "scheduled" ? "Scheduled" : "Published"}</span>
+                  </div>
+                  {notice.description ? <p>{notice.description.length > 160 ? `${notice.description.slice(0, 160)}…` : notice.description}</p> : null}
+                  <small>{(notice.publish_at ?? notice.created_at ?? "").slice(0, 10)}</small>
+                </li>
               ))}
             </ul>
           )}

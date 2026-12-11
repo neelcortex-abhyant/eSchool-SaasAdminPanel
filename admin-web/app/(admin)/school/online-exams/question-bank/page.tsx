@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
+import { BulkQuestionBuilder } from "@/components/teaching/BulkQuestionBuilder";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { useDebounced, useOptions } from "@/components/ui/hooks";
 import { SelectField } from "@/components/ui/Fields";
@@ -17,35 +18,51 @@ const BANK_NOTE = "Use “Add from question bank” on an exam to copy questions
 
 export default function QuestionBankPage() {
   const [editing, setEditing] = useState<BankQuestion | "new" | null>(null);
+  const [bulk, setBulk] = useState(false);
   return (
     <TeachingPage
       module="exams"
       title="Question bank"
-      description="Keep reusable multiple-choice questions by subject and topic, then copy them into any exam."
+      description="Keep reusable questions by subject and topic, add one or many at a time, then copy them into any exam."
       icon={<IconExam width={18} height={18} />}
       tabs={EXAM_TABS}
       liveNote={BANK_NOTE}
       actions={
-        <button className="btn-pill btn-pill-green" type="button" onClick={() => setEditing("new")}>
-          Add question
-        </button>
+        <>
+          <button className="btn-pill btn-pill-green-soft" type="button" onClick={() => setBulk(true)}>
+            Add many questions
+          </button>
+          <button className="btn-pill btn-pill-green" type="button" onClick={() => setEditing("new")}>
+            Add question
+          </button>
+        </>
       }
     >
-      <BankBody editing={editing} setEditing={setEditing} />
+      <BankBody editing={editing} setEditing={setEditing} bulk={bulk} setBulk={setBulk} />
     </TeachingPage>
   );
 }
 
-function BankBody({ editing, setEditing }: { editing: BankQuestion | "new" | null; setEditing: (value: BankQuestion | "new" | null) => void }) {
+function BankBody({ editing, setEditing, bulk, setBulk }: { editing: BankQuestion | "new" | null; setEditing: (value: BankQuestion | "new" | null) => void; bulk: boolean; setBulk: (value: boolean) => void }) {
   const toast = useToast();
   const [searchInput, setSearchInput] = useState("");
   const search = useDebounced(searchInput.trim());
   const [subject, setSubject] = useState("");
   const [formSubject, setFormSubject] = useState("");
   const [deleting, setDeleting] = useState<BankQuestion | null>(null);
+  /** A saved question opened as a new one (Duplicate). */
+  const [copying, setCopying] = useState<BankQuestion | null>(null);
   const subjects = useSubjects("");
   const subjectNames = [...new Set(subjects.options.map((row) => row.name))].sort();
   const list = useOptions(useCallback(() => bankQuestions(search, subject), [search, subject]));
+  const [topic, setTopic] = useState("");
+  const [marks, setMarks] = useState("");
+  const markOptions = useMemo(() => [...new Set(list.options.map((row) => row.marks))].sort((a, b) => a - b), [list.options]);
+  const topics = useMemo(() => [...new Set(list.options.map((row) => row.topic?.trim()).filter((value): value is string => Boolean(value)))].sort(), [list.options]);
+  const shown = useMemo(
+    () => list.options.filter((row) => (!topic || row.topic?.trim() === topic) && (!marks || row.marks === Number(marks))),
+    [list.options, topic, marks],
+  );
 
   function openForm(value: BankQuestion | "new") {
     setFormSubject(value === "new" ? subject : value.subject_name ?? "");
@@ -64,13 +81,31 @@ function BankBody({ editing, setEditing }: { editing: BankQuestion | "new" | nul
             </option>
           ))}
         </select>
+        <select aria-label="Filter by topic" value={topic} onChange={(event) => setTopic(event.target.value)}>
+          <option value="">All topics</option>
+          {topics.map((name) => (
+            <option key={name} value={name}>
+              {name}
+            </option>
+          ))}
+        </select>
+        <select aria-label="Filter by marks" value={marks} onChange={(event) => setMarks(event.target.value)}>
+          <option value="">Any marks</option>
+          {markOptions.map((value) => (
+            <option key={value} value={value}>
+              {value} mark{value === 1 ? "" : "s"}
+            </option>
+          ))}
+        </select>
+        <span className="muted">{shown.length} question{shown.length === 1 ? "" : "s"}</span>
       </div>
+      {bulk ? <BulkQuestionBuilder subjects={subjectNames} defaultSubject={subject} onClose={() => setBulk(false)} onSaved={() => void list.reload()} /> : null}
       <section className="resource-card">
-        {list.options.length === 0 ? (
-          <div className="empty-state">{search || subject ? "No questions match these filters." : "The question bank is empty. Use Add question to start it."}</div>
+        {shown.length === 0 ? (
+          <div className="empty-state">{search || subject || topic || marks ? "No questions match these filters." : "The question bank is empty. Use Add question to start it."}</div>
         ) : (
           <ol className="teach-questions">
-            {list.options.map((question, index) => (
+            {shown.map((question, index) => (
               <QuestionCard
                 key={question.id}
                 index={index}
@@ -80,6 +115,12 @@ function BankBody({ editing, setEditing }: { editing: BankQuestion | "new" | nul
                     {question.subject_name ? <span className="muted">{question.subject_name}</span> : null}
                     <button className="link-btn" type="button" onClick={() => openForm(question)}>
                       Edit
+                    </button>
+                    <button className="link-btn" type="button" onClick={() => {
+                        setFormSubject(question.subject_name ?? "");
+                        setCopying(question);
+                      }}>
+                      Duplicate
                     </button>
                     <button className="link-btn danger" type="button" onClick={() => setDeleting(question)}>
                       Delete
@@ -111,6 +152,30 @@ function BankBody({ editing, setEditing }: { editing: BankQuestion | "new" | nul
             await saveBankQuestion({ ...input, subject_name: formSubject || null }, editing === "new" ? undefined : editing.id);
             setEditing(null);
             toast("success", editing === "new" ? "Question added to the bank." : "Question updated.");
+            void list.reload();
+          }}
+        />
+      ) : null}
+      {copying ? (
+        <QuestionForm
+          title="Duplicate question"
+          question={{ question_text: copying.question_text, topic: copying.topic, marks: copying.marks, sort_order: 0, choices: copying.choices }}
+          nextOrder={0}
+          extra={
+            <SelectField
+              id="bank-copy-subject"
+              label="Subject"
+              placeholder="No subject"
+              value={formSubject}
+              onChange={setFormSubject}
+              options={subjectNames.map((name) => ({ value: name, label: name }))}
+            />
+          }
+          onClose={() => setCopying(null)}
+          onSubmit={async (input) => {
+            await saveBankQuestion({ ...input, subject_name: formSubject || null });
+            setCopying(null);
+            toast("success", "Copy added to the bank.");
             void list.reload();
           }}
         />

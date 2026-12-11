@@ -182,7 +182,7 @@ function MarkBody() {
             <Stat label="Students" value={rows.length} />
             <Stat label="Present" value={counts.present} tone="green" />
             <Stat label="Absent" value={counts.absent} tone="red" />
-            <Stat label="Late" value={counts.late} tone="amber" />
+            <Stat label="Late (counts as present)" value={counts.late} tone="amber" />
             {support.leave ? <Stat label="Leave" value={counts.leave} tone="blue" /> : null}
             <Stat label="Not marked" value={unmarked} tone="grey" />
           </div>

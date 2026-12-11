@@ -1,5 +1,7 @@
 "use client";
 
+import { SafeDelete, countText } from "@/components/academics/SafeDelete";
+import { peopleService } from "@/lib/people";
 import { useCallback, useMemo, useState } from "react";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { AcademicPage } from "@/components/academics/AcademicPage";
@@ -47,6 +49,7 @@ function SessionsBody({ editing, setEditing }: { editing: AcademicSession | "new
 
   const loader = useCallback(() => service.listSessions({ page, pageSize: PAGE_SIZE, q: search, status }), [page, search, status]);
   const { data, loading, error, reload } = usePagedList(loader);
+  const [deleting, setDeleting] = useState<AcademicSession | null>(null);
   const rows = data?.items ?? [];
   const current = rows.find((row) => row.is_active);
 
@@ -105,11 +108,40 @@ function SessionsBody({ editing, setEditing }: { editing: AcademicSession | "new
                     Set active
                   </button>
                 ) : null}
+                {!row.is_active ? (
+                  <button className="link-btn danger" type="button" onClick={() => setDeleting(row)}>
+                    Delete
+                  </button>
+                ) : null}
               </>
             )}
           />
           <Pagination page={data?.page ?? page} pageSize={PAGE_SIZE} total={data?.total ?? 0} onPage={setPage} />
         </div>
+      ) : null}
+
+      {deleting ? (
+        <SafeDelete
+          name={deleting.name}
+          noun="session"
+          body={`${deleting.name} will be removed. A session can only be deleted when it isn't current and has no students or teacher assignments.`}
+          check={async () => {
+            if (deleting.is_active) return "The current session can't be deleted. Make another session current first.";
+            const [students, assignments] = await Promise.all([
+              peopleService("students").listStudents({ page: 1, pageSize: 1, sessionYearId: deleting.id }),
+              academicsService("assignments").listAssignments({ page: 1, pageSize: 1, sessionYearId: deleting.id }),
+            ]);
+            if (students.total) return `${deleting.name} still has ${countText(students.total, "student", "students")}. It can't be deleted.`;
+            if (assignments.total) return `${deleting.name} still has ${countText(assignments.total, "teacher assignment", "teacher assignments")}. Remove them first.`;
+            return null;
+          }}
+          remove={() => service.deleteSession(deleting.id)}
+          onClose={() => setDeleting(null)}
+          onDeleted={() => {
+            setDeleting(null);
+            void reload();
+          }}
+        />
       ) : null}
 
       {editing ? (

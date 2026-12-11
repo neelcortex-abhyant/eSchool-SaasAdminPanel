@@ -6,7 +6,7 @@ import type { ReactNode } from "react";
 import { AccessGate, useSchoolAdminAccess } from "@/components/academics/AcademicPage";
 import { ToastProvider, useToast } from "@/components/ui/Toasts";
 
-import { openFile, safeFileUrl } from "@/components/people/Files";
+import { downloadFile, openFile, safeFileUrl } from "@/components/people/Files";
 import type { FileMeta } from "@/lib/teaching/types";
 import { OPS_SAMPLE_NOTE } from "@/components/ops/notes";
 import { opsSource, OPS_MODULES, type OpsModule } from "@/lib/ops/mode";
@@ -139,14 +139,27 @@ export function FileButton({ file, label }: { file: FileMeta; label?: string }) 
   }
   const url = file.url;
   return (
-    <button
-      className="link-btn teach-file"
-      type="button"
-      onClick={() => {
-        openFile(url).catch((caught) => toast("error", fileProblem(caught)));
-      }}
-    >
-      📎 {text}
-    </button>
+    <span className="teach-file-actions">
+      <button
+        className="link-btn teach-file"
+        type="button"
+        onClick={() => {
+          openFile(url).catch((caught) => toast("error", fileProblem(caught)));
+        }}
+      >
+        📎 {text}
+      </button>
+      <button
+        className="link-btn"
+        type="button"
+        aria-label={`Download ${file.original_filename}`}
+        onClick={() => {
+          // Some storage hosts block direct downloads from the browser; open the file instead.
+          downloadFile(url, file.original_filename).catch(() => openFile(url).catch((caught) => toast("error", fileProblem(caught))));
+        }}
+      >
+        Download
+      </button>
+    </span>
   );
 }

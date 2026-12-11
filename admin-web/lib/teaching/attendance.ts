@@ -82,7 +82,7 @@ export const liveAttendance: AttendanceService = {
       await send(
         "POST",
         "/school-admin/academics/attendances",
-        { student_id: mark.student_id, class_section_id: classSectionId, session_year_id: sessionYearId, date, type: LIVE_TYPE[mark.status], remark: mark.remark?.trim() || null },
+        { student_id: mark.student_id, class_section_id: classSectionId, session_year_id: sessionYearId, date, type: String(LIVE_TYPE[mark.status]), remark: mark.remark?.trim() || null },
         "Unable to save attendance.",
       );
       return { student_id: mark.student_id, ok: true };

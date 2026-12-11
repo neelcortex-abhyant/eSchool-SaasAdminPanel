@@ -227,6 +227,19 @@ export const EXTRA_PAGES: Record<string, ExtraConfig> = {
     // New leave is pending; the server decides it only through approve/reject/cancel, and
     // a decided leave can't be edited.
     canEditRow: pendingLeave,
+    familyMessage: (row, names) => {
+      const studentId = Number(row.student_id);
+      if (!studentId) return null;
+      const status = names("status");
+      const subject = `Leave ${status.toLowerCase()}: ${names("student_id")}`;
+      const text = [
+        `Dear parent, this is about ${names("student_id")}'s leave.`,
+        `Dates: ${names("from_date")} to ${names("to_date")}`,
+        `Reason: ${names("reason")}`,
+        `Status: ${status}`,
+      ].join("\n");
+      return { studentId, subject, text };
+    },
     rowActions: [
       { label: "Approve", show: pendingLeave, path: (row) => `/academics/leaves/${row.id}/approve`, confirm: "Approve this leave?", done: "Leave approved." },
       { label: "Reject", show: pendingLeave, path: (row) => `/academics/leaves/${row.id}/reject`, confirm: "Reject this leave?", done: "Leave rejected.", danger: true },
@@ -275,6 +288,16 @@ export const EXTRA_PAGES: Record<string, ExtraConfig> = {
     canEdit: true,
     canDelete: true,
     sort: { key: "scheduled_at", desc: true },
+    linkKey: "meeting_url",
+    notify: (row, names) => ({
+      title: `Online class: ${String(row.title ?? "")}`,
+      body: [
+        `${String(row.title ?? "Online class")} for ${names("class_section_id")}${row.subject_id ? ` (${names("subject_id")})` : ""}.`,
+        row.scheduled_at ? `Starts: ${String(row.scheduled_at).replace("T", " ").slice(0, 16)}${row.duration_minutes ? `, ${String(row.duration_minutes)} minutes` : ""}.` : "",
+        row.meeting_url ? `Join: ${String(row.meeting_url)}` : "",
+      ].filter(Boolean).join("\n"),
+      audience: ["students", "parents"],
+    }),
   },
   "holiday-list": {
     kind: "resource",
@@ -297,6 +320,14 @@ export const EXTRA_PAGES: Record<string, ExtraConfig> = {
     canEdit: true,
     canDelete: true,
     sort: { key: "holiday_date" },
+    notify: (row) => ({
+      title: `Holiday: ${String(row.title ?? "")}`,
+      body: [
+        `${String(row.title ?? "Holiday")} on ${String(row.holiday_date ?? "").slice(0, 10)}${row.end_date ? ` until ${String(row.end_date).slice(0, 10)}` : ""}.`,
+        row.description ? String(row.description) : "",
+      ].filter(Boolean).join("\n"),
+      audience: ["all"],
+    }),
   },
 
   // ---------- Diaries ----------

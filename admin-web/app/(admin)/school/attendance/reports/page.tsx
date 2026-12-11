@@ -1,6 +1,8 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
+import { TableToolbar } from "@/components/ui/TableTools";
+import { downloadText } from "@/lib/operations/export";
 import { ErrorAlert } from "@/components/ui/ErrorAlert";
 import { useOptions } from "@/components/ui/hooks";
 import { ATTENDANCE_LIVE_NOTE, ATTENDANCE_TABS, STATUS_SHORT, STATUS_TONE, percentText, todayIso } from "@/components/teaching/attendance";
@@ -43,6 +45,8 @@ function ReportBody() {
   const [month, setMonth] = useState(todayIso().slice(0, 7));
   const days = useMemo(() => (/^\d{4}-\d{2}$/.test(month) ? daysOf(month) : []), [month]);
   const ready = Boolean(filter.sessionId && filter.sectionId && days.length);
+  const [search, setSearch] = useState("");
+  const scope = useRef<HTMLDivElement>(null);
 
   const loader = useCallback(async () => {
     const [roster, records] = await Promise.all([
@@ -54,7 +58,7 @@ function ReportBody() {
   const state = useOptions(ready ? loader : null);
   const data = state.options[0] ?? null;
 
-  const table = useMemo(() => {
+  const allRows = useMemo(() => {
     if (!data) return [];
     return data.roster.map((student) => {
       const mine = data.records.filter((record) => record.student_id === student.id);
@@ -62,33 +66,39 @@ function ReportBody() {
       return { student, byDay, counts: tally(mine) };
     });
   }, [data]);
+  // Search by student name, GR (admission) number or roll number (IE-016).
+  const table = useMemo(() => {
+    const needle = search.trim().toLowerCase();
+    if (!needle) return allRows;
+    return allRows.filter(({ student }) => `${student.name} ${student.admission_no} ${student.roll_number ?? ""}`.toLowerCase().includes(needle));
+  }, [allRows, search]);
   const markedDays = useMemo(() => new Set((data?.records ?? []).map((record) => record.date)), [data]);
   const overall = tally(data?.records.filter((record) => table.some((row) => row.student.id === record.student_id)) ?? []);
 
+  const statuses: AttendanceStatus[] = support.leave ? ["present", "absent", "late", "leave"] : ["present", "absent", "late"];
+  const notMarked = (byDay: Map<string, AttendanceStatus>) => [...markedDays].filter((day) => !byDay.has(day)).length;
+
   function exportCsv() {
-    const header = ["Roll", "Student", "Admission no.", ...days.map((day) => day.slice(8)), "Present", "Absent", "Late", ...(support.leave ? ["Leave"] : []), "Attendance %"];
+    const header = ["Roll", "Student", "Admission no.", ...days.map((day) => day.slice(8)), ...statuses.map((status) => STATUS_LABEL[status]), "Not marked", "Days marked", "Attendance %"];
     const lines = table.map(({ student, byDay, counts }) =>
       [
         student.roll_number ?? "",
         student.name,
         student.admission_no,
         ...days.map((day) => (byDay.get(day) ? STATUS_SHORT[byDay.get(day) as AttendanceStatus] : "")),
-        counts.present,
-        counts.absent,
-        counts.late,
-        ...(support.leave ? [counts.leave] : []),
+        ...statuses.map((status) => counts[status]),
+        notMarked(byDay),
+        counts.marked,
         counts.marked ? counts.percent : "",
       ]
         .map(csvCell)
         .join(","),
     );
-    const blob = new Blob([[header.map(csvCell).join(","), ...lines].join("\n")], { type: "text/csv;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `attendance-${month}.csv`;
-    link.click();
-    URL.revokeObjectURL(url);
+    const shownRecords = (data?.records ?? []).filter((record) => table.some((row) => row.student.id === record.student_id));
+    const totals = tally(shownRecords);
+    const totalLine = ["", "Total", "", ...days.map(() => ""), ...statuses.map((status) => totals[status]), table.reduce((sum, row) => sum + notMarked(row.byDay), 0), totals.marked, totals.marked ? totals.percent : ""].map(csvCell).join(",");
+    const legend = statuses.map((status) => `${STATUS_SHORT[status]} = ${STATUS_LABEL[status]}`).join("; ");
+    downloadText(`attendance-${month}${search.trim() ? "-filtered" : ""}.csv`, [header.map(csvCell).join(","), ...lines, totalLine, "", csvCell(`Key: ${legend}; blank = not marked. Attendance % counts Late as present.`)].join("\r\n"));
   }
 
   return (
@@ -96,8 +106,9 @@ function ReportBody() {
       <div className="school-filters">
         <PlacementFilters sessionId={filter.sessionId} classId={filter.classId} sectionId={filter.sectionId} onChange={setFilter} />
         <input type="month" aria-label="Month" value={month} max={todayIso().slice(0, 7)} onChange={(event) => setMonth(event.target.value)} />
+        <input type="search" aria-label="Search by student name or GR number" placeholder="Search name or GR number" value={search} onChange={(event) => setSearch(event.target.value)} />
         <button className="btn-pill btn-pill-green-soft" type="button" disabled={!table.length} onClick={exportCsv}>
-          Export CSV
+          Download CSV
         </button>
       </div>
       <ErrorAlert error={state.error} onRetry={() => void state.reload()} />
@@ -109,18 +120,22 @@ function ReportBody() {
         <div className="resource-card">
           <div className="skeleton" style={{ height: 220 }} />
         </div>
-      ) : data && table.length === 0 ? (
+      ) : data && allRows.length === 0 ? (
         <div className="resource-card">
           <div className="empty-state">No active students in this section.</div>
+        </div>
+      ) : data && table.length === 0 ? (
+        <div className="resource-card">
+          <div className="empty-state">No student matches “{search}”.</div>
         </div>
       ) : data ? (
         <>
           <div className="teach-stats">
-            <Stat label="Students" value={table.length} />
+            <Stat label="Students" value={search.trim() ? `${table.length} of ${allRows.length}` : table.length} />
             <Stat label="Days marked" value={markedDays.size} />
             <Stat label="Present" value={overall.present} tone="green" />
             <Stat label="Absent" value={overall.absent} tone="red" />
-            <Stat label="Late" value={overall.late} tone="amber" />
+            <Stat label="Late (counts as present)" value={overall.late} tone="amber" />
             {support.leave ? <Stat label="Leave" value={overall.leave} tone="blue" /> : null}
             <Stat label="Attendance" value={percentText(overall.percent, overall.marked)} />
           </div>
@@ -131,6 +146,8 @@ function ReportBody() {
               </span>
             ))}
           </p>
+          <div ref={scope}>
+          <TableToolbar scope={scope} title={`Monthly attendance ${month}${search.trim() ? ` (search: ${search.trim()})` : ""}`} subtitle={`${table.length} students · ${markedDays.size} days marked · P = Present, A = Absent, L = Late${support.leave ? ", LV = Leave" : ""}`} />
           <div className="resource-card teach-matrix-wrap">
             <table className="teach-matrix">
               <thead>
@@ -141,10 +158,11 @@ function ReportBody() {
                       {Number(day.slice(8))}
                     </th>
                   ))}
-                  <th scope="col">P</th>
-                  <th scope="col">A</th>
-                  <th scope="col">L</th>
-                  {support.leave ? <th scope="col">LV</th> : null}
+                  <th scope="col" title="Present">P</th>
+                  <th scope="col" title="Absent">A</th>
+                  <th scope="col" title="Late">L</th>
+                  {support.leave ? <th scope="col" title="Leave">LV</th> : null}
+                  <th scope="col" title="Not marked on a day others were marked">NM</th>
                   <th scope="col">%</th>
                 </tr>
               </thead>
@@ -167,6 +185,7 @@ function ReportBody() {
                     <td>{counts.absent}</td>
                     <td>{counts.late}</td>
                     {support.leave ? <td>{counts.leave}</td> : null}
+                    <td>{notMarked(byDay)}</td>
                     <td>
                       <strong>{percentText(counts.percent, counts.marked)}</strong>
                     </td>
@@ -174,6 +193,7 @@ function ReportBody() {
                 ))}
               </tbody>
             </table>
+          </div>
           </div>
         </>
       ) : null}

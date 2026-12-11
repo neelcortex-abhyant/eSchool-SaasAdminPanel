@@ -1,5 +1,7 @@
 "use client";
 
+import { SafeDelete, countText } from "@/components/academics/SafeDelete";
+import { peopleService } from "@/lib/people";
 import { useCallback, useMemo, useState } from "react";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { AcademicPage } from "@/components/academics/AcademicPage";
@@ -55,6 +57,7 @@ function ClassesBody({ editing, setEditing }: { editing: SchoolClass | "new" | n
     [page, search, status, sessionId, mediumId],
   );
   const { data, loading, error, reload } = usePagedList(loader);
+  const [deleting, setDeleting] = useState<SchoolClass | null>(null);
   const filtered = Boolean(search || status || sessionId || mediumId);
 
   const columns = useMemo<Column<SchoolClass>[]>(
@@ -124,13 +127,43 @@ function ClassesBody({ editing, setEditing }: { editing: SchoolClass | "new" | n
             loading={loading}
             emptyText={filtered ? "No classes match these filters." : "No classes yet. Add your first class to get started."}
             actions={(row) => (
-              <button className="link-btn" type="button" onClick={() => setEditing(row)}>
-                Edit
-              </button>
+              <>
+                <button className="link-btn" type="button" onClick={() => setEditing(row)}>
+                  Edit
+                </button>
+                <button className="link-btn danger" type="button" onClick={() => setDeleting(row)}>
+                  Delete
+                </button>
+              </>
             )}
           />
           <Pagination page={data?.page ?? page} pageSize={PAGE_SIZE} total={data?.total ?? 0} onPage={setPage} />
         </div>
+      ) : null}
+
+      {deleting ? (
+        <SafeDelete
+          name={deleting.name}
+          noun="class"
+          body={`${deleting.name} will be removed. It can only be deleted when it has no sections, students or teacher assignments.`}
+          check={async () => {
+            const [sections, students, assignments] = await Promise.all([
+              academicsService("sections").listSections({ page: 1, pageSize: 1, classId: deleting.id }),
+              peopleService("students").listStudents({ page: 1, pageSize: 1, classId: deleting.id }),
+              academicsService("assignments").listAssignments({ page: 1, pageSize: 1, classId: deleting.id }),
+            ]);
+            if (sections.total) return `${deleting.name} still has ${countText(sections.total, "section", "sections")}. Delete those first.`;
+            if (students.total) return `${deleting.name} still has ${countText(students.total, "student", "students")}. Move them to another class first.`;
+            if (assignments.total) return `${deleting.name} still has ${countText(assignments.total, "teacher assignment", "teacher assignments")}. Remove them first.`;
+            return null;
+          }}
+          remove={() => service.deleteClass(deleting.id)}
+          onClose={() => setDeleting(null)}
+          onDeleted={() => {
+            setDeleting(null);
+            void reload();
+          }}
+        />
       ) : null}
 
       {editing ? (

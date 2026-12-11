@@ -1,5 +1,7 @@
 "use client";
 
+import { SafeDelete, countText } from "@/components/academics/SafeDelete";
+import { peopleService } from "@/lib/people";
 import { useCallback, useMemo, useState } from "react";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { AcademicPage } from "@/components/academics/AcademicPage";
@@ -64,6 +66,7 @@ function SectionsBody({
   const classes = useOptions(useCallback(() => listAll((p) => classService.listClasses({ page: p, pageSize: 50 })), []));
   const loader = useCallback(() => service.listSections({ page, pageSize: PAGE_SIZE, q: search, status, classId }), [page, search, status, classId]);
   const { data, loading, error, reload } = usePagedList(loader);
+  const [deleting, setDeleting] = useState<ClassSection | null>(null);
   const filtered = Boolean(search || status || classId);
 
   const columns = useMemo<Column<ClassSection>[]>(
@@ -106,13 +109,42 @@ function SectionsBody({
             loading={loading}
             emptyText={classId ? "This class has no sections yet." : filtered ? "No sections match these filters." : "No sections yet. Add a section to a class to get started."}
             actions={(row) => (
-              <button className="link-btn" type="button" onClick={() => setEditing({ section: row, classId: row.class_id })}>
-                Edit
-              </button>
+              <>
+                <button className="link-btn" type="button" onClick={() => setEditing({ section: row, classId: row.class_id })}>
+                  Edit
+                </button>
+                <button className="link-btn danger" type="button" onClick={() => setDeleting(row)}>
+                  Delete
+                </button>
+              </>
             )}
           />
           <Pagination page={data?.page ?? page} pageSize={PAGE_SIZE} total={data?.total ?? 0} onPage={setPage} />
         </div>
+      ) : null}
+
+      {deleting ? (
+        <SafeDelete
+          name={`${deleting.class_name} ${deleting.section_name}`}
+          noun="section"
+          body={`${deleting.class_name} ${deleting.section_name} will be removed. It can only be deleted when it has no students or teacher assignments.`}
+          check={async () => {
+            const [students, assignments] = await Promise.all([
+              peopleService("students").listStudents({ page: 1, pageSize: 1, classSectionId: deleting.id }),
+              academicsService("assignments").listAssignments({ page: 1, pageSize: 1, classSectionId: deleting.id }),
+            ]);
+            const label = `${deleting.class_name} ${deleting.section_name}`;
+            if (students.total) return `${label} still has ${countText(students.total, "student", "students")}. Move them to another section first.`;
+            if (assignments.total) return `${label} still has ${countText(assignments.total, "teacher assignment", "teacher assignments")}. Remove them first.`;
+            return null;
+          }}
+          remove={() => service.deleteSection(deleting.id)}
+          onClose={() => setDeleting(null)}
+          onDeleted={() => {
+            setDeleting(null);
+            void reload();
+          }}
+        />
       ) : null}
 
       {editing ? (

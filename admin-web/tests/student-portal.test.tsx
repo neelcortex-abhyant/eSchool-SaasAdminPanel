@@ -158,7 +158,9 @@ describe("portal requests", () => {
   });
 
   it("summarises attendance (1 present, 0 absent)", () => {
-    expect(attendanceSummary([{ id: 1, date: "2026-11-02", type: 1 }, { id: 2, date: "2026-11-03", type: 0 }, { id: 3, date: "2026-11-04", type: 1 }, { id: 4, date: "2026-11-05", type: 1 }])).toEqual({ present: 3, absent: 1, marked: 4, percent: 75 });
+    expect(attendanceSummary([{ id: 1, date: "2026-11-02", type: 1 }, { id: 2, date: "2026-11-03", type: 0 }, { id: 3, date: "2026-11-04", type: 1 }, { id: 4, date: "2026-11-05", type: 1 }])).toEqual({ present: 3, late: 0, absent: 1, marked: 4, percent: 75 });
+    // Late counts as present in the percentage.
+    expect(attendanceSummary([{ id: 1, date: "2026-11-02", type: 2 }, { id: 2, date: "2026-11-03", type: 0 }, { id: 3, date: "2026-11-04", type: 1 }, { id: 4, date: "2026-11-05", type: 1 }])).toEqual({ present: 2, late: 1, absent: 1, marked: 4, percent: 75 });
     expect(attendanceSummary([]).percent).toBeNull();
   });
 });

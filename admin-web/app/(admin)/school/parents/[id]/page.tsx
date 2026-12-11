@@ -36,6 +36,7 @@ function ParentProfile({ id }: { id: number }) {
     <div className="people-grid">
       <ProfileHeader
         name={parent.name}
+        phone={parent.mobile}
         photoUrl={null}
         active={parent.status === 1}
         meta={`${parent.children.length} linked ${parent.children.length === 1 ? "student" : "students"}`}

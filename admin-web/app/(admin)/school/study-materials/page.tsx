@@ -1,5 +1,7 @@
 "use client";
 
+import { LinkActions } from "@/components/ui/LinkActions";
+
 import { useCallback, useState } from "react";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { DataTable, Pagination, type Column } from "@/components/ui/DataTable";
@@ -44,9 +46,12 @@ function MaterialLink({ material }: { material: Material }) {
   const url = material.external_url ?? "";
   if (!/^https?:\/\//i.test(url)) return <span className="muted">Link not available</span>;
   return (
-    <a className="link-btn" href={url} target="_blank" rel="noopener noreferrer">
-      Open link ↗
-    </a>
+    <>
+      <a className="link-btn" href={url} target="_blank" rel="noopener noreferrer">
+        Open link ↗
+      </a>
+      <LinkActions url={url} title={material.title ?? "Study material"} />
+    </>
   );
 }
 

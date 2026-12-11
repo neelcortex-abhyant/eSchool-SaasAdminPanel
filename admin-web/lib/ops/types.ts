@@ -45,6 +45,8 @@ export type ReportSubject = {
   status: "present" | "absent" | "withheld";
   grade: string | null;
   passed: boolean | null;
+  /** The subject paper's pass mark, as set on the exam schedule. */
+  passing_marks?: number | null;
 };
 
 export type ReportExam = {
@@ -57,7 +59,12 @@ export type ReportExam = {
   total_max: number;
   percentage: number;
   grade: string | null;
-  passed: boolean;
+  /** Null when nothing counts (every subject withheld). */
+  passed: boolean | null;
+  /** Why the exam isn't a pass (subjects below pass mark, absent papers, overall % too low). */
+  fail_reasons?: string[];
+  /** pass / fail / absent (absent papers but nothing failed) / none (all withheld). */
+  outcome?: "pass" | "fail" | "absent" | "none";
   /** The report card the server stored for this exam, which has a PDF. */
   report_id?: number | null;
 };
@@ -77,6 +84,10 @@ export type ReportCard = {
   /** "Promoted", "Not promoted" or null when the session's exams aren't all processed. */
   promotion: string | null;
   scale_name: string | null;
+  /** Exams in the session with no processed result for this student yet (the rest of the exam cycle). */
+  pending_exams?: { exam_id: number; exam_name: string; exam_date: string | null }[];
+  /** The pass rule used, e.g. "Every subject's pass mark and at least 33% overall". */
+  pass_rule?: string;
 };
 
 // ---------- Fees ----------

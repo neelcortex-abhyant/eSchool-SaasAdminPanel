@@ -1,6 +1,7 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
+import { RowView, TableToolbar } from "@/components/ui/TableTools";
 
 export type Column<T> = {
   key: string;
@@ -24,6 +25,9 @@ export function DataTable<T extends { id: number }>({
   actions,
   sort,
   onSort,
+  exportTitle,
+  rowView = true,
+  allRows,
 }: {
   columns: Column<T>[];
   rows: T[];
@@ -32,9 +36,20 @@ export function DataTable<T extends { id: number }>({
   actions?: (row: T) => ReactNode;
   sort?: SortState;
   onSort?: (key: string) => void;
+  /** Name for Download/PDF/Share (defaults to the page title). Pass false to hide the export bar. */
+  exportTitle?: string | false;
+  /** Adds "View" (the record with its own Download/PDF/Share) to each row. */
+  rowView?: boolean;
+  /** Every row that matches the filters (all pages), so Download/PDF aren't limited to this page. */
+  allRows?: T[];
 }) {
-  const span = columns.length + (actions ? 1 : 0);
+  const scope = useRef<HTMLDivElement>(null);
+  const withView = rowView && exportTitle !== false;
+  const hasActions = Boolean(actions) || withView;
+  const span = columns.length + (hasActions ? 1 : 0);
   return (
+    <div className="table-scope" ref={scope}>
+    {exportTitle !== false && rows.length > 0 ? <TableToolbar scope={scope} title={exportTitle || undefined} /> : null}
     <div className="table-wrap">
       <table className="data-table acad-table" aria-busy={loading}>
         <thead>
@@ -56,8 +71,8 @@ export function DataTable<T extends { id: number }>({
                 </th>
               );
             })}
-            {actions ? (
-              <th scope="col">
+            {hasActions ? (
+              <th scope="col" data-export-skip>
                 <span className="acad-sr">Actions</span>
               </th>
             ) : null}
@@ -86,9 +101,10 @@ export function DataTable<T extends { id: number }>({
                     {column.render(row)}
                   </td>
                 ))}
-                {actions ? (
-                  <td className="acad-row-actions" data-label="">
-                    {actions(row)}
+                {hasActions ? (
+                  <td className="acad-row-actions" data-label="" data-export-skip>
+                    {withView ? <RowView /> : null}
+                    {actions ? actions(row) : null}
                   </td>
                 ) : null}
               </tr>
@@ -96,6 +112,27 @@ export function DataTable<T extends { id: number }>({
           )}
         </tbody>
       </table>
+    </div>
+    {allRows && allRows.length > rows.length ? (
+      <table hidden data-export-source aria-hidden>
+        <thead>
+          <tr>
+            {columns.map((column) => (
+              <th key={column.key}>{column.label}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {allRows.map((row) => (
+            <tr key={row.id}>
+              {columns.map((column) => (
+                <td key={column.key}>{column.render(row)}</td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    ) : null}
     </div>
   );
 }

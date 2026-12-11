@@ -99,12 +99,16 @@ export function DocumentPicker({
   onChange,
   existingCount = 0,
   suggestions = [],
+  storedTitles = [],
 }: {
   id: string;
   pending: PendingDocument[];
   onChange: (documents: PendingDocument[]) => void;
   existingCount?: number;
+  /** Document types: each gets its own upload field with a status. */
   suggestions?: string[];
+  /** Titles of documents already uploaded, to show which types are done. */
+  storedTitles?: string[];
 }) {
   const [problems, setProblems] = useState<string[]>([]);
   const listId = useId();
@@ -124,34 +128,80 @@ export function DocumentPicker({
     if (accepted.length) onChange([...pending, ...accepted]);
   }
 
+  function setTyped(type: string, file: File | null) {
+    const others = pending.filter((item) => item.title !== type);
+    if (!file) {
+      onChange(others);
+      setProblems([]);
+      return;
+    }
+    const reason = documentProblem(file);
+    if (reason) {
+      setProblems([`${type}: ${reason}`]);
+      return;
+    }
+    if (DOCUMENTS_PER_RECORD - existingCount - others.length <= 0) {
+      setProblems([`${type} wasn't added. A record can hold up to ${DOCUMENTS_PER_RECORD} documents.`]);
+      return;
+    }
+    setProblems([]);
+    onChange([...others, { key: `${type}-${file.name}-${file.size}-${file.lastModified}`, file, title: type }]);
+  }
+  const stored = new Set(storedTitles.map((title) => title.trim().toLowerCase()));
+  const typed = new Set(suggestions);
+  const otherPending = pending.filter((item) => !typed.has(item.title));
+
   return (
     <div className="form-field field-span">
-      <label htmlFor={id}>Documents</label>
+      {suggestions.length ? (
+        <div className="people-doc-types" role="group" aria-label="Documents by type">
+          {suggestions.map((type, index) => {
+            const chosen = pending.find((item) => item.title === type);
+            const done = stored.has(type.toLowerCase());
+            const inputId = `${id}-type-${index}`;
+            return (
+              <div key={type} className="people-doc-type">
+                <label htmlFor={inputId}>{type}</label>
+                <input id={inputId} type="file" accept={DOCUMENT_ACCEPT} onChange={(event) => { setTyped(type, event.target.files?.[0] ?? null); event.target.value = ""; }} />
+                <span className={`people-doc-status ${chosen ? "is-ready" : done ? "is-done" : "is-missing"}`}>
+                  {chosen ? `Ready to upload: ${chosen.file.name} (${formatBytes(chosen.file.size)})` : done ? "Uploaded" : "Not added"}
+                </span>
+                {chosen ? (
+                  <button className="link-btn acad-danger-link" type="button" onClick={() => setTyped(type, null)}>
+                    Remove
+                  </button>
+                ) : null}
+              </div>
+            );
+          })}
+        </div>
+      ) : null}
+      <label htmlFor={id}>{suggestions.length ? "Other documents" : "Documents"}</label>
       <input id={id} type="file" multiple accept={DOCUMENT_ACCEPT} disabled={room <= 0} onChange={(event) => { add(event.target.files); event.target.value = ""; }} />
       <p className="field-hint">
         PDF, JPG or PNG, up to {formatBytes(DOCUMENT_MAX_BYTES)} each and {DOCUMENTS_PER_RECORD} per record.
-        {suggestions.length ? ` Usually: ${suggestions.join(", ")}.` : ""}
+        {suggestions.length ? " Use the fields above for each document type, or add any other file here." : ""}
       </p>
       {problems.map((problem) => (
         <p key={problem} className="field-error" role="alert">
           {problem}
         </p>
       ))}
-      {pending.length ? (
+      {otherPending.length ? (
         <ul className="people-doc-list" aria-label="Documents to upload">
-          {pending.map((document, index) => (
+          {otherPending.map((document) => (
             <li key={document.key}>
               <input
                 aria-label={`Title for ${document.file.name}`}
                 value={document.title}
                 maxLength={120}
                 list={listId}
-                onChange={(event) => onChange(pending.map((item, i) => (i === index ? { ...item, title: event.target.value } : item)))}
+                onChange={(event) => onChange(pending.map((item) => (item.key === document.key ? { ...item, title: event.target.value } : item)))}
               />
               <span className="muted">
                 {document.file.name} · {formatBytes(document.file.size)}
               </span>
-              <button className="link-btn acad-danger-link" type="button" onClick={() => onChange(pending.filter((_, i) => i !== index))}>
+              <button className="link-btn acad-danger-link" type="button" onClick={() => onChange(pending.filter((item) => item.key !== document.key))}>
                 Remove
               </button>
             </li>
@@ -217,6 +267,18 @@ export function StoredDocuments({
             ) : (
               <span className="muted">Preview unavailable</span>
             )}
+            {document.url && safeFileUrl(document.url) ? (
+              <button
+                className="link-btn"
+                type="button"
+                onClick={() => {
+                  setError("");
+                  downloadFile(document.url as string, document.file_name || document.title).catch(() => setError(`${document.title} couldn't be downloaded. Try again.`));
+                }}
+              >
+                Download
+              </button>
+            ) : null}
             {onRemove ? (
               <button className="link-btn acad-danger-link" type="button" onClick={() => setConfirm(document)}>
                 Remove
@@ -264,6 +326,18 @@ export function safeFileUrl(url: string): boolean {
  * Opens a stored file in a new tab. auth: links are fetched with the sign-in token, and data:
  * URLs (blocked as tabs) are converted; both open as blob: URLs.
  */
+/** Saves a stored file to the computer under its own name. */
+export async function downloadFile(url: string, fileName: string) {
+  const objectUrl = url.startsWith("auth:") ? await apiBlobUrl(url.slice("auth:".length)) : URL.createObjectURL(await (await fetch(url)).blob());
+  const link = document.createElement("a");
+  link.href = objectUrl;
+  link.download = fileName.replace(/[^A-Za-z0-9._ -]+/g, "-") || "document";
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
+}
+
 export async function openFile(url: string) {
   if (!url.startsWith("data:") && !url.startsWith("auth:")) {
     window.open(url, "_blank", "noopener,noreferrer");

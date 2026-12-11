@@ -270,16 +270,22 @@ export function childQuery(session: PortalSession): Record<string, number | null
 export type AttendanceRow = { id: number; date: string | null; type: number | string | null; remark?: string | null };
 export type AttendanceBundle = { attendance: AttendanceRow[]; holidays: unknown[]; session_year: { name: string } | null };
 
-/** Laravel attendance types: 1 present, 0 absent (anything else is shown as recorded). */
+/**
+ * Attendance types: 1 present, 2 late, 0 absent. Late counts as present in the percentage
+ * (school rule, 11 Dec 2026); it's also counted on its own so it can be shown.
+ */
 export function attendanceSummary(rows: AttendanceRow[]) {
   let present = 0;
+  let late = 0;
   let absent = 0;
   for (const row of rows) {
-    if (Number(row.type) === 1) present += 1;
-    else if (Number(row.type) === 0) absent += 1;
+    const type = Number(row.type);
+    if (type === 1) present += 1;
+    else if (type === 2) late += 1;
+    else if (type === 0) absent += 1;
   }
-  const marked = present + absent;
-  return { present, absent, marked, percent: marked ? Math.round((present / marked) * 100) : null };
+  const marked = present + late + absent;
+  return { present, late, absent, marked, percent: marked ? Math.round(((present + late) / marked) * 100) : null };
 }
 
 export type Subject = { id: number; name: string; code?: string | null; type?: string | null; bg_color?: string | null };
@@ -421,8 +427,27 @@ export type ExamMarks = {
   id: number;
   name: string;
   exam_date?: string | null;
-  result?: { total_max_marks?: number | null; total_obtained?: number | null; percentage?: number | null; passed?: boolean | null } | null;
+  result?: {
+    total_max_marks?: number | null;
+    total_obtained?: number | null;
+    percentage?: number | null;
+    passed?: boolean | null;
+    subjects?: { subject_name?: string | null; marks_obtained?: number | null; max_marks?: number | null; status?: string | null; passed?: boolean | null; included?: boolean | null }[];
+  } | null;
 };
+
+/**
+ * The exam result for the portal. An absent paper scores 0 but is shown as Absent, not as a
+ * fail (school rule, 11 Dec 2026): the exam is "absent" unless a paper the student sat failed.
+ */
+export function portalExamOutcome(result: NonNullable<ExamMarks["result"]>): { outcome: "pass" | "fail" | "absent"; absent: string[]; below: string[] } {
+  const counted = (result.subjects ?? []).filter((subject) => subject.included !== false && subject.status !== "withheld");
+  const absent = counted.filter((subject) => subject.status === "absent").map((subject) => subject.subject_name ?? "Subject");
+  const below = counted.filter((subject) => subject.status !== "absent" && subject.passed === false).map((subject) => subject.subject_name ?? "Subject");
+  if (below.length) return { outcome: "fail", absent, below };
+  if (absent.length) return { outcome: "absent", absent, below };
+  return { outcome: result.passed ? "pass" : "fail", absent, below };
+}
 
 export type Holiday = { id: number; title: string; date?: string | null; end_date?: string | null; description?: string | null };
 export type PortalNotification = { id: number; title: string; message?: string | null; created_at?: string | null };

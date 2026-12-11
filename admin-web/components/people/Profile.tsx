@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { StatusBadge } from "@/components/ui/StatusBadge";
+import { readDetails, RecordActions } from "@/components/ui/TableTools";
+import type { RecordField } from "@/lib/tableExport";
 
 /** Photo when there is one, otherwise the person's initials. */
 export function Avatar({ name, photoUrl, size = 40 }: { name: string; photoUrl: string | null; size?: number }) {
@@ -28,15 +30,25 @@ export function ProfileHeader({
   meta,
   active,
   actions,
+  phone,
 }: {
   name: string;
   photoUrl: string | null;
   meta: ReactNode;
   active: boolean;
   actions?: ReactNode;
+  /** Pre-addresses WhatsApp to this person. */
+  phone?: string | null;
 }) {
+  const heroRef = useRef<HTMLElement>(null);
+  // Everything the profile page shows (its label/value cards), for Download/PDF/Share/WhatsApp.
+  const fields = (): RecordField[] => {
+    const page = heroRef.current?.closest(".people-grid") as HTMLElement | null;
+    const metaText = heroRef.current?.querySelector(".people-hero-text p")?.textContent?.trim();
+    return [{ label: "Name", value: name }, ...(metaText ? [{ label: "Details", value: metaText }] : []), { label: "Status", value: active ? "Active" : "Inactive" }, ...readDetails(page)];
+  };
   return (
-    <section className="resource-card people-hero">
+    <section className="resource-card people-hero" ref={heroRef}>
       <Avatar name={name} photoUrl={photoUrl} size={72} />
       <div className="people-hero-text">
         <h2>
@@ -45,6 +57,9 @@ export function ProfileHeader({
         <p className="muted">{meta}</p>
       </div>
       {actions ? <div className="people-hero-actions">{actions}</div> : null}
+      <div className="people-hero-export">
+        <RecordActions title={name} fields={fields} phone={phone} />
+      </div>
     </section>
   );
 }

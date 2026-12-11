@@ -111,3 +111,119 @@ def login_student(central, school_db, school, gr_number, password, fcm_id):
 ## Parent password (still open)
 
 There is no route to set a parent's password (only `POST /school-admin/students/{id}/reset-password` for students). Please add `POST /school-admin/parents/{id}/reset-password` with the same body, `{password}`, min 8. The panel will add a "Reset password" action on the Parents page.
+
+## Parent app: "Child's account is not active" for every parent (8 Dec 2026)
+
+**What parents see:** they sign in fine, then the home screen shows "Child's account is not active currently". Nothing else loads.
+
+**Why:** the parent login (`login_parent` → `guardian_user_resource`) sends each child with `"id": <the child's user id>` (`student_user_resource` uses `user.id`). The app sends that id back as `child_id`. Two lookups disagree with that:
+
+1. **`app/api/student_reads.py`, `_guardian_child`:** matches `Student.id == child_id` (the students-table id, not the user id). It also only checks the old `Student.guardian_id` link, not `student_guardians`. The app's first call is `GET /parent/school-settings?child_id=`, so the whole parent home fails with code 115. The same helper is used by `/parent/attendance`, `/parent/subjects`, `/parent/announcements` and `/parent/get-exam-list`.
+2. **`/parent/get-data`, same file:** lists children only through `Student.guardian_id`. Parents linked through `student_guardians` get an empty list after a refresh, although login found their children.
+
+`mobile_portal.resolve_child_for_guardian` (used by `/parent/timetable`, `/parent/assignments`, `/parent/fees` and others) already gets this right. It accepts either id and uses `guardian_children()`, which checks both links.
+
+**Fix (suggested):** make `_guardian_child` use the same rule, and make `/parent/get-data` use `guardian_children()`:
+
+```python
+from app.services.mobile_portal import guardian_children
+
+def _guardian_child(db, guardian, child_id):
+    if child_id is None:
+        return None
+    for child in guardian_children(db, guardian, guardian.school_id):
+        if child.id == child_id or child.user_id == child_id:
+            return child
+    return None
+```
+
+In `parent_get_data`, take `guardian_children(db, user, school.id)` and keep the session-year filter.
+
+**Check:** sign in as a parent whose child was added from the admin panel. `GET /parent/school-settings?child_id=<id from login>` returns 200, and the app home then shows the child.
+
+
+## Issue analysis follow-ups (10 Dec 2026)
+
+These came up while fixing the 28-item issue list (`admin-web/docs/ISSUE_RESOLUTION_REPORT.md`). The website works around what it can; these need the server.
+
+### 1. Absent attendance is saved as Present (data bug, please fix first)
+
+- **Admin route:** `school_academics.create_attendance` does `kind = int(body.get("type") or 1)`. `0` (absent) is falsy, so it becomes `1` (present). The website now sends `"0"` as a string, which survives, but every Absent marked from the website before 10 Dec is stored as Present.
+- **Teacher app:** `mobile_teacher_staff_compat.py` (around line 829) has the same `int(rec.get("type") or rec.get("status") or 1)`, so the teacher app's Absent marks are affected too.
+- **Fix:** read the value without `or`, e.g. `raw = body.get("type"); kind = 1 if raw is None or raw == "" else int(raw)`. Then decide with the school whether to correct past records. They can't be told apart from real Present marks, so that's a school decision.
+
+### 1b. Teacher app class attendance was never saved (found 11 Dec)
+
+`POST /teacher/submit-attendance` (`teacher_staff_flutter._body` → `mobile_teacher_staff_compat.submit_attendance`) reads `body["attendance"]` as one field.
+
+**What went wrong:**
+- **The list was never read.** The app (Dio `FormData`) sent the list as `attendance[0][student_id]`, `attendance[0][type]` and so on. `_body` keeps those keys flat, so `attendance` was missing, nothing was saved, and the route still returned "Data Stored Successfully".
+- **Unpadded dates failed.** `date.fromisoformat` rejects dates like `2026-1-5`, which the app sent for the 1st–9th of a month and for January–September.
+
+**What I changed in the app** (11 Dec, not yet released):
+- It sends `attendance` as one JSON text field, with each `type` as text (`"0"`), so the Absent problem in item 1 doesn't hit it either.
+- It sends zero-padded dates.
+
+**Suggested server changes, so older app builds also work:**
+- Accept the bracket keys too.
+- Parse dates leniently.
+- Return an error instead of success when nothing was saved.
+
+**Leave status mismatch:** the app's "on leave" status is sent as `2`, which the server stores as **Late** (`2 = late`). The server has no leave type for attendance, so it needs one, or the app needs to know what to send for leave.
+
+### 2. Attendance written with the students-table id, read with the user id
+
+The admin route and the teacher app save `Attendance.student_id = Student.id`. The student and parent apps read it with `_attendance_bundle(db, student.user_id, …)` (`student_reads.py`, lines 791 and 897), which filters `Attendance.student_id == student_user_id`. Unless the two ids happen to match, students and parents don't see attendance marked by the school. Read with `student.id` (and `child.id`) instead.
+
+### 3. Deleting classes, sections and sessions doesn't check linked records
+
+`DELETE /school-admin/academics/{resource}/{id}` soft-deletes `classes`, `sections`, `class-sections` and `sessions` without checking for students, timetable periods, exams or fees that still use them. The website therefore keeps activate/deactivate only for these (IE-006). Suggested: return 409 with a clear message when a linked active record exists.
+
+### 4. Notifications can only be broadcast
+
+`POST /school-admin/notifications` takes `audience` (`all`, `students`, `parents`, `teachers`, `staff`) only. These items need a message to one family or one employee, or to one class:
+- Student leave approved or rejected (IE-019).
+- Salary or payslip sent to an employee (IE-011).
+- Exam notices for one class (IE-023/027).
+
+Suggested: optional `user_ids: int[]` and/or `class_section_ids: int[]` on the same route.
+
+### 5. Student import doesn't return what it created
+
+`POST /school-admin/students/import` returns only `{created}`. Staff import returns `{created, items}`. Returning `items` (id, admission no., name, class/section) and per-row errors for students too would let the import summary show the server's own records (IE-004).
+
+### 6. Question bank stores single-answer MCQ only
+
+`question_bank_questions.question_type` is always `"mcq"`, and `_validate_qb_choices` needs 2–8 choices with exactly one correct. The website's bulk builder (IE-028) offers MCQ, True/False and Assertion–Reason, which all fit that shape. These need the server:
+- Fill-in-the-blank: accepted answers.
+- Matching: pairs.
+- Ordering: the correct order.
+- VSA/SA/LA: model answer, rubric, manual marking.
+- Case/passage-based: a passage with sub-questions.
+- Multiple-correct MCQ.
+- `difficulty` and `class_id` on a bank question.
+
+Also useful: a bulk create (`POST /school-admin/question-bank/bulk` with per-item results), so a batch can't half-save.
+
+### 8. Pass rule confirmed by the school (11 Dec): subject pass marks AND overall %
+
+The school confirmed that a student passes an exam only if:
+- every subject is at or above that paper's `passing_marks`, **and**
+- the overall percentage is at least the school's minimum.
+
+**What the server does now:** `process_results` only checks the first rule (`overall_pass = passed_all`). So the stored `passed`, the summary's `passed_count`/`failed_count`, the report-card PDF, and the student and parent apps can still show Pass for a student whose overall % is too low.
+
+**What the admin website does:** it applies both rules. The minimum is taken from the grading scale: the lowest band with `is_pass = 1` in the default scale, or 33% when there is none.
+
+**Suggested server change:** in `process_results`, set `overall_pass = passed_all and percentage >= min_pass`, where `min_pass` is the lowest `is_pass` band's `min_percent` of the school's default grading scale (or 33). Or add an explicit `overall_pass_percent` setting per school or exam, and the website will switch to it.
+
+Also confirmed by the school on 11 Dec:
+- **No grace marks.**
+- **Promotion is based only on the final exam.** The website picks the exam named or typed Final/Annual, or else the latest exam by date. If the server gets a promotion feature, please add an explicit "final exam" flag per session, and use that exam's result under the rule above.
+- **Late counts as present** in attendance percentages. Please check that the student/parent app attendance % and any server summaries count type 2 (Late) as present.
+
+- **Absent:** the paper scores 0 and counts in the total (as the server does now), but it should be shown as "Absent (AB)", not Fail. An exam where the student was only absent (no paper they sat failed) is "Absent", not "Fail". Please consider storing a result status (pass / fail / absent) next to `passed`, and showing AB on the report-card PDF and in the apps. Absent in the final exam = not promoted.
+
+### 7. Pass/fail when every subject is withheld
+
+`process_results` sets `overall_pass = 0` when `total_max == 0` (all subjects withheld), so the student shows as failed. The website now shows "No result" in that case. Storing `passed = NULL` there would be clearer for the apps too. The pass rule itself (every included subject at or above its pass mark; absent counts as 0) is waiting on the school's decision on grace marks, absent handling and overall-percentage rules.

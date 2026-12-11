@@ -1,5 +1,7 @@
 "use client";
 
+import { NotifyDialog } from "@/components/ui/NotifyDialog";
+
 import Link from "next/link";
 import { useCallback, useState } from "react";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
@@ -48,6 +50,7 @@ function ExamsBody({ editing, setEditing }: { editing: OnlineExam | "new" | null
   const subjects = useSubjects(filter.classId ? String(filter.classId) : "");
   const [page, setPage] = useState(1);
   const [deleting, setDeleting] = useState<OnlineExam | null>(null);
+  const [notifying, setNotifying] = useState<OnlineExam | null>(null);
   const [pending, setPending] = useState(false);
 
   const loader = useCallback(
@@ -104,6 +107,9 @@ function ExamsBody({ editing, setEditing }: { editing: OnlineExam | "new" | null
               <button className="link-btn" type="button" onClick={() => setEditing(row)}>
                 Edit
               </button>
+              <button className="link-btn" type="button" onClick={() => setNotifying(row)}>
+                Notify
+              </button>
               <button className="link-btn danger" type="button" onClick={() => setDeleting(row)}>
                 Delete
               </button>
@@ -121,6 +127,16 @@ function ExamsBody({ editing, setEditing }: { editing: OnlineExam | "new" | null
             toast("success", created ? `“${saved.title}” created as a draft. Open it to add questions.` : "Exam updated.");
             void list.reload();
           }}
+        />
+      ) : null}
+      {notifying ? (
+        <NotifyDialog
+          draft={{
+            title: `Online exam: ${notifying.title}`,
+            body: [`${notifying.title} · ${notifying.subject_name} · ${notifying.class_name} ${notifying.section_name}`, `Open from ${new Date(notifying.available_from).toLocaleString()} to ${new Date(notifying.available_until).toLocaleString()}`, `${notifying.duration_minutes} minutes · ${notifying.total_marks} marks (pass ${notifying.passing_marks})`, notifying.results_published ? "Results are now published." : ""].filter(Boolean).join("\n"),
+            audience: ["students", "parents"],
+          }}
+          onClose={() => setNotifying(null)}
         />
       ) : null}
       {deleting ? (

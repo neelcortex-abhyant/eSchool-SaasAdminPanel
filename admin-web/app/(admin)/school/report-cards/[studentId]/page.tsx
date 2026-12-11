@@ -1,7 +1,10 @@
 "use client";
 
 import { useParams, useSearchParams } from "next/navigation";
-import { Suspense, useCallback, useState } from "react";
+import { outcomeText, subjectResultText } from "@/lib/ops/grading-math";
+import { Suspense, useCallback, useRef, useState } from "react";
+import { TableToolbar } from "@/components/ui/TableTools";
+import type { ReportExam } from "@/lib/ops/types";
 import { ErrorAlert } from "@/components/ui/ErrorAlert";
 import { useOptions } from "@/components/ui/hooks";
 import { OPS_LIVE_NOTE } from "@/components/ops/notes";
@@ -44,6 +47,7 @@ function CardBody({ studentId }: { studentId: number }) {
   const loader = useCallback(() => gradingService().reportCard(studentId, sessionId, scaleId || undefined).then((card) => [card]), [studentId, sessionId, scaleId]);
   const state = useOptions(sessionId ? loader : null);
   const card = state.options[0] ?? null;
+  const scope = useRef<HTMLDivElement>(null);
 
   if (state.error) return <ErrorAlert error={state.error} onRetry={() => void state.reload()} />;
   if (!card) return <div className="resource-card"><div className="skeleton" style={{ height: 320 }} /></div>;
@@ -60,8 +64,52 @@ function CardBody({ studentId }: { studentId: number }) {
           ))}
         </select>
         <button className="btn-pill btn-pill-green" type="button" onClick={() => window.print()}>
-          Print or save as PDF
+          Print full report card
         </button>
+      </div>
+      <div ref={scope} className="ops-no-print">
+        {card.exams.length ? (
+          <>
+            <TableToolbar
+              scope={scope}
+              title={`Report card: ${card.student_name} (GR ${card.admission_no})`}
+              subtitle={`${card.class_name} ${card.section_name} · ${card.session_name || "Session"} · Overall ${card.overall.total_obtained} / ${card.overall.total_max} (${card.overall.percentage}%)${card.overall.grade ? ` · Grade ${card.overall.grade}` : ""} · ${card.overall.passed === false && !card.exams.some((exam) => exam.outcome === "fail") ? "Absent" : resultText(card.overall.passed)}`}
+            />
+            <table hidden data-export-source aria-hidden>
+              <thead>
+                <tr><th>Exam</th><th>Date</th><th>Subject</th><th>Marks</th><th>Out of</th><th>Pass mark</th><th>%</th><th>Grade</th><th>Result</th></tr>
+              </thead>
+              <tbody>
+                {card.exams.flatMap((exam) => [
+                  ...exam.subjects.map((subject) => (
+                    <tr key={`${exam.exam_id}-${subject.subject_name}`}>
+                      <td>{exam.exam_name}</td>
+                      <td>{exam.exam_date ?? ""}</td>
+                      <td>{subject.subject_name}</td>
+                      <td>{marksText(subject)}</td>
+                      <td>{subject.max_marks}</td>
+                      <td>{subject.passing_marks ?? ""}</td>
+                      <td>{subjectPercent(subject)}</td>
+                      <td>{subject.grade ?? ""}</td>
+                      <td>{subjectResultText(subject)}</td>
+                    </tr>
+                  )),
+                  <tr key={`${exam.exam_id}-total`}>
+                    <td>{exam.exam_name}</td>
+                    <td>{exam.exam_date ?? ""}</td>
+                    <td>Total</td>
+                    <td>{exam.total_obtained}</td>
+                    <td>{exam.total_max}</td>
+                    <td></td>
+                    <td>{exam.percentage}%</td>
+                    <td>{exam.grade ?? ""}</td>
+                    <td>{outcomeText(exam.outcome ?? (exam.passed === null ? "none" : exam.passed ? "pass" : "fail"))}{exam.fail_reasons?.length ? ` (${exam.fail_reasons.join("; ")})` : ""}</td>
+                  </tr>,
+                ])}
+              </tbody>
+            </table>
+          </>
+        ) : null}
       </div>
       <article className="resource-card ops-report" aria-labelledby="rc-title">
         <header className="ops-report-head">
@@ -80,8 +128,11 @@ function CardBody({ studentId }: { studentId: number }) {
           <div><dt>Admission no.</dt><dd>{card.admission_no}</dd></div>
           <div><dt>Roll number</dt><dd>{card.roll_number ?? "—"}</dd></div>
           <div><dt>Parent / guardian</dt><dd>{card.guardian_name ?? "—"}</dd></div>
-          <div><dt>Result</dt><dd>{card.overall.passed === null ? "—" : card.overall.passed ? <Chip tone="green">Pass</Chip> : <Chip tone="red">Fail</Chip>}</dd></div>
-          <div><dt>Promotion</dt><dd>{card.promotion ?? "Decided once every exam is processed"}</dd></div>
+          <div><dt>Overall marks</dt><dd>{card.exams.length ? `${card.overall.total_obtained} / ${card.overall.total_max} (${card.overall.percentage}%)` : "—"}</dd></div>
+          <div><dt>Result</dt><dd>{card.overall.passed === null ? "—" : card.overall.passed ? <Chip tone="green">Pass</Chip> : card.exams.some((exam) => exam.outcome === "fail") ? <Chip tone="red">Fail</Chip> : <Chip tone="amber">Absent</Chip>}</dd></div>
+          <div><dt>Pass rule</dt><dd>{card.pass_rule ?? "—"}</dd></div>
+          <div><dt>Exam cycle</dt><dd>{cycleText(card.exams.length, card.pending_exams?.length ?? 0)}</dd></div>
+          <div><dt>Promotion</dt><dd>{card.promotion ?? "No exams in this session yet"}</dd></div>
           <div><dt>Grading</dt><dd>{card.scale_name ?? "No grading scale"}</dd></div>
         </dl>
         {card.exams.length === 0 ? (
@@ -99,6 +150,8 @@ function CardBody({ studentId }: { studentId: number }) {
                     <tr>
                       <th scope="col">Subject</th>
                       <th scope="col">Marks</th>
+                      <th scope="col">Pass mark</th>
+                      <th scope="col">%</th>
                       <th scope="col">Grade</th>
                       <th scope="col">Result</th>
                     </tr>
@@ -107,18 +160,22 @@ function CardBody({ studentId }: { studentId: number }) {
                     {exam.subjects.map((subject) => (
                       <tr key={subject.subject_name}>
                         <td>{subject.subject_name}</td>
-                        <td>{subject.status === "present" ? `${subject.marks_obtained} / ${subject.max_marks}` : subject.status === "absent" ? `Absent (0 / ${subject.max_marks})` : "Withheld"}</td>
+                        <td>{marksText(subject)}</td>
+                        <td>{subject.passing_marks ?? "—"}</td>
+                        <td>{subjectPercent(subject) || "—"}</td>
                         <td>{subject.grade ?? "—"}</td>
-                        <td>{subject.passed === null ? "—" : subject.passed ? "Pass" : "Fail"}</td>
+                        <td>{subject.status === "absent" ? <span className="ops-absent">Absent (AB)</span> : subject.passed === null ? "—" : subject.passed ? "Pass" : <span className="ops-fail">Fail</span>}</td>
                       </tr>
                     ))}
                     <tr className="ops-report-total">
                       <th scope="row">Total</th>
                       <td>
-                        {exam.total_obtained} / {exam.total_max} ({exam.percentage}%)
+                        {exam.total_obtained} / {exam.total_max}
                       </td>
+                      <td></td>
+                      <td>{exam.total_max ? `${exam.percentage}%` : "—"}</td>
                       <td>{exam.grade ?? "—"}</td>
-                      <td>{exam.passed ? "Pass" : "Fail"}</td>
+                      <td>{examVerdict(exam)}</td>
                     </tr>
                   </tbody>
                 </table>
@@ -126,10 +183,53 @@ function CardBody({ studentId }: { studentId: number }) {
             </section>
           ))
         )}
+        {card.pending_exams?.length ? (
+          <section className="ops-report-exam" aria-label="Exams without results">
+            <h3>Exams without results yet</h3>
+            <ul className="teach-list">
+              {card.pending_exams.map((exam) => (
+                <li key={exam.exam_id}>
+                  {exam.exam_name}
+                  {exam.exam_date ? ` · ${dayLabel(exam.exam_date)}` : ""} · marks not entered or results not processed
+                </li>
+              ))}
+            </ul>
+          </section>
+        ) : null}
         <p className="muted ops-report-foot">Generated {new Date().toLocaleDateString()} · Marks come from processed offline exam results.</p>
       </article>
     </>
   );
+}
+
+type SubjectLine = ReportExam["subjects"][number];
+
+function marksText(subject: SubjectLine): string {
+  if (subject.status === "present") return `${subject.marks_obtained ?? 0} / ${subject.max_marks}`;
+  if (subject.status === "absent") return `Absent (0 / ${subject.max_marks})`;
+  return "Withheld";
+}
+
+function subjectPercent(subject: SubjectLine): string {
+  if (subject.status === "withheld" || !subject.max_marks) return "";
+  return `${Math.round(((subject.marks_obtained ?? 0) / subject.max_marks) * 1000) / 10}%`;
+}
+
+function resultText(passed: boolean | null): string {
+  return passed === null ? "No result" : passed ? "Pass" : "Fail";
+}
+
+/** Fail says which subjects were below their pass mark, so the reason is visible. */
+function examVerdict(exam: ReportExam) {
+  if (exam.passed === null) return "No result (all withheld)";
+  if (exam.passed) return "Pass";
+  if (exam.outcome === "absent") return <span className="ops-absent">Absent{exam.fail_reasons?.length ? ` (${exam.fail_reasons.join("; ")})` : ""}</span>;
+  return <span className="ops-fail">Fail{exam.fail_reasons?.length ? ` (${exam.fail_reasons.join("; ")})` : ""}</span>;
+}
+
+function cycleText(done: number, pending: number): string {
+  if (!done && !pending) return "No exams in this session yet";
+  return pending ? `${done} of ${done + pending} exams have results` : `All ${done} exams have results`;
 }
 
 /** The server's PDF of one exam's report card (fetched with the signed-in user's token). */

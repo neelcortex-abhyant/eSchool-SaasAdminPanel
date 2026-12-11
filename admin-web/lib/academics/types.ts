@@ -160,6 +160,8 @@ export interface AcademicsService {
   createSession(input: SessionInput): Promise<AcademicSession>;
   updateSession(id: number, input: SessionInput): Promise<AcademicSession>;
   activateSession(id: number): Promise<AcademicSession>;
+  /** Removes a session. The page checks first that nothing still uses it. */
+  deleteSession(id: number): Promise<void>;
 
   listMediums(): Promise<Medium[]>;
   createMedium(name: string): Promise<Medium>;
@@ -169,10 +171,12 @@ export interface AcademicsService {
   listClasses(query?: ClassQuery): Promise<Page<SchoolClass>>;
   createClass(input: ClassInput): Promise<SchoolClass>;
   updateClass(id: number, input: ClassInput): Promise<SchoolClass>;
+  deleteClass(id: number): Promise<void>;
 
   listSections(query?: SectionQuery): Promise<Page<ClassSection>>;
   createSection(input: SectionInput): Promise<ClassSection>;
   updateSection(id: number, input: SectionInput): Promise<ClassSection>;
+  deleteSection(id: number): Promise<void>;
 
   listSubjects(query?: SubjectQuery): Promise<Page<Subject>>;
   createSubject(input: SubjectInput): Promise<Subject>;

@@ -69,6 +69,12 @@ export type ResourceConfig = {
   canEditRow?: (row: Raw) => boolean;
   /** Extra buttons that POST to a row's route after a confirmation, e.g. approve or reject. */
   rowActions?: RowAction[];
+  /** Adds "Notify" to each row: an app notification with this text (editable before sending). */
+  notify?: (row: Raw, names: (key: string) => string) => { title: string; body: string; audience?: ("all" | "students" | "parents" | "teachers" | "staff")[] };
+  /** A row about one student: adds "Message family" (WhatsApp, SMS or e-mail to the parents). */
+  familyMessage?: (row: Raw, names: (key: string) => string) => { studentId: number; subject: string; text: string } | null;
+  /** A row field holding a link (meeting, file): adds Copy link, Send link and WhatsApp. */
+  linkKey?: string;
 };
 
 export type RowAction = {

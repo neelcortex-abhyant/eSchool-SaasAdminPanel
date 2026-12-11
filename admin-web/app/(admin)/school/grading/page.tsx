@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState, type ReactNode } from "react";
+import { TableToolbar } from "@/components/ui/TableTools";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { ErrorAlert } from "@/components/ui/ErrorAlert";
 import { StatusToggle, TextField } from "@/components/ui/Fields";
@@ -89,6 +90,7 @@ function ScalesBody({ editing, setEditing }: { editing: GradingScale | "new" | n
                 </button>
               </div>
             </div>
+            <ScaleExport title={`Grading scale: ${scale.name}`} subtitle={scale.description ?? ""}>
             <div className="table-wrap">
               <table className="data-table ops-range-table">
                 <thead>
@@ -113,6 +115,7 @@ function ScalesBody({ editing, setEditing }: { editing: GradingScale | "new" | n
                 </tbody>
               </table>
             </div>
+            </ScaleExport>
           </section>
         ))}
       </div>
@@ -254,5 +257,16 @@ function ScaleForm({ scale, onClose, onSaved }: { scale: GradingScale | null; on
         </button>
       </fieldset>
     </FormModal>
+  );
+}
+
+/** Download / PDF / Share for one scale's grade ranges (IE-024). */
+function ScaleExport({ title, subtitle, children }: { title: string; subtitle: string; children: ReactNode }) {
+  const scope = useRef<HTMLDivElement>(null);
+  return (
+    <div ref={scope}>
+      <TableToolbar scope={scope} title={title} subtitle={subtitle || undefined} />
+      {children}
+    </div>
   );
 }

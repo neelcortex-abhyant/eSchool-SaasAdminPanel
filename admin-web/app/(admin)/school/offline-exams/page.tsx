@@ -1,5 +1,7 @@
 "use client";
 
+import { NotifyDialog } from "@/components/ui/NotifyDialog";
+
 import Link from "next/link";
 import { useCallback, useMemo, useState } from "react";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
@@ -56,6 +58,7 @@ function ExamsBody({ editing, setEditing }: { editing: OfflineExam | "new" | nul
   const [sort, setSort] = useState<SortKey>("date-desc");
   const [page, setPage] = useState(1);
   const [deleting, setDeleting] = useState<OfflineExam | null>(null);
+  const [notifying, setNotifying] = useState<OfflineExam | null>(null);
   const [pending, setPending] = useState(false);
   const sessions = useSessions();
 
@@ -132,6 +135,9 @@ function ExamsBody({ editing, setEditing }: { editing: OfflineExam | "new" | nul
               <button className="link-btn" type="button" onClick={() => setEditing(row)}>
                 Edit
               </button>
+              <button className="link-btn" type="button" onClick={() => setNotifying(row)}>
+                Notify
+              </button>
               <button className="link-btn danger" type="button" onClick={() => setDeleting(row)}>
                 Delete
               </button>
@@ -149,6 +155,16 @@ function ExamsBody({ editing, setEditing }: { editing: OfflineExam | "new" | nul
             toast("success", created ? `“${saved.name}” created. Open it to add the subject papers.` : "Exam updated.");
             void list.reload();
           }}
+        />
+      ) : null}
+      {notifying ? (
+        <NotifyDialog
+          draft={{
+            title: `Exam: ${notifying.name}`,
+            body: [`${notifying.name}${notifying.exam_type ? ` (${notifying.exam_type})` : ""} for ${notifying.class_name} ${notifying.section_name}`.trim(), notifying.exam_date ? `Date: ${notifying.exam_date}` : "", notifying.publish ? "Results are now published." : "", notifying.description ?? ""].filter(Boolean).join("\n"),
+            audience: ["students", "parents"],
+          }}
+          onClose={() => setNotifying(null)}
         />
       ) : null}
       {deleting ? (

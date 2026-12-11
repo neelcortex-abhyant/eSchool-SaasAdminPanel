@@ -418,6 +418,20 @@ function ImportBody({ path, columns, noun, template, perRow, check }: { path: st
   const [saving, setSaving] = useState(false);
   const [results, setResults] = useState<{ row: number; label: string; ok: boolean; message: string }[]>([]);
   const [progress, setProgress] = useState(0);
+  /** The last finished import: what was added (all-or-nothing routes). */
+  const [imported, setImported] = useState<{ fileName: string; count: number; rows: Record<string, string | number>[] } | null>(null);
+  const shownKeys = useMemo(() => {
+    const required = columns.filter((c) => c.required).map((c) => c.key).filter((key) => key !== "password");
+    const optional = columns.filter((c) => !c.required).map((c) => c.key).filter((key) => key !== "password");
+    return [...required, ...optional].slice(0, 7);
+  }, [columns]);
+  const rowColumns = useMemo(
+    (): Column<{ id: number; data: Record<string, string | number> }>[] => [
+      { key: "__row", label: "CSV row", render: (row) => row.id + 1 },
+      ...shownKeys.map((key) => ({ key, label: key, render: (row: { data: Record<string, string | number> }) => String(row.data[key] ?? "") || "—" })),
+    ],
+    [shownKeys],
+  );
   const templateUrl = useMemo(() => `data:text/csv;charset=utf-8,${encodeURIComponent(csvTemplate(columns))}`, [columns]);
 
   return (
@@ -443,6 +457,7 @@ function ImportBody({ path, columns, noun, template, perRow, check }: { path: st
                 setFileName(file.name);
                 setServerProblems([]);
                 setResults([]);
+                setImported(null);
                 const result = csvRows(await file.text(), columns);
                 setParsed({ ...result, problems: [...result.problems, ...(check ? check(result.rows) : [])] });
               }}
@@ -463,6 +478,12 @@ function ImportBody({ path, columns, noun, template, perRow, check }: { path: st
                 ))}
               </ul>
             </div>
+          ) : null}
+          {parsed.rows.length ? (
+            <details className="import-preview" open={parsed.rows.length <= 50}>
+              <summary>Check the {parsed.rows.length} row{parsed.rows.length === 1 ? "" : "s"} before adding</summary>
+              <DataTable columns={rowColumns} rows={parsed.rows.map((data, index) => ({ id: index + 1, data }))} loading={false} emptyText="No rows." exportTitle={`${noun} import preview`} rowView={false} />
+            </details>
           ) : null}
           <button
             className="btn-pill btn-pill-green"
@@ -498,6 +519,8 @@ function ImportBody({ path, columns, noun, template, perRow, check }: { path: st
                 const result = await create(path, { rows: parsed.rows });
                 const count = num(result.created ?? (Array.isArray(result.items) ? result.items.length : parsed.rows.length));
                 toast("success", `${count} ${noun}${count === 1 ? "" : "s"} added.`);
+                // The route adds every row or none, so the rows sent are the rows added.
+                setImported({ fileName, count, rows: parsed.rows });
                 setParsed(null);
                 setFileName("");
               } catch (caught) {
@@ -512,18 +535,39 @@ function ImportBody({ path, columns, noun, template, perRow, check }: { path: st
           </button>
         </div>
       ) : null}
+      {imported ? (
+        <div className="resource-card import-result">
+          <div className="import-summary" role="status">
+            <span className="import-stat is-ok"><strong>{imported.count}</strong> added</span>
+            <span className="import-stat"><strong>0</strong> failed</span>
+            <span className="muted">from {imported.fileName}</span>
+          </div>
+          <DataTable columns={rowColumns} rows={imported.rows.map((data, index) => ({ id: index + 1, data }))} loading={false} emptyText="No rows." exportTitle={`${noun}s imported`} rowView={false} />
+        </div>
+      ) : null}
       {results.length ? (
-        <div className="resource-card">
-          <p>
-            <strong>{results.filter((item) => item.ok).length}</strong> added, <strong>{results.filter((item) => !item.ok).length}</strong> failed.
-          </p>
-          <ul className="teach-list">
-            {results.map((item) => (
-              <li key={item.row} className={item.ok ? undefined : "field-error"}>
-                Row {item.row}, {item.label}: {item.message}
-              </li>
-            ))}
-          </ul>
+        <div className="resource-card import-result">
+          <div className="import-summary" role="status">
+            <span className="import-stat is-ok"><strong>{results.filter((item) => item.ok).length}</strong> added</span>
+            <span className={`import-stat${results.some((item) => !item.ok) ? " is-bad" : ""}`}><strong>{results.filter((item) => !item.ok).length}</strong> failed</span>
+            <span className="muted">of {results.length} row{results.length === 1 ? "" : "s"}{fileName ? ` from ${fileName}` : ""}</span>
+          </div>
+          <DataTable
+            columns={[
+              { key: "row", label: "CSV row", render: (item) => item.row },
+              { key: "label", label: noun.charAt(0).toUpperCase() + noun.slice(1), render: (item) => item.label },
+              { key: "status", label: "Result", render: (item) => <span className={item.ok ? "import-ok" : "import-bad"}>{item.ok ? "Added" : "Failed"}</span> },
+              { key: "message", label: "Details", render: (item) => item.message },
+            ]}
+            rows={results.map((item) => ({ ...item, id: item.row }))}
+            loading={false}
+            emptyText="No rows."
+            exportTitle={`${noun} import results`}
+            rowView={false}
+          />
+          {results.some((item) => !item.ok) && parsed ? (
+            <p className="muted">Fix the failed rows in your file (the CSV row numbers are above) and upload just those rows again. Rows already added are skipped by e-mail.</p>
+          ) : null}
         </div>
       ) : null}
     </>

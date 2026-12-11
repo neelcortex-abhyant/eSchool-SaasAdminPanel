@@ -444,7 +444,7 @@ export function StudentForm({
               <StoredDocuments documents={student.documents} onRemove={onRemoveDocument} />
             </div>
           ) : null}
-          <DocumentPicker id="student-documents" pending={documents} onChange={setDocuments} existingCount={student?.documents.length ?? 0} suggestions={STUDENT_DOCUMENTS} />
+          <DocumentPicker id="student-documents" pending={documents} onChange={setDocuments} existingCount={student?.documents.length ?? 0} storedTitles={student?.documents.map((document) => document.title) ?? []} suggestions={STUDENT_DOCUMENTS} />
         </FormSection>
       ) : null}
 

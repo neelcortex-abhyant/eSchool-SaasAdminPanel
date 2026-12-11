@@ -14,7 +14,7 @@ import { MarksEntry, OFFLINE_LIVE_NOTE, OfflineExamForm, PaperForm, PublishChip,
 import { useTeachers } from "@/components/teaching/Pickers";
 import { errorMessage } from "@/lib/academics";
 import { activeScale } from "@/lib/ops/grading";
-import { gradeFor } from "@/lib/ops/grading-math";
+import { gradeFor, outcomeText, overallPassPercent, passVerdict } from "@/lib/ops/grading-math";
 import { offlineService, paperEditing } from "@/lib/teaching/offline";
 import type { OfflineExamDetail, OfflineResult, OfflineSchedule } from "@/lib/teaching/offlineTypes";
 import { IconExam } from "@/lib/icons";
@@ -297,6 +297,14 @@ function ResultsPanel({ exam, onProcessed }: { exam: OfflineExamDetail; onProces
   }, [exam.id]);
   const state = useOptions(loader);
   const data = state.options[0] ?? null;
+  // School rule (IE-026): every subject's pass mark AND the overall pass % from the grading scale.
+  const minPass = overallPassPercent(data?.scale);
+  const verdictOf = (row: OfflineResult) =>
+    passVerdict({ percentage: row.percentage, total_max: row.total_max_marks, subjectsPassed: row.passed, subjects: row.subjects }, minPass.percent);
+  const verdicts = (data?.results ?? []).map(verdictOf);
+  const passedCount = verdicts.filter((verdict) => verdict.passed === true).length;
+  const failedCount = verdicts.filter((verdict) => verdict.outcome === "fail").length;
+  const absentCount = verdicts.filter((verdict) => verdict.outcome === "absent").length;
 
   async function process() {
     setBusy(true);
@@ -326,13 +334,16 @@ function ResultsPanel({ exam, onProcessed }: { exam: OfflineExamDetail; onProces
         row.admission_no ?? "",
         ...exam.schedules.map((paper) => {
           const subject = row.subjects.find((item) => item.schedule_id === paper.id);
-          return subject ? (subject.status === "present" ? subject.marks_obtained ?? "" : subject.status) : "";
+          return subject ? (subject.status === "present" ? subject.marks_obtained ?? "" : subject.status === "absent" ? "AB (0)" : subject.status) : "";
         }),
         row.total_obtained,
         row.total_max_marks,
         row.percentage,
         gradeFor(row.percentage, data.scale)?.grade ?? "",
-        row.passed ? "Pass" : "Fail",
+        (() => {
+          const verdict = verdictOf(row);
+          return verdict.outcome === "none" ? "No result (all withheld)" : verdict.passed ? "Pass" : `${outcomeText(verdict.outcome)} (${verdict.reasons.join("; ")})`;
+        })(),
       ]
         .map(csvCell)
         .join(","),
@@ -356,7 +367,7 @@ function ResultsPanel({ exam, onProcessed }: { exam: OfflineExamDetail; onProces
         row.subjects.length ? (
           <span className="muted">
             {row.subjects
-              .map((subject) => `${subject.subject_name ?? "Subject"} ${subject.status === "present" ? `${subject.marks_obtained}/${subject.max_marks}` : subject.status}`)
+              .map((subject) => `${subject.subject_name ?? "Subject"} ${subject.status === "present" ? `${subject.marks_obtained}/${subject.max_marks}` : subject.status === "absent" ? `AB (0/${subject.max_marks})` : subject.status}`)
               .join(" · ")}
           </span>
         ) : (
@@ -366,7 +377,21 @@ function ResultsPanel({ exam, onProcessed }: { exam: OfflineExamDetail; onProces
     { key: "total", label: "Total", render: (row) => `${row.total_obtained} / ${row.total_max_marks}` },
     { key: "percent", label: "%", render: (row) => `${row.percentage}%` },
     { key: "grade", label: "Grade", render: (row) => gradeFor(row.percentage, data?.scale)?.grade ?? "—" },
-    { key: "result", label: "Result", render: (row) => <Chip tone={row.passed ? "green" : "red"}>{row.passed ? "Pass" : "Fail"}</Chip> },
+    {
+      key: "result",
+      label: "Result",
+      render: (row) =>
+        (() => {
+          const verdict = verdictOf(row);
+          if (verdict.passed === null) return <Chip tone="grey">No result</Chip>;
+          return (
+            <span>
+              <Chip tone={verdict.passed ? "green" : verdict.outcome === "absent" ? "amber" : "red"}>{outcomeText(verdict.outcome)}</Chip>
+              {verdict.passed ? null : <div className="muted">{verdict.reasons.join("; ")}</div>}
+            </span>
+          );
+        })(),
+    },
   ];
 
   return (
@@ -383,6 +408,7 @@ function ResultsPanel({ exam, onProcessed }: { exam: OfflineExamDetail; onProces
       {data ? (
         <p className="muted">
           {data.scale ? `Grades use “${data.scale.name}”` : "No grading scale is set up, so grades aren't shown"}
+          {` · Pass needs every subject's pass mark and at least ${minPass.percent}% overall (${minPass.source})`}
           {" · "}
           <Link className="link-btn" href="/school/grading">
             Grading scales
@@ -400,8 +426,9 @@ function ResultsPanel({ exam, onProcessed }: { exam: OfflineExamDetail; onProces
           <Stat label="Students" value={data.summary.enrolled_students} />
           <Stat label="Processed" value={data.summary.processed_students} tone="blue" />
           <Stat label="Missing marks" value={data.summary.pending_students} tone={data.summary.pending_students ? "amber" : "grey"} />
-          <Stat label="Passed" value={data.summary.passed_count} tone="green" />
-          <Stat label="Failed" value={data.summary.failed_count} tone="red" />
+          <Stat label="Passed" value={passedCount} tone="green" />
+          <Stat label="Failed" value={failedCount} tone="red" />
+          <Stat label="Absent" value={absentCount} tone={absentCount ? "amber" : "grey"} />
         </div>
       ) : null}
       <DataTable
@@ -413,3 +440,4 @@ function ResultsPanel({ exam, onProcessed }: { exam: OfflineExamDetail; onProces
     </section>
   );
 }
+

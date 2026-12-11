@@ -8,7 +8,7 @@
  * Sample: scales live in this browser; report cards are built from the offline exam results the
  * exam client returns (live or sample) and graded with the chosen scale.
  */
-import { defaultScale, gradeFor, rangeProblems } from "@/lib/ops/grading-math";
+import { defaultScale, gradeFor, overallPassPercent, passVerdict, rangeProblems } from "@/lib/ops/grading-math";
 import { isOpsLive } from "@/lib/ops/mode";
 import { invalid, later, missing, nextId, opsDb, opsSave, conflict } from "@/lib/ops/store";
 import type { GradingScale, GradingScaleInput, ReportCard, ReportExam } from "@/lib/ops/types";
@@ -119,9 +119,14 @@ async function buildReportCard(studentId: number, sessionYearId: number, scale: 
   const student = await peopleService("students").getStudent(studentId);
   const exams = (await offlineService().list({ sessionYearId, classSectionId: student.class_section_id, pageSize: 50 })).items;
   const reports: ReportExam[] = [];
+  const minPass = overallPassPercent(scale);
+  const pending: { exam_id: number; exam_name: string; exam_date: string | null }[] = [];
   for (const exam of exams.sort((a, b) => (a.exam_date ?? "").localeCompare(b.exam_date ?? ""))) {
     const result = (await offlineService().results(exam.id)).find((row) => row.student_id === studentId);
-    if (!result) continue;
+    if (!result) {
+      pending.push({ exam_id: exam.id, exam_name: exam.name, exam_date: exam.exam_date });
+      continue;
+    }
     reports.push({
       exam_id: exam.id,
       exam_name: exam.name,
@@ -135,20 +140,26 @@ async function buildReportCard(studentId: number, sessionYearId: number, scale: 
           max_marks: subject.max_marks,
           status: subject.status,
           grade: subject.included ? gradeFor(percent, scale)?.grade ?? null : null,
-          passed: subject.passed,
+          passed: subject.included ? subject.passed : null,
+          passing_marks: subject.passing_marks ?? null,
         };
       }),
       total_obtained: result.total_obtained,
       total_max: result.total_max_marks,
       percentage: result.percentage,
-      grade: gradeFor(result.percentage, scale)?.grade ?? null,
-      passed: result.passed,
+      grade: result.total_max_marks > 0 ? gradeFor(result.percentage, scale)?.grade ?? null : null,
+      // School rule: every subject's pass mark AND the overall pass %. No result when all withheld.
+      ...(() => {
+        const verdict = passVerdict({ percentage: result.percentage, total_max: result.total_max_marks, subjectsPassed: result.passed, subjects: result.subjects }, minPass.percent);
+        return { passed: verdict.passed, outcome: verdict.outcome, fail_reasons: verdict.reasons };
+      })(),
     });
   }
   const totalObtained = reports.reduce((sum, exam) => sum + exam.total_obtained, 0);
   const totalMax = reports.reduce((sum, exam) => sum + exam.total_max, 0);
   const percentage = totalMax ? Math.round((totalObtained / totalMax) * 10000) / 100 : 0;
-  const passed = reports.length ? reports.every((exam) => exam.passed) : null;
+  const counted = reports.filter((exam) => exam.passed !== null);
+  const passed = counted.length ? counted.every((exam) => exam.passed) : null;
   const primary = student.guardians.find((guardian) => guardian.is_primary) ?? student.guardians[0];
   return {
     student_id: student.id,
@@ -162,9 +173,11 @@ async function buildReportCard(studentId: number, sessionYearId: number, scale: 
     guardian_name: primary?.name ?? student.guardian_name,
     exams: reports,
     overall: { total_obtained: totalObtained, total_max: totalMax, percentage, grade: reports.length ? gradeFor(percentage, scale)?.grade ?? null : null, passed },
-    // Promotion follows the school's rule on the server; here it's shown only once every exam is processed.
-    promotion: reports.length && reports.length === exams.length ? (passed ? "Promoted" : "Not promoted") : null,
+    // School rule (11 Dec 2026): promotion depends only on the session's final exam.
+    promotion: promotionFrom(finalExam(exams), reports),
     scale_name: scale?.name ?? null,
+    pending_exams: pending,
+    pass_rule: `Every subject's pass mark and at least ${minPass.percent}% overall (${minPass.source})`,
   };
 }
 
@@ -216,4 +229,24 @@ export async function activeScale(): Promise<GradingScale | null> {
   } catch {
     return null;
   }
+}
+
+/**
+ * The session's final exam: the latest one named or typed "final" or "annual"; if none is, the
+ * latest exam by date. Exams without a date count as earliest.
+ */
+export function finalExam<T extends { id: number; name: string; exam_type?: string | null; exam_date: string | null }>(exams: T[]): T | null {
+  const byDate = [...exams].sort((a, b) => (a.exam_date ?? "").localeCompare(b.exam_date ?? "") || a.id - b.id);
+  const named = byDate.filter((exam) => /\b(final|annual)\b/i.test(`${exam.name} ${exam.exam_type ?? ""}`));
+  return (named.length ? named : byDate).at(-1) ?? null;
+}
+
+/** "Promoted" / "Not promoted" from the final exam's result, with the exam named. */
+export function promotionFrom(final: { id: number; name: string } | null, reports: { exam_id: number; passed: boolean | null; outcome?: string }[]): string | null {
+  if (!final) return null;
+  const result = reports.find((report) => report.exam_id === final.id);
+  if (!result) return `Decided by the final exam (${final.name}) once its results are processed`;
+  if (result.passed === null) return `Not decided: every paper in the final exam (${final.name}) was withheld`;
+  if (result.outcome === "absent") return `Not promoted: absent in the final exam (${final.name})`;
+  return `${result.passed ? "Promoted" : "Not promoted"} (based on the final exam: ${final.name})`;
 }

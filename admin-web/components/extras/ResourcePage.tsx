@@ -6,6 +6,9 @@ import { DataTable, Pagination, type Column } from "@/components/ui/DataTable";
 import { ErrorAlert } from "@/components/ui/ErrorAlert";
 import { FormModal } from "@/components/ui/FormModal";
 import { useDebounced, useFormErrors, useOptions } from "@/components/ui/hooks";
+import { LinkActions } from "@/components/ui/LinkActions";
+import { FamilyMessage } from "@/components/ui/FamilyMessage";
+import { NotifyDialog, type NotifyDraft } from "@/components/ui/NotifyDialog";
 import { useToast } from "@/components/ui/Toasts";
 import { ExtrasPage, FieldInput, type Tab } from "@/components/extras/Frame";
 import { errorMessage } from "@/lib/academics";
@@ -80,6 +83,7 @@ function ResourceBody({
   const [removing, setRemoving] = useState<Row | null>(null);
   const [acting, setActing] = useState<{ row: Row; action: RowAction } | null>(null);
   const [pending, setPending] = useState(false);
+  const [notifying, setNotifying] = useState<NotifyDraft | null>(null);
   const names = useRefNames(config, state.options);
 
   const cell = useCallback(
@@ -116,12 +120,35 @@ function ResourceBody({
         <DataTable
           columns={columns}
           rows={shown}
+          allRows={rows}
           loading={state.loading}
           emptyText={state.error ? "The list couldn't be loaded." : search ? "Nothing matches your search." : config.canCreate === false ? "Nothing to show yet." : `No ${config.noun} added yet.`}
           actions={
-            config.canEdit || config.canDelete || extraActions || config.rowActions?.length
+            config.canEdit || config.canDelete || extraActions || config.rowActions?.length || config.notify || config.linkKey || config.familyMessage
               ? (row) => (
                   <>
+                    {config.linkKey && typeof row[config.linkKey] === "string" ? (
+                      <LinkActions url={String(row[config.linkKey])} title={String(row.title ?? row.name ?? config.title)} />
+                    ) : null}
+                    {config.notify ? (
+                      <button
+                        className="link-btn"
+                        type="button"
+                        onClick={() => {
+                          const column = (key: string) => config.columns.find((c) => c.key === key);
+                          setNotifying(config.notify!(row, (key) => cell(row, key, column(key)?.ref, column(key)?.format)));
+                        }}
+                      >
+                        Notify
+                      </button>
+                    ) : null}
+                    {config.familyMessage
+                      ? (() => {
+                          const column = (key: string) => config.columns.find((c) => c.key === key);
+                          const draft = config.familyMessage!(row, (key) => cell(row, key, column(key)?.ref, column(key)?.format));
+                          return draft ? <FamilyMessage studentId={draft.studentId} subject={draft.subject} text={draft.text} /> : null;
+                        })()
+                      : null}
                     {extraActions?.(row, () => void state.reload())}
                     {(config.rowActions ?? [])
                       .filter((action) => action.show(row))
@@ -147,6 +174,7 @@ function ResourceBody({
         />
         <Pagination page={page} pageSize={PAGE_SIZE} total={rows.length} onPage={setPage} />
       </div>
+      {notifying ? <NotifyDialog draft={notifying} onClose={() => setNotifying(null)} /> : null}
       {editing ? (
         <RecordForm
           config={config}
