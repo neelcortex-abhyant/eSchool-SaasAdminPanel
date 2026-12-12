@@ -13,6 +13,7 @@ from fastapi.responses import JSONResponse
 from app.api.admin import router as admin_router
 from app.api.admin_writes import router as admin_writes_router
 from app.api.deps import ApiError
+from app.core.cors import cors_middleware_kwargs
 from app.api.docs_access import register_protected_docs
 from app.api.mobile import router as mobile_router
 from app.api.mobile_portal import router as mobile_portal_router
@@ -111,24 +112,9 @@ def custom_openapi():
 
 app.openapi = custom_openapi  # type: ignore[method-assign]
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=settings.cors_origins,
-    # Netlify preview/production hosts (admin-web). Exact origins still come from FRONTEND_ORIGIN.
-    allow_origin_regex=r"https://.*\.netlify\.app$",
-    allow_credentials=True,
-    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=[
-        "Authorization",
-        "Content-Type",
-        "Accept",
-        "school-code",
-        "X-Tracking-Token",
-        "X-Requested-With",
-        "X-Request-ID",
-    ],
-    expose_headers=["X-Request-ID"],
-)
+# Exact FRONTEND_ORIGIN list + optional anchored CORS_ORIGIN_REGEX; no blanket
+# *.netlify.app trust while credentials are allowed (see app/core/cors.py).
+app.add_middleware(CORSMiddleware, **cors_middleware_kwargs(settings))
 
 
 @app.exception_handler(ApiError)

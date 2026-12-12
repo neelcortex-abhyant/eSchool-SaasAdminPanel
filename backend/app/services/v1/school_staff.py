@@ -3,6 +3,10 @@
 Spatie roles
 ------------
 - Non-teaching create assigns school-scoped ``Staff`` only (never ``Teacher``).
+- ``GET /staff`` lists every user holding the school ``Staff`` role, including
+  users who also hold ``Teacher`` (``roles``/``role_label`` distinguish them), so
+  the list matches the school-wide employee_id uniqueness check. Teacher-only
+  users stay on ``/teachers``. Writes on ``/staff/{id}`` remain non-teaching only.
 - ``mobile_auth.is_staff`` treats ``Staff`` as staff-app eligible.
 - Legacy ``staffs`` rows without ``Staff`` or ``Teacher`` are excluded from
   role-specific lists until a reviewed backfill (not performed here).
@@ -42,6 +46,7 @@ from app.services.v1.school_teachers import (
     _normalize_org_label,
     _staff_for_user,
     _user_has_teacher_role,
+    role_label,
 )
 
 STAFF_ROLE_NAME = "Staff"
@@ -64,15 +69,21 @@ def _user_has_staff_role(db: Session, user_id: int, school_id: int) -> bool:
     return row is not None
 
 
-def _owned_non_teaching_staff(db: Session, school_id: int, user_id: int) -> tuple[User, Staff]:
-    """Same-school User with Staff role, Staff row, and no Teacher role."""
+def _owned_non_teaching_staff(
+    db: Session, school_id: int, user_id: int, *, allow_teacher: bool = False
+) -> tuple[User, Staff]:
+    """Same-school User with Staff role and Staff row.
+
+    Users who also hold Teacher are rejected unless ``allow_teacher`` (read-only
+    profile view); edits for them go through the teacher endpoints.
+    """
     user = db.get(User, user_id)
     if (
         user is None
         or user.school_id != school_id
         or user.deleted_at is not None
         or not _user_has_staff_role(db, user.id, school_id)
-        or _user_has_teacher_role(db, user.id, school_id)
+        or (not allow_teacher and _user_has_teacher_role(db, user.id, school_id))
     ):
         raise AcademicError(404, "Staff not found")
     staff = _staff_for_user(db, school_id, user.id)
@@ -118,8 +129,13 @@ def _require_password(body: dict) -> str:
     return password
 
 
-def _staff_item(user: User, staff: Staff) -> dict:
-    """Public non-teaching staff payload — never includes password or tokens."""
+def _staff_item(user: User, staff: Staff, *, is_teacher: bool = False) -> dict:
+    """Public staff payload — never includes password or tokens.
+
+    ``role`` stays ``Staff`` for compatibility; ``roles`` / ``role_label`` /
+    ``is_teacher`` tell Staff-only apart from Staff + Teacher.
+    """
+    roles = [STAFF_ROLE_NAME, TEACHER_ROLE_NAME] if is_teacher else [STAFF_ROLE_NAME]
     return {
         "id": user.id,
         "staff_id": staff.id,
@@ -137,6 +153,9 @@ def _staff_item(user: User, staff: Staff) -> dict:
         "photo_url": user.image,
         "status": user.status,
         "role": STAFF_ROLE_NAME,
+        "roles": roles,
+        "role_label": role_label(roles),
+        "is_teacher": is_teacher,
         "qualification": staff.qualification,
         "salary": staff.salary,
         "employee_id": staff.employee_id,
@@ -237,9 +256,8 @@ def create_staff(db: Session, school_id: int, body: dict) -> dict:
     return _staff_item(user, staff)
 
 
-def _non_teaching_staff_query(db: Session, school_id: int):
-    """Users with Staff role + Staff row, excluding anyone who also holds Teacher."""
-    teacher_user_ids = (
+def _teacher_user_ids(school_id: int):
+    return (
         select(ModelHasRole.model_id)
         .join(Role, Role.id == ModelHasRole.role_id)
         .where(
@@ -249,6 +267,10 @@ def _non_teaching_staff_query(db: Session, school_id: int):
             Role.guard_name == "web",
         )
     )
+
+
+def _staff_role_query(db: Session, school_id: int):
+    """Users with the school Staff role + Staff row (Teacher role allowed)."""
     return (
         db.query(User, Staff)
         .join(Staff, (Staff.user_id == User.id) & (Staff.school_id == school_id))
@@ -263,7 +285,6 @@ def _non_teaching_staff_query(db: Session, school_id: int):
             Role.name == STAFF_ROLE_NAME,
             Role.school_id == school_id,
             Role.guard_name == "web",
-            ~User.id.in_(teacher_user_ids),
         )
     )
 
@@ -312,7 +333,7 @@ def list_staff(
     if role is not None and str(role).strip() and str(role).strip().lower() not in ("staff",):
         raise AcademicError(422, "role filter on /staff must be Staff only")
     page, page_size = _page(page, page_size)
-    query = _non_teaching_staff_query(db, school_id)
+    query = _staff_role_query(db, school_id)
     query = _apply_filters(
         query,
         q=q,
@@ -323,12 +344,22 @@ def list_staff(
     )
     total = query.count()
     rows = query.order_by(User.id.desc()).offset((page - 1) * page_size).limit(page_size).all()
-    return _envelope([_staff_item(user, staff) for user, staff in rows], total, page, page_size)
+    page_user_ids = [user.id for user, _ in rows]
+    teacher_ids: set[int] = set()
+    if page_user_ids:
+        teacher_ids = {
+            uid
+            for (uid,) in db.execute(
+                _teacher_user_ids(school_id).where(ModelHasRole.model_id.in_(page_user_ids))
+            ).all()
+        }
+    items = [_staff_item(user, staff, is_teacher=user.id in teacher_ids) for user, staff in rows]
+    return _envelope(items, total, page, page_size)
 
 
 def get_staff(db: Session, school_id: int, staff_user_id: int) -> dict:
-    user, staff = _owned_non_teaching_staff(db, school_id, staff_user_id)
-    item = _staff_item(user, staff)
+    user, staff = _owned_non_teaching_staff(db, school_id, staff_user_id, allow_teacher=True)
+    item = _staff_item(user, staff, is_teacher=_user_has_teacher_role(db, user.id, school_id))
     item["documents"] = owner_documents(
         db, school_id, owner_kind="staff", route_owner_id=user.id, user_id=user.id
     )
@@ -486,30 +517,58 @@ def list_people(
             designation=designation,
         )
 
-    # Merge teachers + non-teaching staff, then paginate in Python for a stable envelope.
-    teachers = teachers_svc.list_teachers(
-        db,
-        school_id,
-        q,
-        page=1,
-        page_size=10_000,
+    # One scoped query over everyone holding the school Teacher or Staff role
+    # (each user once), paginated in SQL. Replaces the old Python merge, which
+    # asked for page_size=10_000 that _page() silently reduced to 20.
+    people_role_user_ids = (
+        select(ModelHasRole.model_id)
+        .join(Role, Role.id == ModelHasRole.role_id)
+        .where(
+            ModelHasRole.model_type == USER_MODEL,
+            Role.name.in_((TEACHER_ROLE_NAME, STAFF_ROLE_NAME)),
+            Role.school_id == school_id,
+            Role.guard_name == "web",
+        )
+    )
+    query = (
+        db.query(User, Staff)
+        .join(Staff, (Staff.user_id == User.id) & (Staff.school_id == school_id))
+        .filter(
+            User.school_id == school_id,
+            User.deleted_at.is_(None),
+            User.id.in_(people_role_user_ids),
+        )
+    )
+    query = _apply_filters(
+        query,
+        q=q,
         status=status,
         employment_status=employment_status,
         department=department,
         designation=designation,
-    )["items"]
-    staff_rows = list_staff(
-        db,
-        school_id,
-        q,
-        page=1,
-        page_size=10_000,
-        status=status,
-        employment_status=employment_status,
-        department=department,
-        designation=designation,
-    )["items"]
-    merged = sorted(teachers + staff_rows, key=lambda item: item["id"], reverse=True)
-    total = len(merged)
-    start = (page - 1) * page_size
-    return _envelope(merged[start : start + page_size], total, page, page_size)
+    )
+    total = query.count()
+    rows = query.order_by(User.id.desc()).offset((page - 1) * page_size).limit(page_size).all()
+    page_user_ids = [user.id for user, _ in rows]
+    teacher_ids: set[int] = set()
+    if page_user_ids:
+        teacher_ids = {
+            uid
+            for (uid,) in db.execute(
+                _teacher_user_ids(school_id).where(ModelHasRole.model_id.in_(page_user_ids))
+            ).all()
+        }
+    items = []
+    for user, staff in rows:
+        if user.id in teacher_ids:
+            # Teachers (incl. Staff + Teacher) keep the teacher payload, as before.
+            items.append(
+                teachers_svc._teacher_item(
+                    user,
+                    staff,
+                    assignment_count=teachers_svc._assignment_count(db, school_id, user.id),
+                )
+            )
+        else:
+            items.append(_staff_item(user, staff))
+    return _envelope(items, total, page, page_size)

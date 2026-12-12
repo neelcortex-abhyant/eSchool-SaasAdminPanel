@@ -28,6 +28,9 @@ class Settings(BaseSettings):
         "http://localhost:3000,http://127.0.0.1:3000,"
         "http://localhost:3001,http://127.0.0.1:3001"
     )
+    # Optional anchored regex for preview origins (e.g. one Netlify site's deploy
+    # previews). Empty = only FRONTEND_ORIGIN. Validated in app/core/cors.py.
+    cors_origin_regex: str = ""
     # Empty default: local/dev may still use DEV_SESSION_SECRET via env or tests.
     # Production refuses empty, the known insecure default, and short secrets.
     session_secret: str = Field(default="")

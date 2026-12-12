@@ -23,6 +23,8 @@ from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
 from fpdf import FPDF
+from sqlalchemy import or_, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.models.tables import (
@@ -340,7 +342,7 @@ def create_salary_assignments(db: Session, school_id: int, body: dict) -> dict:
         staff_ids = list(staff_ids) + [body["staff_id"]]
     if not isinstance(staff_ids, list) or not staff_ids:
         raise AcademicError(422, "staff_ids is required")
-    eff = body.get("effective_from") or date.today().isoformat()
+    eff = body.get("effective_from") or _now().date().isoformat()
     if isinstance(eff, date) and not isinstance(eff, datetime):
         effective_from = eff
     else:
@@ -536,6 +538,29 @@ def _preview_line(db: Session, school_id: int, staff: Staff, period: str) -> dic
     }
 
 
+PAYROLL_EXCLUDED_EMPLOYMENT_STATUSES = ("resigned", "terminated")
+
+
+def _payroll_eligible_staff_query(db: Session, school_id: int, period: str):
+    """Staff considered for a payroll month — shared by preview and process.
+
+    Excludes soft-deleted or inactive (status=0) users, resigned/terminated
+    employees, and anyone whose joining_date is after the month's last day.
+    """
+    _start, month_end = _month_bounds(period)
+    return (
+        db.query(Staff)
+        .join(User, User.id == Staff.user_id)
+        .filter(
+            Staff.school_id == school_id,
+            User.deleted_at.is_(None),
+            User.status != 0,
+            ~Staff.employment_status.in_(PAYROLL_EXCLUDED_EMPLOYMENT_STATUSES),
+            or_(Staff.joining_date.is_(None), Staff.joining_date <= month_end),
+        )
+    )
+
+
 def payroll_preview(
     db: Session,
     school_id: int,
@@ -544,7 +569,7 @@ def payroll_preview(
     department: str | None = None,
 ) -> dict:
     period = _parse_month(month)
-    q = db.query(Staff).filter(Staff.school_id == school_id)
+    q = _payroll_eligible_staff_query(db, school_id, period)
     if department and department.strip():
         q = q.filter(Staff.department.ilike(department.strip()))
     staff_rows = q.order_by(Staff.id.asc()).all()
@@ -603,6 +628,83 @@ def process_payroll(
             "Send only {month}; amounts come from salary structures and preview.",
         )
     period = _parse_month(body.get("month") or body.get("period_label"))
+    try:
+        _lock_payroll_period(db, school_id, period)
+        result = _process_payroll_locked(
+            db,
+            school_id,
+            period,
+            idempotency_key=idempotency_key,
+            actor_user_id=actor_user_id,
+            actor_v1=actor_v1,
+        )
+    except IntegrityError:
+        # A concurrent request committed first (unique period / key index).
+        db.rollback()
+        return _resolve_payroll_conflict(db, school_id, period, idempotency_key)
+    except Exception:
+        db.rollback()
+        raise
+    db.rollback()  # end any read-only transaction (replay path) and release the lock
+    return result
+
+
+def _lock_payroll_period(db: Session, school_id: int, period: str) -> None:
+    """Serialize processing of one school's month (PostgreSQL only).
+
+    Transaction-scoped advisory lock: released on commit/rollback, so it is safe
+    behind a transaction-pooling PgBouncer (Neon pooler). A second request for
+    the same month waits, then sees the committed run and replays / gets 409.
+    """
+    if db.get_bind().dialect.name != "postgresql":
+        return
+    db.execute(
+        text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"),
+        {"k": f"payroll_process:{school_id}:{period}"},
+    )
+
+
+def _resolve_payroll_conflict(
+    db: Session, school_id: int, period: str, idempotency_key: str | None
+) -> dict:
+    """After a unique-index conflict: replay the winner for the same key+month, else 409."""
+    try:
+        if idempotency_key:
+            winner = (
+                db.query(PayrollRun)
+                .filter(
+                    PayrollRun.school_id == school_id,
+                    PayrollRun.idempotency_key == idempotency_key,
+                    PayrollRun.deleted_at.is_(None),
+                )
+                .first()
+            )
+            if winner is not None:
+                if winner.period_label != period:
+                    raise AcademicError(
+                        409,
+                        f"Idempotency-Key was already used for payroll {winner.period_label}; "
+                        f"use a new key for {period}",
+                    )
+                return _process_result(db, school_id, winner)
+        if _processed_run_for_period(db, school_id, period) is not None:
+            raise AcademicError(409, "Payroll period already processed")
+        raise AcademicError(
+            409, "Payroll was changed by a concurrent request; reload and try again"
+        )
+    finally:
+        db.rollback()
+
+
+def _process_payroll_locked(
+    db: Session,
+    school_id: int,
+    period: str,
+    *,
+    idempotency_key: str | None,
+    actor_user_id: int | None,
+    actor_v1: str | None,
+) -> dict:
     if idempotency_key:
         existing_key = (
             db.query(PayrollRun)
@@ -614,6 +716,12 @@ def process_payroll(
             .first()
         )
         if existing_key is not None:
+            if existing_key.period_label != period:
+                raise AcademicError(
+                    409,
+                    f"Idempotency-Key was already used for payroll {existing_key.period_label}; "
+                    f"use a new key for {period}",
+                )
             return _process_result(db, school_id, existing_key)
 
     existing = _processed_run_for_period(db, school_id, period)
@@ -621,12 +729,26 @@ def process_payroll(
         raise AcademicError(409, "Payroll period already processed")
 
     preview = payroll_preview(db, school_id, period)
+    if not any(line.get("eligible") for line in preview["items"]):
+        # Nothing payable: do not save a run, so the month is not locked.
+        if not preview["items"]:
+            reason = "no eligible employees for this month"
+        else:
+            problems = [
+                f"{line.get('name')}: {line.get('problem') or 'Ineligible'}"
+                for line in preview["items"][:20]
+            ]
+            more = len(preview["items"]) - len(problems)
+            reason = "; ".join(problems) + (f"; and {more} more" if more > 0 else "")
+        raise AcademicError(
+            422, f"No employees could be processed for {period}: {reason}"
+        )
     now = _now()
     try:
         run = PayrollRun(
             school_id=school_id,
             period_label=period,
-            run_date=date.today(),
+            run_date=now.date(),
             status="processed",
             total_amount=0,
             processed_at=now,
@@ -694,6 +816,9 @@ def process_payroll(
             {"month": period, "processed": processed, "failed": failed},
             actor_v1=actor_v1,
         )
+        # Surface unique-index conflicts here (as IntegrityError) rather than
+        # inside _commit, so the caller can replay or return 409, never 500.
+        db.flush()
         _commit(db)
         db.refresh(run)
         return {

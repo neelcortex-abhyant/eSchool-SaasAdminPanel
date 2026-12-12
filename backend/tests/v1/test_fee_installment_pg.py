@@ -13,7 +13,7 @@ from decimal import Decimal
 
 import pytest
 
-from tests.pg_test_utils import resolve_test_database_url, wipe_public_schema
+from tests.pg_test_utils import session_test_database_url, wipe_public_schema
 
 pytestmark = pytest.mark.filterwarnings("ignore::DeprecationWarning")
 
@@ -27,7 +27,7 @@ def pg():
 
     get_settings.cache_clear()
     reset_engines()
-    wipe_public_schema(resolve_test_database_url())
+    wipe_public_schema(session_test_database_url())
     create_schema()
     factory = session_factory()
     db = factory()

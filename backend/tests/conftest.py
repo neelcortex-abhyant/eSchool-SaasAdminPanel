@@ -6,10 +6,15 @@ from datetime import date
 import pytest
 from fastapi.testclient import TestClient
 
-from tests.pg_test_utils import ensure_postgres_database, resolve_test_database_url, wipe_public_schema
+from tests.pg_test_utils import (
+    ensure_postgres_database,
+    reset_schema_with_reconnect,
+    session_test_database_url,
+    wipe_public_schema,
+)
 
 # Configure isolated Postgres BEFORE importing app settings.
-_TEST_URL = resolve_test_database_url()
+_TEST_URL = session_test_database_url()
 os.environ["TEST_DATABASE_URL"] = _TEST_URL
 os.environ["NEON_DATABASE_URL"] = _TEST_URL  # app uses a single URL; point it at the test DB
 os.environ["SESSION_SECRET"] = "test-secret"
@@ -84,8 +89,7 @@ def _seed_school(db, *, name: str, code: str) -> School:
 def client():
     get_settings.cache_clear()
     reset_engines()
-    wipe_public_schema(_TEST_URL)
-    create_schema()
+    reset_schema_with_reconnect(_TEST_URL, create_schema, reset_engines)
 
     db = session_factory()()
     school = _seed_school(db, name="Demo School", code="DEMO")

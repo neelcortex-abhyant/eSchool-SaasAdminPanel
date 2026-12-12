@@ -5,9 +5,13 @@ import os
 import pytest
 from fastapi.testclient import TestClient
 
-from tests.pg_test_utils import ensure_postgres_database, resolve_test_database_url, wipe_public_schema
+from tests.pg_test_utils import (
+    ensure_postgres_database,
+    reset_schema_with_reconnect,
+    session_test_database_url,
+)
 
-_TEST_URL = resolve_test_database_url()
+_TEST_URL = session_test_database_url()
 os.environ["TEST_DATABASE_URL"] = _TEST_URL
 os.environ["NEON_DATABASE_URL"] = _TEST_URL
 os.environ.setdefault("SESSION_SECRET", "test-secret")
@@ -31,8 +35,7 @@ def v1_client():
     get_settings.cache_clear()
     reset_v1_engine()
     reset_engines()
-    wipe_public_schema(_TEST_URL)
-    create_schema()
+    reset_schema_with_reconnect(_TEST_URL, create_schema, reset_engines)
 
     from app.main import app
 

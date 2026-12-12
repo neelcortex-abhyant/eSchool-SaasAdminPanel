@@ -118,8 +118,45 @@ def _assert_unique_employee_id(
     query = db.query(Staff).filter(Staff.school_id == school_id, Staff.employee_id == employee_id)
     if exclude_staff_id is not None:
         query = query.filter(Staff.id != exclude_staff_id)
-    if query.first() is not None:
-        raise AcademicError(409, "employee_id already exists in this school")
+    existing = query.first()
+    if existing is not None:
+        raise AcademicError(
+            409,
+            "employee_id already exists in this school: "
+            + _describe_employee_id_holder(db, school_id, existing),
+        )
+
+
+def _school_role_names(db: Session, user_id: int, school_id: int) -> set[str]:
+    rows = db.execute(
+        select(Role.name)
+        .join(ModelHasRole, Role.id == ModelHasRole.role_id)
+        .where(
+            ModelHasRole.model_id == user_id,
+            ModelHasRole.model_type == USER_MODEL,
+            Role.school_id == school_id,
+            Role.guard_name == "web",
+        )
+    ).all()
+    return {name for (name,) in rows}
+
+
+def role_label(roles: set[str] | list[str]) -> str:
+    """``Staff``, ``Teacher`` or ``Staff + Teacher`` (other roles ignored)."""
+    present = [name for name in ("Staff", TEACHER_ROLE_NAME) if name in roles]
+    return " + ".join(present) if present else "no staff role"
+
+
+def _describe_employee_id_holder(db: Session, school_id: int, staff: Staff) -> str:
+    """Safe summary of the conflicting record: name, employee_id, role only."""
+    user = db.get(User, staff.user_id) if staff.user_id is not None else None
+    if user is None:
+        return f"{staff.employee_id} is assigned to an orphaned staff record"
+    if user.deleted_at is not None:
+        return f"{staff.employee_id} is assigned to a deleted account"
+    name = " ".join(p for p in (user.first_name, user.last_name) if p) or "an unnamed user"
+    label = role_label(_school_role_names(db, user.id, school_id))
+    return f"{staff.employee_id} is assigned to {name} ({label})"
 
 
 def _parse_date(raw, field: str = "date") -> date | None:

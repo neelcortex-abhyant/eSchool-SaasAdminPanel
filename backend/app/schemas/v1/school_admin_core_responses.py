@@ -158,7 +158,11 @@ class TeacherOut(_Out):
 
 
 class StaffOut(TeacherOut):
-    """Non-teaching staff payload uses the same public fields as teachers (role=Staff)."""
+    """Staff payload: same public fields as teachers (role=Staff), plus role detail."""
+
+    roles: list[str] | None = None  # ["Staff"] or ["Staff", "Teacher"]
+    role_label: str | None = None  # "Staff" or "Staff + Teacher"
+    is_teacher: bool | None = None
 
 
 class ParentOut(_Out):

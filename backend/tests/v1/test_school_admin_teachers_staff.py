@@ -470,3 +470,220 @@ def test_inactive_teacher_cannot_get_new_assignment_history_preserved(v1_client,
         },
     )
     assert blocked.status_code == 422
+
+
+def test_staff_list_includes_dual_role_and_duplicate_employee_id_is_explained(v1_client, v1_db):
+    """Regression: a Staff user later given Teacher kept STF0001 but vanished from
+    GET /staff, so creating STF0001 returned an unexplained 409."""
+    from datetime import datetime
+
+    sa = _super(v1_client, v1_db, "m3-dual-sa@eschool.com")
+    school_a = _school(v1_client, sa, "M3DA")
+    school_b = _school(v1_client, sa, "M3DB")
+    admin_a = _school_admin(v1_client, sa, school_a, "m3-dual-a@eschool.com")
+    admin_b = _school_admin(v1_client, sa, school_b, "m3-dual-b@eschool.com")
+
+    first = v1_client.post(
+        STAFF,
+        headers=admin_a,
+        json=_staff_payload("m3-dual-1@eschool.com", employee_id="STF0001", first_name="Dee", last_name="Pak"),
+    )
+    assert first.status_code == 201, first.text
+    dual_id = first.json()["id"]
+    assert first.json()["roles"] == ["Staff"]
+    assert first.json()["role_label"] == "Staff"
+
+    # Give the same user the Teacher role as well (the production state).
+    teacher_role = v1_db.scalar(
+        select(Role).where(Role.name == "Teacher", Role.school_id == school_a, Role.guard_name == "web")
+    )
+    if teacher_role is None:
+        teacher_role = Role(name="Teacher", guard_name="web", school_id=school_a,
+                            created_at=datetime.utcnow(), updated_at=datetime.utcnow())
+        v1_db.add(teacher_role)
+        v1_db.flush()
+    v1_db.add(ModelHasRole(role_id=teacher_role.id, model_type=USER_MODEL, model_id=dual_id))
+    v1_db.commit()
+
+    # Teacher-only user must not appear in /staff.
+    t_only = v1_client.post(
+        TEACHERS, headers=admin_a, json=_teacher_payload("m3-dual-t@eschool.com", employee_id="TCH0001")
+    )
+    assert t_only.status_code == 201, t_only.text
+
+    second = v1_client.post(
+        STAFF, headers=admin_a, json=_staff_payload("m3-dual-2@eschool.com", employee_id="STF0002")
+    )
+    assert second.status_code == 201, second.text
+
+    listing = v1_client.get(STAFF, headers=admin_a)
+    assert listing.status_code == 200
+    items = {row["id"]: row for row in listing.json()["items"]}
+    assert listing.json()["total"] == 2
+    assert set(items) == {dual_id, second.json()["id"]}
+    assert items[dual_id]["employee_id"] == "STF0001"
+    assert items[dual_id]["role"] == "Staff"
+    assert items[dual_id]["roles"] == ["Staff", "Teacher"]
+    assert items[dual_id]["role_label"] == "Staff + Teacher"
+    assert items[dual_id]["is_teacher"] is True
+    assert items[second.json()["id"]]["role_label"] == "Staff"
+    assert t_only.json()["id"] not in items
+
+    profile = v1_client.get(f"{STAFF}/{dual_id}", headers=admin_a)
+    assert profile.status_code == 200
+    assert profile.json()["role_label"] == "Staff + Teacher"
+    # Writes for dual-role users stay on the teacher endpoints.
+    assert v1_client.patch(f"{STAFF}/{dual_id}", headers=admin_a, json={"designation": "X"}).status_code == 404
+
+    dup = v1_client.post(
+        STAFF, headers=admin_a, json=_staff_payload("m3-dual-3@eschool.com", employee_id="STF0001")
+    )
+    assert dup.status_code == 409
+    detail = dup.json()["detail"]
+    assert detail.startswith("employee_id already exists in this school")
+    assert "STF0001 is assigned to Dee Pak (Staff + Teacher)" in detail
+    assert "m3-dual-1@eschool.com" not in detail
+
+    # Another school uses STF0001 independently.
+    other = v1_client.post(
+        STAFF, headers=admin_b, json=_staff_payload("m3-dual-b1@eschool.com", employee_id="STF0001")
+    )
+    assert other.status_code == 201, other.text
+    assert v1_client.get(STAFF, headers=admin_b).json()["total"] == 1
+
+    # Soft-deleted holder still blocks reuse (DB unique index), with a clear message.
+    v1_db.get(User, second.json()["id"]).deleted_at = datetime.utcnow()
+    v1_db.commit()
+    reuse = v1_client.post(
+        STAFF, headers=admin_a, json=_staff_payload("m3-dual-4@eschool.com", employee_id="STF0002")
+    )
+    assert reuse.status_code == 409
+    assert "STF0002 is assigned to a deleted account" in reuse.json()["detail"]
+    assert v1_client.get(STAFF, headers=admin_a).json()["total"] == 1
+
+    # Blank employee_id auto-assigns the next free code.
+    auto = v1_client.post(
+        STAFF, headers=admin_a, json=_staff_payload("m3-dual-5@eschool.com", employee_id=None)
+    )
+    assert auto.status_code == 201, auto.text
+    assert auto.json()["employee_id"] == "STF0003"
+
+
+def test_people_all_lists_each_person_once_including_dual_role(v1_client, v1_db):
+    """F1 regression: /people?role=all must not list Staff + Teacher users twice."""
+    sa = _super(v1_client, v1_db, "m3-pall-sa@eschool.com")
+    school_id = _school(v1_client, sa, "M3PA")
+    admin = _school_admin(v1_client, sa, school_id, "m3-pall-admin@eschool.com")
+
+    staff_only = v1_client.post(STAFF, headers=admin, json=_staff_payload("m3-pall-s@eschool.com", employee_id="PA-S1"))
+    teacher_only = v1_client.post(TEACHERS, headers=admin, json=_teacher_payload("m3-pall-t@eschool.com", employee_id="PA-T1"))
+    dual = v1_client.post(STAFF, headers=admin, json=_staff_payload("m3-pall-d@eschool.com", employee_id="PA-D1"))
+    for res in (staff_only, teacher_only, dual):
+        assert res.status_code == 201, res.text
+    dual_id = dual.json()["id"]
+
+    teacher_role = v1_db.scalar(
+        select(Role).where(Role.name == "Teacher", Role.school_id == school_id, Role.guard_name == "web")
+    )
+    assert teacher_role is not None  # created by the teacher above
+    v1_db.add(ModelHasRole(role_id=teacher_role.id, model_type=USER_MODEL, model_id=dual_id))
+    v1_db.commit()
+
+    everyone = v1_client.get(PEOPLE, headers=admin, params={"role": "all"})
+    assert everyone.status_code == 200, everyone.text
+    ids = [row["id"] for row in everyone.json()["items"]]
+    assert sorted(ids) == sorted([staff_only.json()["id"], teacher_only.json()["id"], dual_id])
+    assert len(ids) == len(set(ids)) == 3
+    assert everyone.json()["total"] == 3
+
+    # Role filters unchanged: dual-role user is in both role-specific lists.
+    assert v1_client.get(PEOPLE, headers=admin, params={"role": "teacher"}).json()["total"] == 2
+    assert v1_client.get(PEOPLE, headers=admin, params={"role": "staff"}).json()["total"] == 2
+
+    # Pagination over the de-duplicated list.
+    page1 = v1_client.get(PEOPLE, headers=admin, params={"role": "all", "page": 1, "page_size": 2}).json()
+    page2 = v1_client.get(PEOPLE, headers=admin, params={"role": "all", "page": 2, "page_size": 2}).json()
+    assert page1["total"] == page2["total"] == 3
+    paged = [r["id"] for r in page1["items"]] + [r["id"] for r in page2["items"]]
+    assert sorted(paged) == sorted(ids)
+
+
+def _bulk_people(v1_db, school_id: int, role_name: str, count: int, *, prefix: str, department: str) -> list[int]:
+    """Insert ``count`` same-school users with a Staff row and one school role."""
+    from datetime import datetime
+
+    role = v1_db.scalar(
+        select(Role).where(Role.name == role_name, Role.school_id == school_id, Role.guard_name == "web")
+    )
+    assert role is not None
+    now = datetime.utcnow()
+    ids = []
+    for i in range(count):
+        user = User(
+            first_name=f"{prefix}{i}", last_name="Bulk", email=f"{prefix.lower()}{i}@bulk.eschool.com",
+            password="x", status=1, school_id=school_id, created_at=now, updated_at=now,
+        )
+        v1_db.add(user)
+        v1_db.flush()
+        v1_db.add(Staff(user_id=user.id, school_id=school_id, employee_id=f"{prefix}-{i}",
+                        employment_status="active", department=department, created_at=now, updated_at=now))
+        v1_db.add(ModelHasRole(role_id=role.id, model_type=USER_MODEL, model_id=user.id))
+        ids.append(user.id)
+    v1_db.commit()
+    return ids
+
+
+def test_people_all_paginates_more_than_twenty_without_gaps_or_duplicates(v1_client, v1_db):
+    """F2 regression: role=all used page_size=10_000 which _page() capped to 20."""
+    sa = _super(v1_client, v1_db, "m3-pbig-sa@eschool.com")
+    school_id = _school(v1_client, sa, "M3PB")
+    other_school = _school(v1_client, sa, "M3PO")
+    admin = _school_admin(v1_client, sa, school_id, "m3-pbig-admin@eschool.com")
+    other_admin = _school_admin(v1_client, sa, other_school, "m3-pbig-oadmin@eschool.com")
+
+    # Seed roles through the API, then bulk-insert 24 teachers + 24 staff.
+    seed_t = v1_client.post(TEACHERS, headers=admin, json=_teacher_payload("m3-pbig-t@eschool.com", employee_id="PB-T"))
+    seed_s = v1_client.post(STAFF, headers=admin, json=_staff_payload("m3-pbig-s@eschool.com", employee_id="PB-S"))
+    assert seed_t.status_code == 201 and seed_s.status_code == 201
+    teacher_ids = _bulk_people(v1_db, school_id, "Teacher", 24, prefix="Tch", department="Science")
+    staff_ids = _bulk_people(v1_db, school_id, "Staff", 24, prefix="Stf", department="Accounts")
+    # One dual-role user among the bulk staff.
+    teacher_role = v1_db.scalar(
+        select(Role).where(Role.name == "Teacher", Role.school_id == school_id, Role.guard_name == "web")
+    )
+    v1_db.add(ModelHasRole(role_id=teacher_role.id, model_type=USER_MODEL, model_id=staff_ids[0]))
+    v1_db.commit()
+    # Other school's people must never appear.
+    v1_client.post(STAFF, headers=other_admin, json=_staff_payload("m3-pbig-x@eschool.com", employee_id="PB-X"))
+
+    expected = set(teacher_ids) | set(staff_ids) | {seed_t.json()["id"], seed_s.json()["id"]}
+    assert len(expected) == 50
+
+    seen: list[int] = []
+    for page in (1, 2, 3):
+        body = v1_client.get(PEOPLE, headers=admin, params={"role": "all", "page": page, "page_size": 20}).json()
+        assert body["total"] == 50
+        seen += [row["id"] for row in body["items"]]
+    assert len(seen) == 50 and set(seen) == expected  # no gaps, no duplicates
+    assert seen == sorted(seen, reverse=True)  # stable id-desc ordering
+
+    dual_row = next(
+        row for page in (1, 2, 3)
+        for row in v1_client.get(PEOPLE, headers=admin, params={"role": "all", "page": page, "page_size": 20}).json()["items"]
+        if row["id"] == staff_ids[0]
+    )
+    assert dual_row["role"] == "Teacher"
+
+    # Filters and search still applied in SQL.
+    science = v1_client.get(PEOPLE, headers=admin, params={"role": "all", "department": "Science", "page_size": 50}).json()
+    assert science["total"] == 24 and {r["id"] for r in science["items"]} == set(teacher_ids)
+    search = v1_client.get(PEOPLE, headers=admin, params={"role": "all", "q": "Stf1", "page_size": 50}).json()
+    assert {r["id"] for r in search["items"]} == {staff_ids[i] for i in (1, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19)}
+    v1_db.get(User, teacher_ids[0]).status = 0
+    v1_db.commit()
+    inactive = v1_client.get(PEOPLE, headers=admin, params={"role": "all", "status": 0}).json()
+    assert [r["id"] for r in inactive["items"]] == [teacher_ids[0]]
+
+    # School isolation.
+    other = v1_client.get(PEOPLE, headers=other_admin, params={"role": "all"}).json()
+    assert other["total"] == 1 and not ({r["id"] for r in other["items"]} & expected)
