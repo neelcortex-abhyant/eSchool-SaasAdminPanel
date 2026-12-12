@@ -54,28 +54,78 @@ export function TableToolbar({ scope, title, subtitle, children }: { scope: RefO
   return (
     <div className="table-tools" role="toolbar" aria-label="Export and share" data-export-skip>
       {children}
-      <button type="button" className="btn-pill btn-pill-green-soft btn-sm" onClick={() => guard((rows) => downloadTableCsv(name(), rows))}>
+      <button type="button" className="tool-btn" onClick={() => guard((rows) => downloadTableCsv(name(), rows))} title="Download as a spreadsheet (CSV)">
+        <ToolIcon name="download" />
         Download
       </button>
-      <button type="button" className="btn-pill btn-pill-green-soft btn-sm" onClick={() => guard((rows) => printHtml(tablePrintHtml(name(), rows, subtitle)))}>
+      <button type="button" className="tool-btn" onClick={() => guard((rows) => printHtml(tablePrintHtml(name(), rows, subtitle)))} title="Print or save as PDF">
+        <ToolIcon name="print" />
         PDF
       </button>
-      <button
-        type="button"
-        className="btn-pill btn-pill-green-soft btn-sm"
-        onClick={() =>
+      <ShareMenu
+        onShare={() =>
           guard(async (rows) => {
             const result = await shareText(name(), tableText(name(), rows));
             if (result === "copied") toast("success", "Copied. Paste it into a message or e-mail.");
           })
         }
-      >
-        Share
-      </button>
-      <button type="button" className="btn-pill btn-pill-green-soft btn-sm" onClick={() => guard((rows) => window.open(whatsappUrl(tableText(name(), rows)), "_blank", "noopener"))}>
-        WhatsApp
-      </button>
+        onWhatsApp={() => guard((rows) => window.open(whatsappUrl(tableText(name(), rows)), "_blank", "noopener"))}
+      />
     </div>
+  );
+}
+
+/** Share and WhatsApp behind one button, so the toolbar stays short. */
+function ShareMenu({ onShare, onWhatsApp }: { onShare: () => void; onWhatsApp: () => void }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (event: MouseEvent | KeyboardEvent) => {
+      if (event instanceof KeyboardEvent ? event.key === "Escape" : !ref.current?.contains(event.target as Node)) setOpen(false);
+    };
+    document.addEventListener("mousedown", close);
+    document.addEventListener("keydown", close);
+    return () => {
+      document.removeEventListener("mousedown", close);
+      document.removeEventListener("keydown", close);
+    };
+  }, [open]);
+  const pick = (run: () => void) => () => {
+    setOpen(false);
+    run();
+  };
+  return (
+    <div className="tool-menu" ref={ref}>
+      <button type="button" className="tool-btn" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
+        <ToolIcon name="share" />
+        Share
+        <span aria-hidden="true" className="tool-caret">▾</span>
+      </button>
+      {open ? (
+        <div className="tool-menu-list" role="menu">
+          <button type="button" role="menuitem" onClick={pick(onShare)}>
+            Share or copy as text
+          </button>
+          <button type="button" role="menuitem" onClick={pick(onWhatsApp)}>
+            Send on WhatsApp
+          </button>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function ToolIcon({ name }: { name: "download" | "print" | "share" }) {
+  const paths = {
+    download: "M12 3v12m0 0 4-4m-4 4-4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2",
+    print: "M6 9V3h12v6M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2M6 14h12v7H6z",
+    share: "M4 12v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7M16 6l-4-4-4 4M12 2v13",
+  };
+  return (
+    <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d={paths[name]} />
+    </svg>
   );
 }
 

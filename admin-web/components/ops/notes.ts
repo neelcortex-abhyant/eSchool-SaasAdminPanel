@@ -8,4 +8,4 @@ export const OPS_LIVE_NOTE = {
 };
 
 export const OPS_SAMPLE_NOTE =
-  "This page uses sample data saved only in this browser. Set NEXT_PUBLIC_OPS_API_MODE=live to use the school's server.";
+  "Showing sample data. Changes are saved only in this browser until this page is connected to the server.";

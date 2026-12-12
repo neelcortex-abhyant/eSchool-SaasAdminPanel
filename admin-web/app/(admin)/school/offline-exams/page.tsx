@@ -124,6 +124,7 @@ function ExamsBody({ editing, setEditing }: { editing: OfflineExam | "new" | nul
           rows={rows}
           loading={list.loading}
           emptyText={list.error ? "Exams couldn't be loaded." : search || filter.sectionId || status ? "No exams match these filters." : "No offline exams yet. Use Create exam to add one."}
+          rowView={false}
           actions={(row) => (
             <>
               <Link className="link-btn" href={`/school/offline-exams/${row.id}`}>

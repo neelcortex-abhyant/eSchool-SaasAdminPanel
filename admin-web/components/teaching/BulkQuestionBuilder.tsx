@@ -117,7 +117,7 @@ export function BulkQuestionBuilder({ subjects, defaultSubject, onClose, onSaved
           <h2>Add many questions</h2>
           <p className="muted">Each card is saved as its own question. Saved cards are locked so pressing Save all again won’t add them twice.</p>
         </div>
-        <button className="link-btn" type="button" onClick={onClose}>
+        <button className="tool-btn" type="button" onClick={onClose}>
           Close
         </button>
       </div>
@@ -146,7 +146,7 @@ export function BulkQuestionBuilder({ subjects, defaultSubject, onClose, onSaved
           <button className="btn-pill btn-pill-green-soft btn-sm" type="button" onClick={() => downloadText("question-bank-template.csv", questionCsvTemplate())}>
             Download template
           </button>
-          <label className="btn-pill btn-sm bulk-file">
+          <label className="btn-pill btn-pill-green-soft btn-sm bulk-file">
             Choose CSV file
             <input
               type="file"
@@ -306,10 +306,10 @@ function CardEditor({
   return (
     <>
       <div className="bulk-card-tools">
-        <button className="link-btn" type="button" aria-label={`Move question ${index + 1} up`} disabled={index === 0} onClick={() => onMove(-1)}>
+        <button className="bulk-icon-btn" type="button" title="Move up" aria-label={`Move question ${index + 1} up`} disabled={index === 0} onClick={() => onMove(-1)}>
           ↑
         </button>
-        <button className="link-btn" type="button" aria-label={`Move question ${index + 1} down`} disabled={index === total - 1} onClick={() => onMove(1)}>
+        <button className="bulk-icon-btn" type="button" title="Move down" aria-label={`Move question ${index + 1} down`} disabled={index === total - 1} onClick={() => onMove(1)}>
           ↓
         </button>
         <button className="link-btn" type="button" onClick={onDuplicate}>
@@ -382,11 +382,13 @@ function CardEditor({
           <span className="field-label">Choices (select the correct one)</span>
           {card.choices.map((choice, choiceIndex) => (
             <div key={choiceIndex} className="bulk-choice">
+              <span className="bulk-choice-letter" aria-hidden="true">{"ABCDEFGH"[choiceIndex]}</span>
               <input type="radio" name={id("correct")} aria-label={`Choice ${choiceIndex + 1} is correct`} checked={card.correct === choiceIndex} onChange={() => onChange({ correct: choiceIndex })} />
               <input aria-label={`Choice ${choiceIndex + 1}`} value={choice} onChange={(event) => onChange({ choices: card.choices.map((item, i) => (i === choiceIndex ? event.target.value : item)) })} />
               <button
-                className="link-btn"
+                className="bulk-icon-btn"
                 type="button"
+                title="Remove choice"
                 aria-label={`Remove choice ${choiceIndex + 1}`}
                 disabled={card.choices.length <= 2}
                 onClick={() =>
@@ -401,7 +403,7 @@ function CardEditor({
             </div>
           ))}
           {card.choices.length < 8 ? (
-            <button className="link-btn" type="button" onClick={() => onChange({ choices: [...card.choices, ""] })}>
+            <button className="link-btn bulk-add-choice" type="button" onClick={() => onChange({ choices: [...card.choices, ""] })}>
               + Add choice
             </button>
           ) : null}

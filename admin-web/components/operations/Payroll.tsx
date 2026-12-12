@@ -470,6 +470,7 @@ function PayslipsBody() {
           rows={list.data?.items ?? []}
           loading={list.loading}
           emptyText={list.error ? "Payslips couldn't be loaded." : "No payslips yet. Process a month's payroll to create them."}
+          rowView={false}
           actions={(row) => <button className="link-btn" type="button" onClick={() => setOpen(row)} disabled={row.status !== "processed"}>View</button>}
         />
         <Pagination page={page} pageSize={20} total={list.data?.total ?? 0} onPage={setPage} />
