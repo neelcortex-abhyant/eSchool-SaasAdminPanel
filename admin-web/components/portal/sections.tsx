@@ -155,16 +155,22 @@ export function HomeSection() {
                   ))}
                   {monthGrid(year, month).map((day, i) => {
                     const mark = day ? byDay.get(day) : undefined;
-                    const cls = mark === 1 ? " is-present" : mark === 0 ? " is-absent" : day === now.getDate() ? " is-today" : "";
+                    const cls = mark === 1 ? " is-present" : mark === 2 ? " is-late" : mark === 0 ? " is-absent" : day === now.getDate() ? " is-today" : "";
                     return (
-                      <span key={i} className={`portal-cal-day${cls}`} aria-label={day ? `${day}${mark === 1 ? " present" : mark === 0 ? " absent" : ""}` : undefined}>
+                      <span key={i} className={`portal-cal-day${cls}`} aria-label={day ? `${day}${mark === 1 ? " present" : mark === 2 ? " late" : mark === 0 ? " absent" : ""}` : undefined}>
                         {day ?? ""}
                       </span>
                     );
                   })}
                 </div>
                 <p className="portal-cal-legend">
-                  <span className="dot is-present" /> Present {summary?.present ?? 0} <span className="dot is-absent" /> Absent {summary?.absent ?? 0}
+                  <span className="dot is-present" /> Present {summary?.present ?? 0}
+                  {summary?.late ? (
+                    <>
+                      {" "}<span className="dot is-late" /> Late {summary.late}
+                    </>
+                  ) : null}{" "}
+                  <span className="dot is-absent" /> Absent {summary?.absent ?? 0}
                 </p>
               </>
             )}
@@ -176,10 +182,13 @@ export function HomeSection() {
             <h2>Today&apos;s classes</h2>
             <span className="muted">{today}</span>
           </div>
-          <Loaded load={timetable} what="The class timetable" empty={(rows) => !rows?.length}>
+          <Loaded load={timetable} what="The class timetable" empty={(rows) => !rows?.some((slot) => !slot.day || slot.day.toLowerCase() === today.toLowerCase())}>
             {(rows) => (
               <ul className="portal-list">
-                {[...rows].sort((a, b) => a.start_time.localeCompare(b.start_time)).map((slot) => (
+                {[...rows]
+                  .filter((slot) => !slot.day || slot.day.toLowerCase() === today.toLowerCase())
+                  .sort((a, b) => a.start_time.localeCompare(b.start_time))
+                  .map((slot) => (
                   <li key={slot.id}>
                     <span>
                       {clockTime(slot.start_time)} – {clockTime(slot.end_time)}
@@ -244,7 +253,7 @@ export function AttendanceSection() {
                 {rows.map((row) => (
                   <li key={row.id}>
                     <span>{shortDate(row.date)}</span>
-                    {Number(row.type) === 1 ? <Chip tone="green">Present</Chip> : Number(row.type) === 0 ? <Chip tone="red">Absent</Chip> : <Chip tone="grey">{String(row.type ?? "—")}</Chip>}
+                    {Number(row.type) === 1 ? <Chip tone="green">Present</Chip> : Number(row.type) === 2 ? <Chip tone="amber">Late</Chip> : Number(row.type) === 0 ? <Chip tone="red">Absent</Chip> : <Chip tone="grey">Not marked</Chip>}
                     {row.remark ? <span className="muted">{row.remark}</span> : null}
                   </li>
                 ))}

@@ -7880,3 +7880,29 @@ label.bulk-choice:has(input:checked) { border-color: var(--color-success); backg
   .school-filters > .muted { grid-column: 1 / -1; }
   .bulk-builder .page-actions { flex-direction: row; align-items: flex-start; }
 }
+
+/* ---------- Student/parent portal polish (12 Dec 2026) ---------- */
+.portal-nav-icon { display: grid; place-items: center; color: var(--color-primary-ink); }
+.portal-side-nav a.is-active .portal-nav-icon { color: var(--color-on-primary); }
+.portal-side-nav a[href*="/more/"] { color: var(--color-text-subtle); }
+.portal-side-nav a[href*="/more/"] .portal-nav-icon { color: var(--color-text-subtle); }
+
+/* Late days in the calendar and legend. */
+.portal-cal-day.is-late { background: #fef3c7; color: #92400e; font-weight: var(--weight-semibold); }
+.portal-cal-legend .dot.is-late { background: #f59e0b; }
+.portal-cal-legend { flex-wrap: wrap; }
+
+/* Cards and lists: consistent padding, quieter rows. */
+.portal-section { padding: 20px 22px; }
+.portal-list li { align-items: baseline; }
+.portal-card { transition: border-color 0.15s, box-shadow 0.15s; }
+.portal-card:hover { border-color: var(--color-border-strong); box-shadow: var(--shadow-sm); }
+.portal-subject-marks li { padding: 2px 8px; border-radius: var(--radius-pill); background: var(--color-accent-soft); }
+.portal-subject-marks .ops-absent { color: #92400e; }
+
+/* Phones: menu items and cards breathe; stats two to a row. */
+@media (max-width: 640px) {
+  .portal-section { padding: 14px; }
+  .portal-list li { flex-wrap: wrap; gap: 4px 10px; }
+  .portal-cards-grid { grid-template-columns: 1fr; }
+}
