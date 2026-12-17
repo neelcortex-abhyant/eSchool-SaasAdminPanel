@@ -15,7 +15,9 @@ client = TestClient(app)
 
 
 def _paths() -> set[str]:
-    return {getattr(r, "path", "") for r in app.routes}
+    from tests_offline.route_index import api_route_paths
+
+    return api_route_paths(app)
 
 
 def test_openapi_registers_six_feature_paths():

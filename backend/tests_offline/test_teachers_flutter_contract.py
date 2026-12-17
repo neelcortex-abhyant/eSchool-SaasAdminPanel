@@ -185,15 +185,17 @@ def test_teachers_include_timetable_pair_when_no_assignment_row():
 
 
 def test_teachers_route_accepts_student_id_query_param():
-    from fastapi.routing import APIRoute
-
     from app.main import app
+    from tests_offline.route_index import iter_api_routes
 
-    route = next(
-        r
-        for r in app.routes
-        if isinstance(r, APIRoute) and r.path == "/api/teachers" and "GET" in (r.methods or [])
-    )
-    names = {p.name for p in route.dependant.query_params}
+    matches = [
+        route
+        for path, route in iter_api_routes(app)
+        if path == "/api/teachers" and "GET" in (route.methods or set())
+    ]
+    assert matches, "GET /api/teachers is not registered"
+    names = set()
+    for route in matches:
+        names.update(p.name for p in route.dependant.query_params)
     assert "student_id" in names
     assert "child_id" in names

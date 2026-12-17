@@ -6,20 +6,15 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
-from fastapi.routing import APIRoute
-
 from app.main import app
 from app.services.v1.school_academics import AcademicError
 from app.services.v1.school_people import reset_parent_password
 
 
 def test_openapi_registers_parent_reset_password_route():
-    paths = {
-        (route.path, tuple(sorted(route.methods or [])))
-        for route in app.routes
-        if isinstance(route, APIRoute)
-    }
-    assert ("/api/v1/school-admin/parents/{parent_id}/reset-password", ("POST",)) in paths
+    from tests_offline.route_index import api_route_methods
+
+    assert ("/api/v1/school-admin/parents/{parent_id}/reset-password", ("POST",)) in api_route_methods(app)
 
 
 def test_parent_reset_password_body_schema_in_openapi():

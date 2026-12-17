@@ -232,8 +232,17 @@ class StudentsPromoteOut(_Out):
     count: int
 
 
+class StudentImportItemOut(_Out):
+    id: int
+    user_id: int
+    admission_no: str
+    name: str
+    class_section_id: int
+
+
 class StudentsImportOut(_Out):
     created: int
+    items: list[StudentImportItemOut] = []
 
 
 class StudentPasswordResetOut(_Out):

@@ -1062,6 +1062,37 @@ def list_mark_audits(
 # --- Results processing ---
 
 
+def school_min_pass_percent(db: Session, school_id: int) -> float:
+    """Lowest passing band on the school's default scale, else 33."""
+    from app.models.tables import GradingScale, GradingScaleBand
+
+    scale = (
+        db.query(GradingScale)
+        .filter(
+            GradingScale.school_id == school_id,
+            GradingScale.deleted_at.is_(None),
+            GradingScale.status == 1,
+            GradingScale.is_default == 1,
+        )
+        .first()
+    )
+    if scale is None:
+        return 33.0
+    bands = (
+        db.query(GradingScaleBand)
+        .filter(
+            GradingScaleBand.school_id == school_id,
+            GradingScaleBand.grading_scale_id == scale.id,
+            GradingScaleBand.deleted_at.is_(None),
+            GradingScaleBand.is_pass == 1,
+        )
+        .all()
+    )
+    if not bands:
+        return 33.0
+    return float(min(float(band.min_percent) for band in bands))
+
+
 def process_results(
     db: Session, school_id: int, exam_id: int, *, branch_id: int | None = None
 ) -> dict:
@@ -1144,7 +1175,8 @@ def process_results(
                 }
             )
         percentage = _round_pct(total_obt, total_max)
-        overall_pass = 1 if (passed_all and total_max > 0) else 0
+        min_pass = school_min_pass_percent(db, school_id)
+        overall_pass = 1 if (passed_all and total_max > 0 and percentage >= min_pass) else 0
         existing = (
             db.query(OfflineExamResult)
             .filter(

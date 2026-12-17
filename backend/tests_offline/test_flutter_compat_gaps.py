@@ -5,8 +5,6 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta
 from types import SimpleNamespace
 
-from fastapi.routing import APIRoute
-
 from app.main import app
 from app.services import mobile_flutter_compat as flutter
 from app.services.mobile_flutter_compat import (
@@ -19,11 +17,9 @@ from app.services.mobile_flutter_compat import (
 
 
 def _paths() -> set[tuple[str, tuple[str, ...]]]:
-    return {
-        (route.path, tuple(sorted(route.methods or [])))
-        for route in app.routes
-        if isinstance(route, APIRoute)
-    }
+    from tests_offline.route_index import api_route_methods
+
+    return api_route_methods(app)
 
 
 REQUIRED_METHODS = [

@@ -169,7 +169,9 @@ def test_no_erp_write_uses_generic_body_title():
 
 
 def test_erp_routes_still_registered():
-    paths = {r.path for r in app.routes if isinstance(r, APIRoute)}
+    from tests_offline.route_index import api_route_paths
+
+    paths = api_route_paths(app)
     assert "/api/v1/school-admin/fees/collect" in paths
     assert "/api/v1/school-admin/fee-structures/{structure_id}/installments" in paths
     assert "/api/parent/children/{student_id}/transport/live" in paths

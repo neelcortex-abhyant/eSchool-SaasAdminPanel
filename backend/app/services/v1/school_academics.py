@@ -1580,6 +1580,23 @@ def update_subject(db: Session, school_id: int, subject_id: int, body: dict) -> 
     return _subject_item(row)
 
 
+def parse_attendance_type(raw: object) -> int:
+    """1 present, 0 absent, 2 late.
+
+    Do not use ``or 1``: integer 0 (absent) is falsy and would be stored as present.
+    """
+    if raw is None or (isinstance(raw, str) and raw.strip() == ""):
+        kind = 1
+    else:
+        try:
+            kind = int(raw)  # type: ignore[arg-type]
+        except (TypeError, ValueError) as exc:
+            raise AcademicError(422, "Attendance type must be 1 present, 0 absent, or 2 late") from exc
+    if kind not in (0, 1, 2):
+        raise AcademicError(422, "Attendance type must be 1 present, 0 absent, or 2 late")
+    return kind
+
+
 def create_attendance(
     db: Session, school_id: int, body: dict, *, branch_id: int | None = None
 ) -> dict:
@@ -1595,9 +1612,7 @@ def create_attendance(
     resolved_branch = _resolve_class_section_branch_id(
         db, school_id, int(resolved_branch) if resolved_branch is not None else None
     )
-    kind = int(body.get("type") or 1)
-    if kind not in (0, 1, 2):
-        raise AcademicError(422, "Attendance type must be 1 present, 0 absent, or 2 late")
+    kind = parse_attendance_type(body.get("type"))
     row = Attendance(
         class_section_id=int(body["class_section_id"]),
         student_id=int(body["student_id"]),
@@ -2252,6 +2267,58 @@ def create_person(db: Session, school_id: int, kind: str, body: dict) -> dict:
         "mobile": user.mobile,
         "status": user.status,
     }
+
+
+def assert_academic_delete_allowed(db: Session, school_id: int, resource: str, row_id: int) -> None:
+    """Refuse deletes that would orphan active students or class-section links."""
+    if resource == "classes":
+        linked = (
+            db.query(ClassSection)
+            .filter(
+                ClassSection.school_id == school_id,
+                ClassSection.class_id == row_id,
+                ClassSection.deleted_at.is_(None),
+            )
+            .count()
+        )
+        if linked:
+            raise AcademicError(409, "This class still has sections. Remove those links first.")
+    elif resource == "sections":
+        linked = (
+            db.query(ClassSection)
+            .filter(
+                ClassSection.school_id == school_id,
+                ClassSection.section_id == row_id,
+                ClassSection.deleted_at.is_(None),
+            )
+            .count()
+        )
+        if linked:
+            raise AcademicError(409, "This section is still linked to a class. Remove those links first.")
+    elif resource == "class-sections":
+        linked = (
+            db.query(Student)
+            .filter(
+                Student.school_id == school_id,
+                Student.class_section_id == row_id,
+                Student.deleted_at.is_(None),
+            )
+            .count()
+        )
+        if linked:
+            raise AcademicError(409, "Students are still enrolled in this class section.")
+    elif resource == "sessions":
+        linked = (
+            db.query(Student)
+            .filter(
+                Student.school_id == school_id,
+                Student.session_year_id == row_id,
+                Student.deleted_at.is_(None),
+            )
+            .count()
+        )
+        if linked:
+            raise AcademicError(409, "Students are still enrolled in this session.")
 
 
 def soft_delete(db: Session, model, school_id: int, row_id: int) -> None:

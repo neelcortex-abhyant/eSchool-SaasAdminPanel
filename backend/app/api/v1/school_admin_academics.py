@@ -575,6 +575,7 @@ def remove(
             academics.delete_student(db, school_id, row_id)
             return {"deleted": True}
         if resource == "sessions":
+            academics.assert_academic_delete_allowed(db, school_id, resource, row_id)
             academics.soft_delete_session(db, school_id, row_id)
             return {"deleted": True}
         if resource == "teacher-assignments":
@@ -582,6 +583,7 @@ def remove(
         model = models.get(resource)
         if model is None:
             raise academics.AcademicError(404, "This record cannot be deleted here")
+        academics.assert_academic_delete_allowed(db, school_id, resource, row_id)
         academics.soft_delete(db, model, school_id, row_id)
         return {"deleted": True}
 

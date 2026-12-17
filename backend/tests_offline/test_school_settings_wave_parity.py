@@ -103,7 +103,9 @@ def test_settings_cms_models_have_school_id():
 
 
 def test_openapi_registers_settings_paths():
-    route_paths = {r.path for r in app.routes if isinstance(r, APIRoute)}
+    from tests_offline.route_index import api_route_paths
+
+    route_paths = api_route_paths(app)
     for path in (
         "/api/v1/school-admin/content/{slug}",
         "/api/v1/school-admin/web-content",

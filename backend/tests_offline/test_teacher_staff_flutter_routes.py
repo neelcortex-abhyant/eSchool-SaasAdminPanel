@@ -267,7 +267,9 @@ def test_exam_and_attendance_routes(monkeypatch):
 
 
 def test_router_registers_teacher_flutter_paths():
-    registered = {getattr(r, "path", None) for r in app.routes}
+    from tests_offline.route_index import api_route_paths
+
+    registered = api_route_paths(app)
     for path in (
         "/api/teacher/get-lesson",
         "/api/teacher/create-lesson",

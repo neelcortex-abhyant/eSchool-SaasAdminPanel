@@ -77,7 +77,9 @@ def test_installment_sum_must_equal_structure_total():
 
 
 def test_openapi_registers_key_erp_paths():
-    route_paths = {r.path for r in app.routes if isinstance(r, APIRoute)}
+    from tests_offline.route_index import api_route_paths
+
+    route_paths = api_route_paths(app)
     for path in (
         "/api/v1/school-admin/report-cards/{report_id}/pdf",
         "/api/v1/school-admin/fee-structures/{structure_id}/installments",

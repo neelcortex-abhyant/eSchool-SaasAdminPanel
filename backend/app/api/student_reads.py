@@ -166,17 +166,13 @@ def _student_for_user(db: Session, user: User) -> Optional[Student]:
 
 
 def _guardian_child(db: Session, guardian: User, child_id: Optional[int]) -> Optional[Student]:
-    if child_id is None:
+    """Accept the students-table id or the child's user id, via either guardian link."""
+    if child_id is None or guardian.school_id is None:
         return None
-    return db.scalar(
-        select(Student).where(
-            Student.id == child_id,
-            Student.guardian_id == guardian.id,
-            # A guardian linked to children in several schools only sees this school's.
-            Student.school_id == guardian.school_id,
-            Student.deleted_at.is_(None),
-        )
-    )
+    school = db.get(School, guardian.school_id)
+    if school is None or school.deleted_at is not None:
+        return None
+    return portal.resolve_child_for_guardian(db, guardian, school, child_id)
 
 
 def _is_elective_subject_type(subject: Subject | None) -> bool:
@@ -788,7 +784,7 @@ async def student_attendance(
     student = _student_for_user(db, user)
     if student is None:
         return fail("Unauthenticated.", code=401)
-    data = _attendance_bundle(db, student.user_id, school.id, month, year)
+    data = _attendance_bundle(db, student.id, school.id, month, year)
     return ok("Attendance Details Fetched Successfully", data)
 
 
@@ -849,17 +845,9 @@ async def parent_get_data(
 ):
     db, user, school = tenant
     sy = default_session_year(db, school.id)
-    children: List[Student] = []
+    children = portal.guardian_children(db, user, school.id)
     if sy is not None:
-        children = list(
-            db.scalars(
-                select(Student).where(
-                    Student.guardian_id == user.id,
-                    Student.session_year_id == sy.id,
-                    Student.deleted_at.is_(None),
-                )
-            )
-        )
+        children = [child for child in children if child.session_year_id == sy.id]
     data = guardian_user_resource(db, user, school, children, extra_data={"fcm_id": user.fcm_id})
     return ok("Parent Data Fetched Successfully", data)
 
@@ -894,7 +882,7 @@ async def parent_attendance(
     child = _guardian_child(db, user, child_id)
     if child is None:
         return fail("Child's Account is not Active.Contact School Support", code=INACTIVE_CHILD)
-    data = _attendance_bundle(db, child.user_id, school.id, month, year)
+    data = _attendance_bundle(db, child.id, school.id, month, year)
     return ok("Attendance Details Fetched Successfully", data)
 
 

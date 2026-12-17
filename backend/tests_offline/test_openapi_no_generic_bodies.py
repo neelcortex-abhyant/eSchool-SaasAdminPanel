@@ -129,6 +129,8 @@ def test_invoice_pdf_openapi_media_type():
 
 
 def test_routes_still_registered_for_checklist():
-    paths = {r.path for r in app.routes if isinstance(r, APIRoute)}
+    from tests_offline.route_index import api_route_paths
+
+    paths = api_route_paths(app)
     for _, path in _TYPED_JSON_WRITES:
         assert path in paths, path

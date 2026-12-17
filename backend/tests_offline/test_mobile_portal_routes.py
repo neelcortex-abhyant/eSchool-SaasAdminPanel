@@ -2,18 +2,13 @@
 
 from __future__ import annotations
 
-from fastapi.routing import APIRoute
-
 from app.main import app
 from app.services.mobile_auth import is_valid_school_code, normalize_school_code
+from tests_offline.route_index import api_route_methods
 
 
 def _paths() -> set[tuple[str, tuple[str, ...]]]:
-    return {
-        (route.path, tuple(sorted(route.methods or [])))
-        for route in app.routes
-        if isinstance(route, APIRoute)
-    }
+    return api_route_methods(app)
 
 
 def test_student_forgot_password_route_registered():

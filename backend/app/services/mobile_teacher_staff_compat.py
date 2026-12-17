@@ -8,6 +8,7 @@ Never invents academic mappings or salary/payment completion.
 from __future__ import annotations
 
 import json
+import re
 from datetime import date, datetime, timedelta
 from typing import Any, Optional
 
@@ -801,33 +802,62 @@ def get_attendance(db: Session, school, user: User, *, class_section_id, date_st
     return body
 
 
+def _lenient_iso_date(value: object) -> date:
+    text = str(value or "").strip()
+    if "T" in text:
+        text = text.split("T", 1)[0]
+    parts = text.split("-")
+    if len(parts) == 3 and all(part.isdigit() for part in parts):
+        year, month, day_n = (int(part) for part in parts)
+        return date(year, month, day_n)
+    return date.fromisoformat(text[:10])
+
+
+def _attendance_rows_from_body(body: dict) -> list[dict]:
+    raw = body.get("attendance")
+    if isinstance(raw, str):
+        try:
+            parsed = json.loads(raw)
+        except json.JSONDecodeError:
+            parsed = []
+        return parsed if isinstance(parsed, list) else []
+    if isinstance(raw, list):
+        return [row for row in raw if isinstance(row, dict)]
+    grouped: dict[int, dict] = {}
+    for key, value in body.items():
+        match = re.fullmatch(r"attendance\[(\d+)\]\[(\w+)\]", str(key))
+        if match is None:
+            continue
+        grouped.setdefault(int(match.group(1)), {})[match.group(2)] = value
+    return [grouped[index] for index in sorted(grouped)]
+
+
 def submit_attendance(db: Session, school, user: User, body: dict) -> dict:
+    from app.services.v1.school_academics import AcademicError, parse_attendance_type
+
     try:
         cs_id = int(body.get("class_section_id") or 0)
-        day = date.fromisoformat(str(body.get("date") or "")[:10])
+        day = _lenient_iso_date(body.get("date"))
     except Exception:
-        return validation_error("class_section_id and date are required.")
+        return fail("class_section_id and date are required.", code=VALIDATION_ERROR)
     if str(body.get("holiday") or "0") in ("1", "true", "True"):
         return ok("Data Stored Successfully")
     sy_id = _session_id(db, school.id)
     if sy_id is None:
         return fail("Session year not configured", code=422)
-    raw = body.get("attendance")
-    records: list = []
-    if isinstance(raw, str):
-        try:
-            records = json.loads(raw)
-        except json.JSONDecodeError:
-            records = []
-    elif isinstance(raw, list):
-        records = raw
+    records = _attendance_rows_from_body(body)
+    if not records:
+        return fail("No attendance records were saved", code=422)
+    section = db.get(ClassSection, cs_id)
+    branch_id = getattr(section, "branch_id", None) if section is not None else None
+    saved = 0
     for rec in records:
         if not isinstance(rec, dict):
             continue
         try:
             student_id = int(rec.get("student_id") or rec.get("id") or 0)
-            atype = int(rec.get("type") or rec.get("status") or 1)
-        except (TypeError, ValueError):
+            atype = parse_attendance_type(rec.get("type") if rec.get("type") is not None else rec.get("status"))
+        except (TypeError, ValueError, AcademicError):
             continue
         student = db.get(Student, student_id)
         if (
@@ -849,6 +879,8 @@ def submit_attendance(db: Session, school, user: User, body: dict) -> dict:
             existing.type = atype
             existing.remark = str(rec.get("remark") or existing.remark or "")
             existing.class_section_id = cs_id
+            if getattr(existing, "branch_id", None) is None and branch_id is not None:
+                existing.branch_id = branch_id
         else:
             db.add(
                 Attendance(
@@ -859,8 +891,13 @@ def submit_attendance(db: Session, school, user: User, body: dict) -> dict:
                     date=day,
                     type=atype,
                     remark=str(rec.get("remark") or ""),
+                    branch_id=branch_id if branch_id is not None else getattr(student, "branch_id", None),
                 )
             )
+        saved += 1
+    if saved == 0:
+        db.rollback()
+        return fail("No attendance records were saved", code=422)
     db.commit()
     return ok("Data Stored Successfully")
 

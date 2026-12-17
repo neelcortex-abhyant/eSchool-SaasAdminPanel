@@ -987,6 +987,7 @@ def bulk_import_students(
     if errors:
         raise AcademicError(422, json.dumps({"errors": errors}))
     created = 0
+    items: list[dict] = []
     try:
         for item in prepared:
             user = User(
@@ -1019,6 +1020,21 @@ def bulk_import_students(
                     updated_at=_now(),
                 )
             )
+            db.flush()
+            student = (
+                db.query(Student)
+                .filter(Student.school_id == school_id, Student.user_id == user.id)
+                .one()
+            )
+            items.append(
+                {
+                    "id": student.id,
+                    "user_id": user.id,
+                    "admission_no": student.admission_no,
+                    "name": f"{item['first_name']} {item['last_name']}".strip(),
+                    "class_section_id": student.class_section_id,
+                }
+            )
             created += 1
         _commit(db)
     except AcademicError:
@@ -1031,7 +1047,7 @@ def bulk_import_students(
         raise_mapped_integrity_error(
             exc, error_factory=lambda status, detail: AcademicError(status, detail)
         )
-    return {"created": created}
+    return {"created": created, "items": items}
 
 
 # ---------------------------------------------------------------------------

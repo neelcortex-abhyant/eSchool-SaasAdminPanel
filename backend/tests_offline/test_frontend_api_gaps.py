@@ -55,13 +55,17 @@ def test_timetable_room_column_and_salary_component_model():
 
 
 def test_public_school_lookup_routes_registered():
-    route_paths = {r.path for r in app.routes if isinstance(r, APIRoute)}
+    from tests_offline.route_index import api_route_paths
+
+    route_paths = api_route_paths(app)
     assert "/api/v1/public/schools/by-host" in route_paths
     assert "/api/v1/public/schools/by-code" in route_paths
 
 
 def test_salary_component_routes_registered():
-    route_paths = {r.path for r in app.routes if isinstance(r, APIRoute)}
+    from tests_offline.route_index import api_route_paths
+
+    route_paths = api_route_paths(app)
     assert "/api/v1/school-admin/salary-components" in route_paths
     assert "/api/v1/school-admin/salary-components/{row_id}" in route_paths
 

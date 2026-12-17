@@ -72,26 +72,15 @@ def _parse_date(value: Optional[str]) -> Optional[date]:
 
 
 def _guardian_child(db: Session, guardian: User, child_id: Optional[int]) -> Optional[Student]:
-    if child_id is None:
+    if child_id is None or guardian.school_id is None:
         return None
-    by_student_id = db.scalar(
-        select(Student).where(
-            Student.id == child_id,
-            Student.guardian_id == guardian.id,
-            Student.school_id == guardian.school_id,
-            Student.deleted_at.is_(None),
-        )
-    )
-    if by_student_id is not None:
-        return by_student_id
-    return db.scalar(
-        select(Student).where(
-            Student.user_id == child_id,
-            Student.guardian_id == guardian.id,
-            Student.school_id == guardian.school_id,
-            Student.deleted_at.is_(None),
-        )
-    )
+    from app.models.tables import School
+    from app.services.mobile_portal import resolve_child_for_guardian
+
+    school = db.get(School, guardian.school_id)
+    if school is None or school.deleted_at is not None:
+        return None
+    return resolve_child_for_guardian(db, guardian, school, child_id)
 
 
 def _leave_payload(row: Leave) -> dict:
