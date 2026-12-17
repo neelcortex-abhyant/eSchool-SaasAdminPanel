@@ -2614,6 +2614,30 @@ class TransportAttendanceEvent(Base, TimestampMixin):
     deleted_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
 
 
+class TransportExpense(Base, TimestampMixin):
+    """Driver expense logged from the staff app. Separate from school `expenses`."""
+
+    __tablename__ = "transport_expenses"
+    __table_args__ = (Index("ix_transport_expenses_school_date", "school_id", "expense_date"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    school_id: Mapped[int] = mapped_column(Integer, ForeignKey("schools.id"), nullable=False, index=True)
+    branch_id: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
+    vehicle_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("transport_vehicles.id"), nullable=False, index=True
+    )
+    category_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("expense_categories.id"), nullable=False, index=True
+    )
+    title: Mapped[str] = mapped_column(String(255), nullable=False)
+    ref_no: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    amount: Mapped[float] = mapped_column(Float, nullable=False, default=0)
+    expense_date: Mapped[DateType] = mapped_column(Date, nullable=False)
+    description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_by_user_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, index=True)
+    deleted_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+
+
 class CertificateTemplate(Base, TimestampMixin):
     __tablename__ = "certificate_templates"
 

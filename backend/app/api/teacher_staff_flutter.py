@@ -926,3 +926,170 @@ async def staff_student_fees_receipt(
 ):
     del tenant
     return fail("Student fee receipt PDF is not available for this deployment", code=422)
+
+
+# ---------------------------------------------------------------------------
+# Staff-app routes previously served only by contract stubs
+# ---------------------------------------------------------------------------
+
+
+@router.get("/staff/leave-request")
+async def staff_leave_requests(
+    tenant: Tuple[Session, User, School] = Depends(require_staff_user),
+):
+    db, user, school = tenant
+    from app.services import mobile_staff_gaps as gaps
+
+    return gaps.list_leave_requests(db, school, user)
+
+
+@router.post("/staff/leave-approve")
+async def staff_leave_approve(
+    request: Request,
+    tenant: Tuple[Session, User, School] = Depends(require_staff_user),
+):
+    db, user, school = tenant
+    from app.services import mobile_staff_gaps as gaps
+
+    return gaps.decide_leave(db, school, user, await _body(request))
+
+
+@router.get("/staff-leaves-details")
+async def staff_leaves_details(
+    session_year_id: Optional[int] = Query(default=None),
+    staff_id: Optional[int] = Query(default=None),
+    month: Optional[int] = Query(default=None),
+    tenant: Tuple[Session, User, School] = Depends(require_staff_user),
+):
+    db, user, school = tenant
+    from app.services import mobile_staff_gaps as gaps
+
+    if session_year_id is None or staff_id is None:
+        return fail("Session year and staff are required.", code=102)
+    return gaps.user_leave_details(
+        db,
+        school,
+        user,
+        staff_id=staff_id,
+        session_year_id=session_year_id,
+        month=month,
+    )
+
+
+@router.post("/staff/notification")
+async def staff_send_notification(
+    request: Request,
+    tenant: Tuple[Session, User, School] = Depends(require_staff_user),
+):
+    db, user, school = tenant
+    from app.services import mobile_staff_gaps as gaps
+
+    return gaps.send_staff_notification(db, school, user, await _body(request))
+
+
+@router.post("/staff/notification-delete")
+async def staff_delete_notification(
+    request: Request,
+    tenant: Tuple[Session, User, School] = Depends(require_staff_user),
+):
+    db, user, school = tenant
+    from app.services import mobile_staff_gaps as gaps
+
+    return gaps.delete_staff_notification(db, school, user, await _body(request))
+
+
+@router.post("/users-by-role")
+async def users_by_role(
+    request: Request,
+    tenant: Tuple[Session, User, School] = Depends(require_staff_user),
+):
+    db, _user, school = tenant
+    from app.services import mobile_staff_gaps as gaps
+
+    return gaps.users_by_role(db, school, await _body(request))
+
+
+@router.get("/transport/expense/categories/list")
+async def transport_expense_categories(
+    tenant: Tuple[Session, User, School] = Depends(require_staff_user),
+):
+    db, _user, school = tenant
+    from app.services import mobile_staff_gaps as gaps
+
+    return gaps.list_expense_categories(db, school)
+
+
+@router.post("/create-transportation-expense")
+async def create_transportation_expense(
+    request: Request,
+    tenant: Tuple[Session, User, School] = Depends(require_staff_user),
+):
+    db, user, school = tenant
+    from app.services import mobile_staff_gaps as gaps
+
+    return gaps.create_transport_expense(db, school, user, await _body(request))
+
+
+@router.get("/get-transportation-expense")
+async def get_transportation_expense(
+    tenant: Tuple[Session, User, School] = Depends(require_staff_user),
+):
+    db, _user, school = tenant
+    from app.services import mobile_staff_gaps as gaps
+
+    return gaps.list_transport_expenses(db, school)
+
+
+@router.post("/transportation/trip/location")
+async def transportation_trip_location(
+    request: Request,
+    tenant: Tuple[Session, User, School] = Depends(require_staff_user),
+):
+    db, user, school = tenant
+    from app.services import mobile_staff_gaps as gaps
+
+    return gaps.record_trip_location(db, school, user, await _body(request))
+
+
+@router.post("/transport/attendance/create")
+async def transport_attendance_create(
+    request: Request,
+    tenant: Tuple[Session, User, School] = Depends(require_staff_user),
+):
+    db, user, school = tenant
+    from app.services import mobile_staff_gaps as gaps
+
+    return gaps.create_transport_attendance(db, school, user, await _body(request))
+
+
+@router.post("/staff/student/update")
+async def staff_update_student(
+    request: Request,
+    tenant: Tuple[Session, User, School] = Depends(require_staff_user),
+):
+    db, user, school = tenant
+    from app.services import mobile_staff_gaps as gaps
+
+    return gaps.update_managed_student(db, school, user, await _body(request))
+
+
+@router.post("/staff/teacher/update")
+async def staff_update_teacher(
+    request: Request,
+    tenant: Tuple[Session, User, School] = Depends(require_staff_user),
+):
+    db, user, school = tenant
+    from app.services import mobile_staff_gaps as gaps
+
+    return gaps.update_managed_teacher(db, school, user, await _body(request))
+
+
+@router.post("/staff/staff/update")
+async def staff_update_staff(
+    request: Request,
+    tenant: Tuple[Session, User, School] = Depends(require_staff_user),
+):
+    db, user, school = tenant
+    from app.services import mobile_staff_gaps as gaps
+
+    return gaps.update_managed_staff(db, school, user, await _body(request))

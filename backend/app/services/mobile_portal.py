@@ -337,10 +337,35 @@ def list_gallery(db: Session, school_id: int) -> dict:
     return ok("Data Fetched Successfully", data)
 
 
+def _notification_visible_to_user(row: Notification, user_id: int) -> bool:
+    """School-wide rows stay visible. Targeted staff sends store user_ids."""
+    raw = getattr(row, "audience_json", None)
+    if not raw:
+        return True
+    try:
+        import json
+
+        data = json.loads(raw)
+    except Exception:
+        return True
+    if not isinstance(data, dict):
+        return True
+    user_ids = data.get("user_ids")
+    if not user_ids:
+        return True
+    try:
+        allowed = {int(item) for item in user_ids}
+    except (TypeError, ValueError):
+        return False
+    if int(user_id) in allowed:
+        return True
+    return str(getattr(row, "created_by", "") or "") == str(user_id)
+
+
 def list_notifications(db: Session, school_id: int, user_id: int) -> dict:
-    del user_id  # platform notifications are school-scoped (no per-user column)
-    rows = list(
-        db.scalars(
+    rows = [
+        row
+        for row in db.scalars(
             select(Notification)
             .where(
                 Notification.school_id == school_id,
@@ -350,7 +375,8 @@ def list_notifications(db: Session, school_id: int, user_id: int) -> dict:
             .order_by(Notification.id.desc())
             .limit(100)
         )
-    )
+        if _notification_visible_to_user(row, user_id)
+    ]
     data = [
         {
             "id": r.id,
