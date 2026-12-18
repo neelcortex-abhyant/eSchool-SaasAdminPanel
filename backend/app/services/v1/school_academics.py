@@ -197,6 +197,43 @@ def _assert_unique_school_email(db: Session, school_id: int, email: str) -> None
     )
     if existing is not None:
         raise AcademicError(409, "A user with this email already exists in this school")
+    if email_held_by_archived_user(db, school_id, email):
+        raise AcademicError(409, ARCHIVED_EMAIL_DETAIL)
+
+
+ARCHIVED_EMAIL_DETAIL = (
+    "This email belongs to an archived account in this school. Use a different email."
+)
+
+
+def email_held_by_archived_user(db: Session, school_id: int, email: str) -> bool:
+    """True when a soft-deleted user in this school still holds ``email``.
+
+    ``uq_users_school_email`` is UNIQUE(school_id, email) over every row,
+    soft-deleted ones included, and compares the stored value exactly. Match it
+    exactly here so validation rejects what the database would reject, and
+    nothing more. The archived account is never restored or changed.
+    """
+    return (
+        db.query(User.id)
+        .filter(
+            User.school_id == school_id,
+            User.email == email,
+            User.deleted_at.isnot(None),
+        )
+        .first()
+        is not None
+    )
+
+
+def is_user_email_unique_violation(exc: Exception) -> bool:
+    """IntegrityError raised by ``uq_users_school_email`` (PostgreSQL or SQLite)."""
+    orig = getattr(exc, "orig", None)
+    diag = getattr(orig, "diag", None)
+    if getattr(diag, "constraint_name", None) == "uq_users_school_email":
+        return True
+    text_ = str(orig or "")
+    return "uq_users_school_email" in text_ or "users.school_id, users.email" in text_
 
 
 def summary(

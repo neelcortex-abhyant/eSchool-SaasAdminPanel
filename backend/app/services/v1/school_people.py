@@ -13,6 +13,7 @@ from datetime import date, datetime
 from typing import Any
 
 from sqlalchemy import func, or_, select, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.security import hash_password
@@ -33,6 +34,7 @@ from app.models.tables import (
 )
 from app.services.mobile_auth import revoke_legacy_user_tokens
 from app.services.v1.school_academics import (
+    ARCHIVED_EMAIL_DETAIL,
     AcademicError,
     _assert_unique_school_email,
     _assign_user_role,
@@ -44,7 +46,10 @@ from app.services.v1.school_academics import (
     _page,
     _same_school,
     _user_name,
+    email_held_by_archived_user,
+    is_user_email_unique_violation,
 )
+from app.services.v1.db_integrity import raise_mapped_integrity_error
 
 GUARDIAN_ROLE = "Guardian"
 RELATIONSHIPS = frozenset(
@@ -79,6 +84,22 @@ def _public_student_email(user: User) -> str | None:
 
 def _placeholder_student_email(school_id: int) -> str:
     return f"student.{secrets.token_hex(8)}@{school_id}{_INTERNAL_EMAIL_SUFFIX}"
+
+
+def _raise_user_write_conflict(db: Session, exc: IntegrityError) -> None:
+    """Roll back a failed user insert and map it to a safe API error.
+
+    Only the users email constraint (a concurrent duplicate that passed the
+    pre-checks) becomes the email 409. Every other integrity failure keeps the
+    shared mapping: other unique -> generic 409, anything else -> logged 500.
+    No SQL or constraint text reaches the client.
+    """
+    db.rollback()
+    if is_user_email_unique_violation(exc):
+        raise AcademicError(409, "Email is already used in this school") from None
+    raise_mapped_integrity_error(
+        exc, error_factory=lambda status, detail: AcademicError(status, detail)
+    )
 
 
 def _digits_only(value: str | None) -> str:
@@ -569,6 +590,8 @@ def _assert_parent_contact_unique(
             409,
             f"Email is already used by {_user_name(existing_email)}. Link students on their record instead.",
         )
+    if email_held_by_archived_user(db, school_id, email):
+        raise AcademicError(409, ARCHIVED_EMAIL_DETAIL)
 
     mobile_q = db.query(User).filter(
         User.school_id == school_id,
@@ -881,6 +904,14 @@ def create_student(
         )
         if conflict is not None:
             raise AcademicError(409, "A student email already used in the school")
+        if email_held_by_archived_user(db, school_id, email):
+            raise AcademicError(409, ARCHIVED_EMAIL_DETAIL)
+        guardian_in = body.get("guardian") if isinstance(body.get("guardian"), dict) else {}
+        if (
+            guardian_in.get("parent_id") is None
+            and _normalize_email(guardian_in.get("email"), required=False) == email
+        ):
+            raise AcademicError(409, "Student and guardian cannot use the same email")
         stored_email = email
     else:
         # users.email is NOT NULL + unique(school_id, email). Store a private
@@ -889,45 +920,51 @@ def create_student(
         stored_email = _placeholder_student_email(school_id)
 
     guardian_body = body.get("guardian")
-    parent, relationship = _resolve_guardian_for_create(db, school_id, guardian_body or {})
+    try:
+        parent, relationship = _resolve_guardian_for_create(
+            db, school_id, guardian_body or {}
+        )
 
-    user = User(
-        first_name=first_name,
-        last_name=last_name,
-        email=stored_email,
-        mobile=mobile,
-        gender=gender,
-        dob=dob,
-        current_address=current_address,
-        permanent_address=permanent_address,
-        password=hash_password(secrets.token_urlsafe(18)),
-        status=status,
-        school_id=school_id,
-        created_at=_now(),
-        updated_at=_now(),
-    )
-    db.add(user)
-    db.flush()
+        user = User(
+            first_name=first_name,
+            last_name=last_name,
+            email=stored_email,
+            mobile=mobile,
+            gender=gender,
+            dob=dob,
+            current_address=current_address,
+            permanent_address=permanent_address,
+            password=hash_password(secrets.token_urlsafe(18)),
+            status=status,
+            school_id=school_id,
+            created_at=_now(),
+            updated_at=_now(),
+        )
+        db.add(user)
+        db.flush()
 
-    student = Student(
-        user_id=user.id,
-        class_section_id=class_section_id,
-        admission_no=admission_no,
-        roll_number=roll_number,
-        admission_date=admission_date,
-        school_id=school_id,
-        branch_id=resolved_branch,
-        guardian_id=parent.id,
-        session_year_id=session_year_id,
-        enrollment_status="active" if status == 1 else "inactive",
-        created_at=_now(),
-        updated_at=_now(),
-    )
-    db.add(student)
-    db.flush()
-    _link_guardian_row(
-        db, school_id, student, parent, relationship, make_primary=True
-    )
+        student = Student(
+            user_id=user.id,
+            class_section_id=class_section_id,
+            admission_no=admission_no,
+            roll_number=roll_number,
+            admission_date=admission_date,
+            school_id=school_id,
+            branch_id=resolved_branch,
+            guardian_id=parent.id,
+            session_year_id=session_year_id,
+            enrollment_status="active" if status == 1 else "inactive",
+            created_at=_now(),
+            updated_at=_now(),
+        )
+        db.add(student)
+        db.flush()
+        _link_guardian_row(
+            db, school_id, student, parent, relationship, make_primary=True
+        )
+    except IntegrityError as exc:
+        # A parallel request took the email after the pre-checks above.
+        _raise_user_write_conflict(db, exc)
     _commit(db)
     db.refresh(student)
     db.refresh(user)
@@ -1289,7 +1326,10 @@ def create_parent(db: Session, school_id: int, body: dict) -> dict:
         updated_at=_now(),
     )
     db.add(parent)
-    db.flush()
+    try:
+        db.flush()
+    except IntegrityError as exc:
+        _raise_user_write_conflict(db, exc)
     role = _ensure_school_role(db, school_id, GUARDIAN_ROLE)
     _assign_user_role(db, parent.id, role)
     for student, relationship in normalized_links:
