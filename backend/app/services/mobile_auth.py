@@ -370,8 +370,14 @@ def login_student(
         return fail("Invalid Login Credentials", code=INVALID_LOGIN)
     if user.deleted_at is not None:
         return fail("your_account_has_been_deactivated_please_contact_admin", code=INACTIVATED_USER)
+    if user.status != 1:
+        return fail("Invalid Login Credentials", code=INVALID_LOGIN)
+    # Only a school with a default (current) session year restricts login to
+    # that year's students. A school without one (admin cleared or deleted the
+    # default) does not filter by session, as parent login and the student
+    # portal reads already behave; rejecting there locked every student out.
     session_year = default_session_year(school_db, school.id)
-    if session_year is None or student.session_year_id != session_year.id or user.status != 1:
+    if session_year is not None and student.session_year_id != session_year.id:
         return fail("Invalid Login Credentials", code=INVALID_LOGIN)
     if school.status == 0:
         return fail("Your account has been deactivated", code=INVALID_LOGIN)
