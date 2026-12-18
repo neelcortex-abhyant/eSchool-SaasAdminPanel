@@ -112,6 +112,32 @@ ROLE_FEATURES = {
     "Driver": ["Transport Management"],
 }
 
+# Laravel feature ids, which the Staff app checks as string keys of
+# data.features (e.g. "8" = Attendance Management).
+FEATURE_IDS = {
+    "Student Management": 1,
+    "Academics Management": 2,
+    "Slider Management": 3,
+    "Teacher Management": 4,
+    "Holiday Management": 6,
+    "Timetable Management": 7,
+    "Attendance Management": 8,
+    "Exam Management": 9,
+    "Lesson Management": 10,
+    "Assignment Management": 11,
+    "Announcement Management": 12,
+    "Staff Management": 13,
+    "Expense Management": 14,
+    "Staff Leave Management": 15,
+    "Fees Management": 16,
+    "Gallery Management": 17,
+    "ID Card - Certificate Generation": 18,
+    "Chat Module": 20,
+    "Transport Management": 21,
+    "Staff Attendance Management": 22,
+    "Student Leave Management": 24,
+}
+
 ROLE_PERMISSIONS = {
     "Teacher": [
         "attendance-list",
@@ -644,9 +670,14 @@ async def staff_features_permission(
     # de-dupe preserving order
     features = list(dict.fromkeys(features))
     permissions = list(dict.fromkeys(permissions))
+    # Laravel shape: features is an object {"<feature id>": "<feature name>"},
+    # never a list or null; the Staff app parses it with Map.from().
+    feature_map = {
+        str(FEATURE_IDS[name]): name for name in features if name in FEATURE_IDS
+    }
     return ok(
         "Data Fetched Successfully",
-        {"features": features or None, "permissions": permissions},
+        {"features": feature_map, "permissions": permissions},
     )
 
 
