@@ -1,5 +1,22 @@
 #!/usr/bin/env bash
 set -euo pipefail
+
+# Retention: delete encrypted backups older than N days, and delete their
+# sidecars (<file>.sha256, <file>.cipher.sha256) only together with that backup.
+# Sidecar age is ignored (a sidecar can be newer, e.g. written by a later
+# verify), and a sidecar whose backup is still kept is never removed.
+prune_expired_backups() {
+  local dir=$1 pattern=$2 days=$3 enc
+  while IFS= read -r -d '' enc; do
+    rm -f -- "$enc" "$enc.sha256" "$enc.cipher.sha256"
+    echo "pruned $(basename "$enc")"
+  done < <(find "$dir" -maxdepth 1 -type f -name "$pattern" -mtime +"$days" -print0)
+}
+
+# Sourced (e.g. by tests): define functions only.
+if [[ "${BASH_SOURCE[0]}" != "$0" ]]; then
+  return 0
+fi
 TS=$(date -u +%Y%m%dT%H%M%SZ)
 ROOT=/var/lib/instituteera/backups
 NEON_DIR=$ROOT/neon
@@ -79,10 +96,8 @@ rm -f "$FILES_TAR"
 mv "$FILES_TAR.sha256" "$FILES_ENC.sha256"
 echo "files backup encrypted OK"
 
-find "$NEON_DIR" -type f -name 'neon_*.dump.enc' -mtime +"$RETENTION_DAYS" -delete || true
-find "$NEON_DIR" -type f -name 'neon_*.dump.enc.sha256' -mtime +"$RETENTION_DAYS" -delete || true
-find "$FILES_DIR" -type f -name 'files_*.tar.gz.enc' -mtime +"$RETENTION_DAYS" -delete || true
-find "$FILES_DIR" -type f -name 'files_*.tar.gz.enc.sha256' -mtime +"$RETENTION_DAYS" -delete || true
+prune_expired_backups "$NEON_DIR" 'neon_*.dump.enc' "$RETENTION_DAYS" || echo "WARN: neon prune failed"
+prune_expired_backups "$FILES_DIR" 'files_*.tar.gz.enc' "$RETENTION_DAYS" || echo "WARN: files prune failed"
 
 if [ -f /opt/instituteera/compose/backup-offsite.env ]; then
   # shellcheck disable=SC1091
