@@ -17,11 +17,15 @@ from app.api.deps import (
     require_tenant_user,
     tenant_student,
 )
+from sqlalchemy import or_, select
+
 from app.core.responses import INACTIVE_CHILD, fail, ok
-from app.models.tables import School, User
+from app.models.tables import School, Staff, TransportVehicle, User
 from app.services import mobile_flutter_compat as flutter
 from app.services import mobile_portal as portal
 from app.services.mobile_auth import (
+    NON_STAFF_ROLES,
+    is_staff,
     normalize_school_code,
     student_user_resource,
     user_roles,
@@ -30,6 +34,40 @@ from app.services.mobile_auth import (
 from app.services.v1.school_academics import AcademicError
 
 router = APIRouter(tags=["mobile-portal"])
+
+
+def _is_staff_only(db: Session, user: User) -> bool:
+    """Staff-app account (teacher, admin, driver, staff) with no student/parent role."""
+    roles = user_roles(db, user.id)
+    return is_staff(roles) and not roles.intersection(NON_STAFF_ROLES)
+
+
+def _staff_not_allowed() -> dict:
+    """A staff token on a student/parent-only route.
+
+    The caller is authenticated, so this is 403 rather than 401: the staff app
+    treats any code-401 reply as an expired session and signs the user out.
+    """
+    return fail("Unauthorized Access", code=403)
+
+
+def _staff_vehicle_assignment(db: Session, school: School, user: User) -> dict:
+    """Staff-app shape: data is "assigned" or "false" (Laravel string status)."""
+    staff_id = db.scalar(
+        select(Staff.id).where(Staff.user_id == user.id, Staff.school_id == school.id)
+    )
+    assigned = staff_id is not None and db.scalar(
+        select(TransportVehicle.id).where(
+            TransportVehicle.school_id == school.id,
+            TransportVehicle.deleted_at.is_(None),
+            TransportVehicle.status == 1,
+            or_(
+                TransportVehicle.driver_staff_id == staff_id,
+                TransportVehicle.helper_staff_id == staff_id,
+            ),
+        ).limit(1)
+    ) is not None
+    return ok("Data Fetched Successfully", "assigned" if assigned else "false")
 
 
 def _child_or_fail(db, user, school, child_id: int | None):
@@ -855,6 +893,8 @@ async def chat_users(
             cid = int(child_id)
         except (TypeError, ValueError):
             cid = None
+    if _is_staff_only(db, user):
+        return _staff_not_allowed()
     return flutter.chat_users(db, school, user, role=role, child_id=cid, page=page or 1)
 
 
@@ -864,6 +904,8 @@ async def chat_history(
     tenant: Tuple[Session, User, School] = Depends(require_tenant_user),
 ):
     db, user, school = tenant
+    if _is_staff_only(db, user):
+        return _staff_not_allowed()
     return flutter.chat_history(db, school, user, page=page or 1)
 
 
@@ -971,6 +1013,8 @@ async def transport_dashboard(
     tenant: Tuple[Session, User, School] = Depends(require_tenant_user),
 ):
     db, user, school = tenant
+    if _is_staff_only(db, user):
+        return _staff_not_allowed()
     return flutter.transport_dashboard(db, school, user, child_id)
 
 
@@ -981,6 +1025,8 @@ async def transport_plans_current(
     tenant: Tuple[Session, User, School] = Depends(require_tenant_user),
 ):
     db, user, school = tenant
+    if _is_staff_only(db, user):
+        return _staff_not_allowed()
     return flutter.transport_dashboard(db, school, user, child_id)
 
 
@@ -1000,6 +1046,8 @@ async def transportation_live_route(
     tenant: Tuple[Session, User, School] = Depends(require_tenant_user),
 ):
     db, user, school = tenant
+    if _is_staff_only(db, user):
+        return _staff_not_allowed()
     return flutter.transport_live_route(db, school, user, child_id)
 
 
@@ -1049,6 +1097,9 @@ async def vehicle_assignment_status(
     tenant: Tuple[Session, User, School] = Depends(require_tenant_user),
 ):
     db, user, school = tenant
+    # The staff app calls this on its home screen for every teacher/staff/driver.
+    if _is_staff_only(db, user):
+        return _staff_vehicle_assignment(db, school, user)
     return flutter.transport_dashboard(db, school, user, child_id)
 
 
