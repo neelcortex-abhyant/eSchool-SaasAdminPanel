@@ -2734,10 +2734,13 @@ def create_vehicle(
     from app.services.v1 import school_erp_transport as erp_transport
     from app.services.v1.school_branches import BranchError, resolve_required_branch_id
 
-    name = str(body.get("name") or "").strip()
     reg = str(body.get("registration_no") or "").strip()
-    if not name or not reg:
-        raise AcademicError(422, "name and registration_no are required")
+    if not reg:
+        raise AcademicError(422, "registration_no is required")
+    # The name is optional on the admin form: it defaults to the registration number.
+    name = str(body.get("name") or "").strip() or reg
+    capacity = _vehicle_capacity(body.get("capacity"))
+    _assert_registration_free(db, school_id, reg)
     try:
         resolved_branch = resolve_required_branch_id(db, school_id, branch_id)
     except BranchError as exc:
@@ -2747,7 +2750,7 @@ def create_vehicle(
         branch_id=resolved_branch,
         name=name,
         registration_no=reg,
-        capacity=int(body["capacity"]) if body.get("capacity") is not None else None,
+        capacity=capacity,
         status=int(body.get("status", 1)),
         created_at=_now(),
         updated_at=_now(),
@@ -2763,18 +2766,51 @@ def update_vehicle(db: Session, school_id: int, row_id: int, body: dict) -> dict
     from app.services.v1 import school_erp_transport as erp_transport
 
     row = _owned(db, TransportVehicle, row_id, school_id)
-    if "name" in body:
-        row.name = str(body["name"] or "").strip()
     if "registration_no" in body:
-        row.registration_no = str(body["registration_no"] or "").strip()
+        reg = str(body["registration_no"] or "").strip()
+        if not reg:
+            raise AcademicError(422, "registration_no is required")
+        _assert_registration_free(db, school_id, reg, exclude_id=row.id)
+        row.registration_no = reg
+    if "name" in body:
+        row.name = str(body["name"] or "").strip() or row.registration_no
     if "capacity" in body:
-        row.capacity = int(body["capacity"]) if body["capacity"] is not None else None
+        row.capacity = _vehicle_capacity(body["capacity"])
     if "status" in body:
         row.status = int(body["status"])
     erp_transport.update_vehicle_staff_fields(db, school_id, row, body)
     row.updated_at = _now()
     _commit(db)
     return erp_transport._vehicle_item(row)
+
+
+def _vehicle_capacity(value: object) -> int | None:
+    if value is None or value == "":
+        return None
+    try:
+        seats = int(value)
+    except (TypeError, ValueError):
+        raise AcademicError(422, "capacity must be a whole number of seats") from None
+    if seats < 1:
+        raise AcademicError(422, "capacity must be at least 1 seat")
+    return seats
+
+
+def _registration_key(value: str) -> str:
+    """KA 01 AB 1234, ka01ab-1234 and KA-01-AB-1234 are the same registration."""
+    return "".join(ch for ch in value.upper() if ch.isalnum())
+
+
+def _assert_registration_free(db: Session, school_id: int, reg: str, exclude_id: int | None = None) -> None:
+    key = _registration_key(reg)
+    q = db.query(TransportVehicle.id, TransportVehicle.registration_no).filter(
+        TransportVehicle.school_id == school_id,
+        TransportVehicle.deleted_at.is_(None),
+    )
+    if exclude_id is not None:
+        q = q.filter(TransportVehicle.id != exclude_id)
+    if any(_registration_key(other or "") == key for _id, other in q.all()):
+        raise AcademicError(409, "Another vehicle already has this registration number")
 
 
 def soft_delete_vehicle(db: Session, school_id: int, row_id: int) -> dict:
@@ -2910,7 +2946,20 @@ def create_transport_stop(
 
 
 def soft_delete_transport_stop(db: Session, school_id: int, row_id: int) -> dict:
-    return _soft_delete(db, _owned(db, TransportStop, row_id, school_id))
+    row = _owned(db, TransportStop, row_id, school_id)
+    riders = (
+        db.query(func.count(StudentTransportAssignment.id))
+        .filter(
+            StudentTransportAssignment.school_id == school_id,
+            StudentTransportAssignment.stop_id == row.id,
+            StudentTransportAssignment.deleted_at.is_(None),
+        )
+        .scalar()
+        or 0
+    )
+    if riders:
+        raise AcademicError(409, "Students board at this stop. Move them to another stop first.")
+    return _soft_delete(db, row)
 
 
 def update_transport_stop(db: Session, school_id: int, row_id: int, body: dict) -> dict:
@@ -2946,7 +2995,20 @@ def create_student_transport_assignment(db: Session, school_id: int, body: dict)
     if not student_id or not route_id:
         raise AcademicError(422, "student_id and route_id are required")
     _owned(db, Student, student_id, school_id)
-    _owned(db, TransportRoute, route_id, school_id)
+    route = _owned(db, TransportRoute, route_id, school_id)
+    if int(getattr(route, "status", 1) or 0) == 0:
+        raise AcademicError(422, "This route is inactive")
+    existing = (
+        db.query(StudentTransportAssignment.id)
+        .filter(
+            StudentTransportAssignment.school_id == school_id,
+            StudentTransportAssignment.student_id == student_id,
+            StudentTransportAssignment.deleted_at.is_(None),
+        )
+        .first()
+    )
+    if existing is not None:
+        raise AcademicError(409, "This student already has transport. Change or remove their current assignment instead.")
     erp_transport.assert_route_vehicle_capacity(db, school_id, route_id)
     stop_id = body.get("stop_id")
     if stop_id is not None:
@@ -3153,31 +3215,72 @@ def revoke_certificate(db: Session, school_id: int, row_id: int) -> dict:
     return _certificate_item(row)
 
 
+def _student_placement(db: Session, student: Student | None) -> dict[str, str]:
+    """Class, section, session and guardian names for a student (empty strings when unknown)."""
+    from app.models.tables import SchoolClass, Section
+
+    out = {"class": "", "section": "", "session": "", "guardian": ""}
+    if student is None:
+        return out
+    cs = db.get(ClassSection, student.class_section_id) if student.class_section_id else None
+    if cs is not None:
+        klass = db.get(SchoolClass, cs.class_id)
+        section = db.get(Section, cs.section_id)
+        out["class"] = str(getattr(klass, "name", "") or "")
+        out["section"] = str(getattr(section, "name", "") or "")
+    session = db.get(SessionYear, student.session_year_id) if student.session_year_id else None
+    out["session"] = str(getattr(session, "name", "") or "")
+    guardian = db.get(User, student.guardian_id) if getattr(student, "guardian_id", None) else None
+    out["guardian"] = _user_name(guardian) if guardian else ""
+    return out
+
+
 def _certificate_placeholder_map(db: Session, school_id: int, row: CertificateIssue) -> dict[str, str]:
-    """Build {placeholder: value} for certificate body_text substitution."""
+    """Build {placeholder: value} for certificate body_text substitution.
+
+    Covers every placeholder the admin screens document ({name}, {admission_no}, {class},
+    {section}, {roll_number}, {guardian}, {session}, {designation}, {employee_id},
+    {department}, {certificate_no}, {date}) from the database, so the PDF never shows a raw
+    token even when the certificate was issued without the screen's `data` snapshot. Values in
+    that snapshot are applied last: they are what the admin saw in the preview when issuing.
+    """
     school = db.get(School, school_id)
+    issued = row.issued_at.strftime("%Y-%m-%d") if row.issued_at else _now().strftime("%Y-%m-%d")
     values: dict[str, str] = {
         "school_name": (school.name if school else "") or "",
         "school_address": (school.address if school else "") or "",
         "certificate_no": row.certificate_no or "",
-        "issued_at": row.issued_at.strftime("%Y-%m-%d") if row.issued_at else "",
+        "issued_at": issued,
+        "date": issued,
         "status": str(getattr(row, "status", "issued") or "issued"),
+        "name": "",
+        "student_name": "",
+        "staff_name": "",
+        "first_name": "",
+        "last_name": "",
+        "admission_no": "",
+        "roll_number": "",
+        "class": "",
+        "section": "",
+        "session": "",
+        "guardian": "",
+        "employee_id": "",
+        "department": "",
+        "designation": "",
     }
     if row.student_id:
         student = db.get(Student, row.student_id)
         user = db.get(User, student.user_id) if student else None
-        first = (getattr(user, "first_name", None) or "") if user else ""
-        last = (getattr(user, "last_name", None) or "") if user else ""
         full = _user_name(user) if user else str(row.student_id)
         values.update(
             {
+                "name": full,
                 "student_name": full,
-                "first_name": first,
-                "last_name": last,
+                "first_name": (getattr(user, "first_name", None) or "") if user else "",
+                "last_name": (getattr(user, "last_name", None) or "") if user else "",
                 "admission_no": str(getattr(student, "admission_no", "") or ""),
                 "roll_number": str(getattr(student, "roll_number", "") or ""),
-                "staff_name": "",
-                "employee_id": "",
+                **_student_placement(db, student),
             }
         )
     elif row.staff_id:
@@ -3186,15 +3289,13 @@ def _certificate_placeholder_map(db: Session, school_id: int, row: CertificateIs
         full = _user_name(user) if user else str(row.staff_id)
         values.update(
             {
+                "name": full,
                 "staff_name": full,
                 "employee_id": str(getattr(staff, "employee_id", "") or ""),
                 "department": str(getattr(staff, "department", "") or ""),
                 "designation": str(getattr(staff, "designation", "") or ""),
-                "student_name": "",
                 "first_name": (getattr(user, "first_name", None) or "") if user else "",
                 "last_name": (getattr(user, "last_name", None) or "") if user else "",
-                "admission_no": "",
-                "roll_number": "",
             }
         )
     raw = getattr(row, "data_json", None)
@@ -3205,9 +3306,11 @@ def _certificate_placeholder_map(db: Session, school_id: int, row: CertificateIs
             extra = None
         if isinstance(extra, dict):
             for key, val in extra.items():
-                if val is None:
+                if val is None or str(val).strip() == "":
                     continue
                 values[str(key)] = str(val)
+    # The number is the server's, whatever the snapshot said before it was assigned.
+    values["certificate_no"] = row.certificate_no or ""
     return values
 
 
@@ -3228,39 +3331,87 @@ def _fill_certificate_body(template_text: str | None, values: dict[str, str]) ->
     return text
 
 
+def _pdf_text(value: object) -> str:
+    """fpdf's core fonts are latin-1 only: swap common typography, then replace the rest."""
+    text = str(value or "")
+    for src, dst in (("\u2018", "'"), ("\u2019", "'"), ("\u201c", '"'), ("\u201d", '"'), ("\u2013", "-"), ("\u2014", "-"), ("\u2026", "..."), ("\u20b9", "Rs. ")):
+        text = text.replace(src, dst)
+    return text.encode("latin-1", "replace").decode("latin-1")
+
+
 def render_certificate_pdf(db: Session, school_id: int, row_id: int) -> bytes:
+    """One-page certificate laid out like the admin preview.
+
+    Every line is written with new_x=LMARGIN: fpdf2's multi_cell otherwise leaves the cursor at
+    the right margin, so the next full-width cell has no room and the whole download fails with
+    "Not enough horizontal space to render a single character".
+    """
     from fpdf import FPDF
 
     row = _owned(db, CertificateIssue, row_id, school_id)
-    template = _owned(db, CertificateTemplate, row.template_id, school_id)
-    placeholders = _certificate_placeholder_map(db, school_id, row)
-    subject_line = ""
-    if row.student_id:
-        subject_line = f"Student: {placeholders.get('student_name') or row.student_id}"
-    elif row.staff_id:
-        subject_line = f"Staff: {placeholders.get('staff_name') or row.staff_id}"
-    body = _fill_certificate_body(template.body_text, placeholders)
-    school_name = placeholders.get("school_name") or "Certificate"
-    pdf = FPDF()
+    template = db.get(CertificateTemplate, row.template_id)
+    if template is None or template.school_id != school_id:
+        raise AcademicError(404, "Certificate template not found")
+    values = _certificate_placeholder_map(db, school_id, row)
+    body = _fill_certificate_body(template.body_text, values)
+    revoked = str(getattr(row, "status", "") or "") == "revoked"
+
+    pdf = FPDF(orientation="L", unit="mm", format="A4")
+    pdf.set_auto_page_break(auto=True, margin=18)
+    pdf.set_margins(22, 20, 22)
     pdf.add_page()
-    pdf.set_font("Helvetica", "B", 16)
-    pdf.cell(0, 10, school_name[:80], ln=True, align="C")
-    pdf.set_font("Helvetica", size=12)
-    pdf.ln(4)
-    pdf.multi_cell(0, 8, f"Template: {template.name}")
-    pdf.multi_cell(0, 8, f"Certificate No: {row.certificate_no}")
-    pdf.multi_cell(0, 8, subject_line)
-    pdf.multi_cell(0, 8, f"Status: {getattr(row, 'status', 'issued')}")
-    if body:
-        pdf.ln(4)
-        # fpdf latin-1: strip unsupported glyphs rather than crashing.
-        safe = body.encode("latin-1", "replace").decode("latin-1")
-        pdf.multi_cell(0, 8, safe[:4000])
+    width, height = pdf.w, pdf.h
+    # Double frame.
+    pdf.set_draw_color(40, 70, 60)
+    pdf.set_line_width(1.2)
+    pdf.rect(8, 8, width - 16, height - 16)
+    pdf.set_line_width(0.3)
+    pdf.rect(11, 11, width - 22, height - 22)
+
+    line = {"new_x": "LMARGIN", "new_y": "NEXT"}
+    pdf.set_y(22)
+    pdf.set_font("Helvetica", "B", 20)
+    pdf.multi_cell(0, 10, _pdf_text(values.get("school_name") or "School")[:120], align="C", **line)
+    if values.get("school_address"):
+        pdf.set_font("Helvetica", size=10)
+        pdf.multi_cell(0, 5, _pdf_text(values["school_address"])[:200], align="C", **line)
+    pdf.ln(6)
+    pdf.set_font("Helvetica", "B", 24)
+    pdf.multi_cell(0, 12, _pdf_text(template.name)[:120], align="C", **line)
+    pdf.set_font("Helvetica", size=10)
+    pdf.set_text_color(90, 90, 90)
+    pdf.multi_cell(0, 6, _pdf_text(f"Certificate no. {row.certificate_no}"), align="C", **line)
+    pdf.set_text_color(0, 0, 0)
+    if revoked:
+        pdf.set_font("Helvetica", "B", 12)
+        pdf.set_text_color(170, 30, 30)
+        pdf.multi_cell(0, 7, "REVOKED - this certificate is no longer valid", align="C", **line)
+        pdf.set_text_color(0, 0, 0)
+    pdf.ln(8)
+    pdf.set_font("Helvetica", size=13)
+    pdf.multi_cell(0, 8, _pdf_text(body or "This template has no text.")[:4000], align="C", **line)
+
+    # Date and signature line near the foot of the page (or under the text if it is long).
+    foot_y = max(pdf.get_y() + 14, height - 52)
+    if foot_y > height - 30:
+        pdf.add_page()
+        foot_y = 40
+    pdf.set_y(foot_y)
+    pdf.set_font("Helvetica", size=11)
+    col = (width - 44) / 2
+    pdf.cell(col, 6, _pdf_text(f"Date: {values.get('date') or ''}"), align="L")
+    pdf.cell(col, 6, "", align="R", **line)
+    sign_x = width - 22 - 60
+    pdf.line(sign_x, foot_y + 16, width - 22, foot_y + 16)
+    pdf.set_xy(sign_x, foot_y + 17)
+    pdf.cell(60, 5, "Principal / Authorised signatory", align="C", **line)
+
     token = getattr(row, "verification_token", None)
     if token:
-        pdf.ln(4)
-        pdf.set_font("Helvetica", size=9)
-        pdf.multi_cell(0, 6, f"Verify: {_certificate_verify_path(token)}")
+        pdf.set_y(height - 24)
+        pdf.set_font("Helvetica", size=8)
+        pdf.set_text_color(90, 90, 90)
+        pdf.multi_cell(0, 4, _pdf_text(f"Verify this certificate: {_certificate_verify_path(token)}"), align="C", **line)
     return bytes(pdf.output())
 
 

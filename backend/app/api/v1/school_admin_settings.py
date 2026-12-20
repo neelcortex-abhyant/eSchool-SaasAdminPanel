@@ -21,6 +21,8 @@ router = APIRouter(prefix="", tags=["v1-school-admin-settings"])
 public_router = APIRouter(prefix="/public", tags=["v1-public-contact"])
 
 require_settings = require_school_permission(rbac.PERM_SETTINGS)
+# Entering a person's extra-field values is part of editing that person, not school settings.
+require_school_records = require_school_permission(rbac.PERM_SCHOOL)
 
 
 def _school_id(auth: AuthContext) -> int:
@@ -596,6 +598,34 @@ def delete_user_form_field(
     db: Annotated[Session, Depends(central_db)],
 ):
     return _run(lambda: cms.soft_delete_form_field(db, _school_id(auth), field_id))
+
+
+class FormFieldValuesBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    values: dict[str, Any]
+
+
+@router.get("/user-form-field-values/{entity_type}/{entity_id}", responses=settings_out.json_response(settings_out.UserFormFieldValuesOut))
+def get_user_form_field_values(
+    entity_type: str,
+    entity_id: int,
+    auth: Annotated[AuthContext, Depends(require_school_records)],
+    db: Annotated[Session, Depends(central_db)],
+):
+    """The school's extra fields for one student, staff member or parent, with saved values."""
+    return _run(lambda: cms.get_form_field_values(db, _school_id(auth), entity_type, entity_id))
+
+
+@router.put("/user-form-field-values/{entity_type}/{entity_id}", responses=settings_out.json_response(settings_out.UserFormFieldValuesOut))
+def put_user_form_field_values(
+    entity_type: str,
+    entity_id: int,
+    body: FormFieldValuesBody,
+    auth: Annotated[AuthContext, Depends(require_school_records)],
+    db: Annotated[Session, Depends(central_db)],
+):
+    return _run(lambda: cms.put_form_field_values(db, _school_id(auth), entity_type, entity_id, body.values))
 
 
 # ---- Phase F ----

@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useMemo, useState } from "react";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { DataTable, Pagination, type Column } from "@/components/ui/DataTable";
@@ -105,11 +106,9 @@ function AssignmentsBody({ editing, setEditing }: { editing: TransportAssignment
           emptyText={list.error ? "Transport assignments couldn't be loaded." : search || routeId ? "No students match these filters." : "No students use school transport yet."}
           actions={(row) => (
             <>
-              {isOpsLive("transport") ? null : (
-                <button className="link-btn" type="button" onClick={() => setEditing(row)}>
-                  Change
-                </button>
-              )}
+              <button className="link-btn" type="button" onClick={() => setEditing(row)}>
+                Change
+              </button>
               <button className="link-btn danger" type="button" onClick={() => setRemoving(row)}>
                 Remove
               </button>
@@ -213,7 +212,9 @@ function AssignmentForm({ routes, assignment, onClose, onSaved }: { routes: Rout
         value={routeId}
         onChange={(value) => {
           setRouteId(value);
-          setStopId("");
+          const next = routes.find((row) => String(row.id) === value);
+          // Keep the stop only if the new route has it too.
+          if (!next?.stops.some((stop) => String(stop.id) === stopId)) setStopId("");
         }}
         options={activeRoutes.map((row) => {
           const left = seatsLeft(row.capacity, row.assigned_students);
@@ -233,6 +234,14 @@ function AssignmentForm({ routes, assignment, onClose, onSaved }: { routes: Rout
         options={(route?.stops ?? []).map((stop) => ({ value: String(stop.id), label: `${stop.stop_order}. ${stop.name}${stop.pickup_time ? ` · pickup ${stop.pickup_time}` : ""}${stop.drop_time ? ` · drop ${stop.drop_time}` : ""}` }))}
         error={errors.fieldErrors.stop_id}
       />
+      {route && route.stops.length === 0 ? (
+        <div className="alert alert-info field-span" role="status">
+          {route.name} has no stops yet. Students board at a stop, so add the stops first.{" "}
+          <Link className="teach-strong-link" href={`/school/transport/routes/${route.id}`}>
+            Add stops to {route.name}
+          </Link>
+        </div>
+      ) : null}
       {isOpsLive("transport") ? null : (
         <>
           <SelectField id="ta-direction" label="Uses" required value={direction} onChange={(value) => setDirection(value as TransportDirection)} options={(Object.keys(DIRECTION_LABEL) as TransportDirection[]).map((value) => ({ value, label: DIRECTION_LABEL[value] }))} />
