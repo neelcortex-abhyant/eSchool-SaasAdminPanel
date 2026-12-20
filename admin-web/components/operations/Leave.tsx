@@ -46,7 +46,7 @@ export function filterLeaves(rows: LeaveRequest[], filter: { status: string; use
       (!filter.type || (row.leave_type ?? "") === filter.type) &&
       (!filter.from || row.to_date >= filter.from) &&
       (!filter.to || row.from_date <= filter.to) &&
-      (!needle || `${row.person_name} ${row.reason}`.toLowerCase().includes(needle)),
+      (!needle || `${row.person_name} ${row.employee_id ?? ""} ${row.reason}`.toLowerCase().includes(needle)),
   );
 }
 
@@ -91,11 +91,32 @@ function LeaveBody({ adding, setAdding }: { adding: boolean; setAdding: (value: 
   };
 
   const columns: Column<LeaveRequest>[] = [
-    { key: "person", label: "Employee", render: (row) => <button className="link-btn" type="button" onClick={() => setHistory(row.user_id)}><strong>{row.person_name}</strong></button> },
+    {
+      key: "person",
+      label: "Employee",
+      render: (row) => (
+        <div>
+          <button className="link-btn" type="button" onClick={() => setHistory(row.user_id)}><strong>{row.person_name}</strong></button>
+          <div className="muted">
+            {[row.kind === "teacher" ? "Teacher" : row.kind === "staff" ? "Staff" : "", row.employee_id ? `Emp ${row.employee_id}` : ""].filter(Boolean).join(" · ")}
+          </div>
+          {row.designation || row.department ? <div className="muted">{[row.designation, row.department].filter(Boolean).join(", ")}</div> : null}
+        </div>
+      ),
+    },
     { key: "type", label: "Leave type", render: (row) => row.leave_type ?? <span className="muted">Not set</span> },
-    { key: "dates", label: "Dates", render: (row) => <div>{row.from_date}{row.to_date !== row.from_date ? ` → ${row.to_date}` : ""}<div className="muted">{row.days} day{row.days === 1 ? "" : "s"}</div></div> },
-    { key: "reason", label: "Reason", render: (row) => row.reason },
-    { key: "status", label: "Status", render: (row) => statusChip(row.status) },
+    { key: "dates", label: "Dates", render: (row) => <div>{row.from_date}{row.to_date !== row.from_date ? ` → ${row.to_date}` : ""}<div className="muted">{row.days} day{row.days === 1 ? "" : "s"}{row.applied_on ? ` · applied ${row.applied_on}` : ""}</div></div> },
+    { key: "reason", label: "Reason", render: (row) => <span className="leave-reason">{row.reason}</span> },
+    {
+      key: "status",
+      label: "Status",
+      render: (row) => (
+        <div>
+          {statusChip(row.status)}
+          {row.status !== 0 && (row.decided_by || row.decided_at) ? <div className="muted">{[row.decided_by ? `by ${row.decided_by}` : "", row.decided_at ?? ""].filter(Boolean).join(" · ")}</div> : null}
+        </div>
+      ),
+    },
   ];
 
   return (
@@ -118,7 +139,7 @@ function LeaveBody({ adding, setAdding }: { adding: boolean; setAdding: (value: 
         </select>
         <label className="ops-filter-label">From <input type="date" value={filter.from} onChange={(event) => set({ from: event.target.value })} /></label>
         <label className="ops-filter-label">To <input type="date" value={filter.to} onChange={(event) => set({ to: event.target.value })} /></label>
-        <input type="search" aria-label="Search leave" placeholder="Name or reason" value={filter.q} onChange={(event) => set({ q: event.target.value })} />
+        <input type="search" aria-label="Search leave" placeholder="Name, employee ID or reason" value={filter.q} onChange={(event) => set({ q: event.target.value })} />
       </div>
       <div className="teach-stats">
         <Stat label="Waiting for a decision" value={staffLeaves.filter((row) => row.status === 0).length} tone="amber" />

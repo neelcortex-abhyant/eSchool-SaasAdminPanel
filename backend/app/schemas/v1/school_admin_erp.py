@@ -176,7 +176,7 @@ class FeePaymentCancelBody(_ErpBase):
 
 
 class VehicleCreateBody(_ErpBase):
-    name: str = Field(..., min_length=1)
+    name: str | None = Field(default=None, description="Defaults to the registration number when empty")
     registration_no: str = Field(..., min_length=1)
     capacity: int | None = Field(default=None, ge=1)
     status: int = 1

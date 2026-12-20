@@ -44,3 +44,33 @@ export const CARD_PLACEHOLDERS: Record<CardKind, string[]> = {
   student: ["{name}", "{class}", "{roll_number}", "{admission_no}", "{guardian}", "{session}"],
   staff: ["{name}", "{designation}", "{employee_id}", "{department}"],
 };
+
+/** Details each card already prints from the person's record (so custom text needn't repeat them). */
+export const AUTO_PRINTED: Record<CardKind, string[]> = {
+  student: ["{name}", "{class}", "{roll_number}", "{admission_no}", "{guardian}", "{session}"],
+  staff: ["{name}", "{designation}", "{employee_id}", "{department}"],
+};
+
+/**
+ * Advice for the ID card editor about custom text that will print oddly: a placeholder that
+ * repeats a detail the card already shows, fixed text that looks like one person's details
+ * (it prints the same on every card), or a bare number on the back with no label.
+ */
+export function idCardTextWarnings(kind: CardKind, side: "front" | "back", text: string): string[] {
+  const value = text.trim();
+  if (!value) return [];
+  const warnings: string[] = [];
+  const used = value.match(/\{[a-z_]+\}/g) ?? [];
+  const repeated = [...new Set(used.filter((token) => AUTO_PRINTED[kind].includes(token)))];
+  if (side === "front" && repeated.length) {
+    warnings.push(`${repeated.join(", ")} ${repeated.length === 1 ? "is" : "are"} already printed on the front, so ${repeated.length === 1 ? "it" : "they"} will show twice.`);
+  }
+  const fixed = value.replace(/\{[a-z_]+\}/g, "");
+  if (!used.length && (/\b(class|roll|adm(ission)?|section|std)\b/i.test(fixed) || /^[A-Z][A-Z.]+(\s+[A-Z][A-Z.]+)+$/.test(fixed.trim()))) {
+    warnings.push("This looks like one person's details, but it prints the same on every card. Use the placeholders below for each person's own details.");
+  }
+  if (side === "back" && /^[\d\s+()-]{4,}$/.test(value)) {
+    warnings.push(`Add a label so people know what this number is, e.g. "Emergency: ${value}".`);
+  }
+  return warnings;
+}

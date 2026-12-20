@@ -89,6 +89,13 @@ export type LeaveRequest = {
   to_date: string;
   days: number;
   status: LeaveStatus;
+  /** Employee ID, designation and department, for the admin's review. */
+  employee_id?: string | null;
+  designation?: string | null;
+  department?: string | null;
+  applied_on?: string | null;
+  decided_by?: string | null;
+  decided_at?: string | null;
 };
 
 // ---------- Payroll ----------

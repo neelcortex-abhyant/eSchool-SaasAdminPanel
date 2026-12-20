@@ -1840,6 +1840,58 @@ def _resolve_leave_type_id(db: Session, school_id: int, body: dict) -> int | Non
     return lt.id
 
 
+def _leave_applicant(db: Session, school_id: int, user_id: int) -> dict:
+    """Who applied, for the admin review: name, category and the ids admins look people up by."""
+    user = db.get(User, user_id) if user_id else None
+    out: dict = {
+        "applicant_name": _user_name(user) if user and getattr(user, "school_id", school_id) in (school_id, None) else "",
+        "applicant_type": None,
+        "admission_no": None,
+        "roll_number": None,
+        "class_name": None,
+        "section_name": None,
+        "employee_id": None,
+        "designation": None,
+        "department": None,
+    }
+    student = (
+        db.query(Student)
+        .filter(Student.school_id == school_id, Student.user_id == user_id, Student.deleted_at.is_(None))
+        .first()
+        if user_id
+        else None
+    )
+    if student is not None:
+        out["applicant_type"] = "student"
+        out["admission_no"] = student.admission_no
+        out["roll_number"] = student.roll_number
+        cs = db.get(ClassSection, student.class_section_id) if student.class_section_id else None
+        if cs is not None and cs.school_id == school_id:
+            klass = db.get(SchoolClass, cs.class_id)
+            section = db.get(Section, cs.section_id)
+            out["class_name"] = getattr(klass, "name", None)
+            out["section_name"] = getattr(section, "name", None)
+        return out
+    staff = (
+        db.query(Staff).filter(Staff.school_id == school_id, Staff.user_id == user_id).first()
+        if user_id
+        else None
+    )
+    if staff is not None:
+        role_names = {
+            str(name or "").strip().lower()
+            for (name,) in db.query(Role.name)
+            .join(ModelHasRole, ModelHasRole.role_id == Role.id)
+            .filter(ModelHasRole.model_id == user_id)
+            .all()
+        }
+        out["applicant_type"] = "teacher" if "teacher" in role_names else "staff"
+        out["employee_id"] = staff.employee_id
+        out["designation"] = staff.designation
+        out["department"] = staff.department
+    return out
+
+
 def _leave_dict(db: Session, school_id: int, row: Leave) -> dict:
     leave_type = None
     leave_type_code = None
@@ -1864,7 +1916,17 @@ def _leave_dict(db: Session, school_id: int, row: Leave) -> dict:
         "decided_by_user_id": getattr(row, "decided_by_user_id", None),
         "decided_by_v1": getattr(row, "decided_by_v1", None),
         "decided_at": row.decided_at.isoformat() if getattr(row, "decided_at", None) else None,
+        "decided_by_name": _decider_name(db, getattr(row, "decided_by_user_id", None)),
+        "days": (row.to_date - row.from_date).days + 1,
+        "created_at": row.created_at.isoformat() if getattr(row, "created_at", None) else None,
+        **_leave_applicant(db, school_id, row.user_id),
     }
+
+
+def _decider_name(db: Session, user_id: int | None) -> str | None:
+    if not user_id:
+        return None
+    return _user_name(db.get(User, user_id)) or None
 
 
 def _assert_leave_type_applies_to(

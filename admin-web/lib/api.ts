@@ -211,7 +211,16 @@ export async function apiBlobUrl(path: string): Promise<string> {
   const token = getAccessToken();
   if (token) headers.set("Authorization", `Bearer ${token}`);
   const response = await fetch(apiUrl(path), { headers, credentials: "same-origin" });
-  if (!response.ok) throw new Error(`File request failed (${response.status})`);
+  if (!response.ok) {
+    let data: unknown = null;
+    try {
+      data = await response.json();
+    } catch {
+      // Not JSON (e.g. a proxy error page): fall back to the status.
+    }
+    const fallback = response.status === 404 ? "The file wasn't found." : response.status === 401 || response.status === 403 ? "You don't have access to this file. Sign in again." : `The file couldn't be made (error ${response.status}).`;
+    throw new Error(data ? apiErrorMessage(data, fallback) : fallback);
+  }
   return URL.createObjectURL(await response.blob());
 }
 

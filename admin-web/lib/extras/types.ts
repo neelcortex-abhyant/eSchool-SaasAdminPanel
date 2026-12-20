@@ -25,6 +25,10 @@ export type FieldDef = {
   initial?: string;
   /** A typed id the server can't list yet, so no picker is possible. */
   rawId?: boolean;
+  /** Checked before saving: the value must match, or the message shows under the field. */
+  pattern?: { re: RegExp; message: string };
+  /** For "number": the smallest value allowed. */
+  min?: number;
   /** For a session ref: pick the current session when the form opens empty. */
   defaultCurrent?: boolean;
   /** Rows for a textarea. */
@@ -67,6 +71,8 @@ export type ResourceConfig = {
   rowFilter?: (row: Raw) => boolean;
   /** Edit is offered only on rows that pass (e.g. leave still pending). */
   canEditRow?: (row: Raw) => boolean;
+  /** The delete confirmation's text for one row, when deleting has effects beyond the list. */
+  deleteWarning?: (row: Raw) => string | null;
   /** Extra buttons that POST to a row's route after a confirmation, e.g. approve or reject. */
   rowActions?: RowAction[];
   /** Adds "Notify" to each row: an app notification with this text (editable before sending). */

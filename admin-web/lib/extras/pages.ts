@@ -214,11 +214,16 @@ export const EXTRA_PAGES: Record<string, ExtraConfig> = {
     ],
     columns: [
       { key: "student_id", label: "Student", ref: "student" },
+      { key: "admission_no", label: "Admission no." },
+      { key: "class_name", label: "Class" },
+      { key: "section_name", label: "Section" },
       { key: "leave_type", label: "Type" },
       { key: "reason", label: "Reason" },
       { key: "from_date", label: "From" },
       { key: "to_date", label: "To" },
+      { key: "days", label: "Days" },
       { key: "status", label: "Status", format: (value: unknown) => LEAVE_STATUS.find((item) => item.value === String(value))?.label ?? "—" },
+      { key: "decided_by_name", label: "Decided by" },
     ],
     canEdit: true,
     canDelete: true,
@@ -623,12 +628,13 @@ export const EXTRA_PAGES: Record<string, ExtraConfig> = {
     path: "/email-templates",
     noun: "template",
     fields: [
-      { key: "key", label: "Template key", type: "text", required: true, maxLength: 64, hint: "A short name, e.g. fee_reminder." },
+      { key: "key", label: "Template key", type: "text", required: true, maxLength: 64, rawId: true, pattern: { re: /^[a-z][a-z0-9_.-]{0,63}$/, message: "Use lowercase letters, digits, underscores, dots or dashes only, starting with a letter, e.g. fee_reminder." }, hint: "A short internal name, e.g. fee_reminder. Each key is used once." },
       { key: "subject", label: "Subject", type: "text", required: true, maxLength: 255 },
-      { key: "locale", label: "Language", type: "select", options: [{ value: "en", label: "English" }, { value: "hi", label: "Hindi" }], initial: "en" },
+      { key: "locale", label: "Language", type: "select", options: [{ value: "en", label: "English" }, { value: "hi", label: "Hindi" }], initial: "en", hint: "None means English." },
       { key: "body_text", label: "Email text", type: "textarea", rows: 8 },
-      { key: "body_html", label: "Email HTML (optional)", type: "textarea", rows: 6 },
+      { key: "body_html", label: "Email HTML (optional)", type: "textarea", rows: 6, hint: "Scripts are removed when saved. Without HTML, the email text is sent." },
     ],
+    note: "Saving a template stores its wording for later use; it doesn't send an email.",
     columns: [
       { key: "key", label: "Key" },
       { key: "subject", label: "Subject" },
@@ -647,9 +653,9 @@ export const EXTRA_PAGES: Record<string, ExtraConfig> = {
     fields: [
       { key: "entity_type", label: "For", type: "select", required: true, options: [{ value: "student", label: "Students" }, { value: "staff", label: "Staff" }, { value: "parent", label: "Parents" }, { value: "user", label: "All users" }], initial: "student" },
       { key: "label", label: "Label", type: "text", required: true, maxLength: 255 },
-      { key: "field_key", label: "Field key", type: "text", required: true, maxLength: 64, hint: "A short name without spaces, e.g. blood_group." },
+      { key: "field_key", label: "Field key", type: "text", required: true, maxLength: 64, rawId: true, pattern: { re: /^[a-z][a-z0-9_]{0,63}$/, message: "Use lowercase letters, digits and underscores only, starting with a letter (no spaces), e.g. blood_group." }, hint: "Lowercase letters, digits and underscores, starting with a letter, e.g. blood_group." },
       { key: "field_type", label: "Type", type: "select", required: true, options: [{ value: "text", label: "Text" }, { value: "number", label: "Number" }, { value: "date", label: "Date" }, { value: "select", label: "Choice from a list" }, { value: "boolean", label: "Yes / no" }], initial: "text" },
-      { key: "options", label: "Choices (for a list)", type: "list" },
+      { key: "options", label: "Choices (for a list)", type: "list", hint: "Separate choices with commas, e.g. A+, A-, O+. Needed for a choice field." },
       { key: "sort_order", label: "Order", type: "number", initial: "0" },
       { key: "required", label: "Required", type: "checkbox" },
     ],
@@ -660,10 +666,18 @@ export const EXTRA_PAGES: Record<string, ExtraConfig> = {
       { key: "field_type", label: "Type" },
       { key: "required", label: "Required", format: (value) => (Number(value) === 1 ? "Yes" : "No") },
       { key: "sort_order", label: "Order" },
+      { key: "values_count", label: "Filled in", format: (value) => (Number(value) > 0 ? `${Number(value)} record${Number(value) === 1 ? "" : "s"}` : "None yet") },
     ],
     canEdit: true,
     canDelete: true,
     sort: { key: "sort_order" },
+    note: "Values are entered on each student's, staff member's or parent's profile, under Additional details. A field for All users shows on every profile.",
+    deleteWarning: (row) => {
+      const count = Number(row.values_count ?? 0);
+      return count > 0
+        ? `${count} profile${count === 1 ? " has" : "s have"} a value for “${String(row.label ?? "")}”. Deleting the field hides those values from every profile. This can't be undone here.`
+        : `“${String(row.label ?? "")}” will be removed from every profile form. This can't be undone here.`;
+    },
   },
   faqs: {
     kind: "resource",
@@ -717,8 +731,8 @@ export const EXTRA_PAGES: Record<string, ExtraConfig> = {
     noun: "leave type",
     fields: [
       { key: "name", label: "Name", type: "text", required: true, maxLength: 120 },
-      { key: "code", label: "Short code", type: "text", required: true, maxLength: 32, hint: "e.g. CL, SL." },
-      { key: "days_per_year", label: "Days per year", type: "number", hint: "Leave empty for no yearly limit." },
+      { key: "code", label: "Short code", type: "text", required: true, maxLength: 32, pattern: { re: /^[A-Za-z0-9_-]+$/, message: "Use letters, digits, dashes or underscores only, e.g. CL." }, hint: "e.g. CL, SL." },
+      { key: "days_per_year", label: "Days per year", type: "number", min: 0, hint: "Leave empty for no yearly limit." },
       { key: "applies_to", label: "For", type: "select", required: true, options: [{ value: "staff", label: "Staff" }, { value: "teacher", label: "Teachers" }, { value: "student", label: "Students" }, { value: "all", label: "Everyone" }], initial: "staff" },
       { key: "is_paid", label: "Paid leave", type: "checkbox", initial: "1" },
       { key: "is_active", label: "In use", type: "checkbox", initial: "1" },

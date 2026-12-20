@@ -5087,9 +5087,48 @@ html[data-theme="dark"] .admin-shell.is-school .teach-response {
   display: flex;
   flex-direction: column;
   justify-content: center;
-  gap: 4px;
-  padding: 10px 14px;
+  gap: 8px;
+  padding: 10px 16px;
   text-align: center;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.idc-contact {
+  display: grid;
+  gap: 3px;
+  margin: 0;
+  font-size: 10px;
+  text-align: left;
+}
+
+.idc-contact > div {
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr);
+  gap: 6px;
+}
+
+.idc-contact dt {
+  color: #64748b;
+  font-weight: 600;
+}
+
+.idc-contact dd {
+  margin: 0;
+  color: #0f172a;
+  overflow-wrap: anywhere;
+}
+
+.idc-custom {
+  outline: 1.5px dashed var(--idc-accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+@media print {
+  .idc-custom {
+    outline: none;
+  }
 }
 
 .idc-back-body p {
@@ -5098,7 +5137,11 @@ html[data-theme="dark"] .admin-shell.is-school .teach-response {
 
 .idc-back-text {
   font-weight: 600;
+  font-size: var(--text-xs, 12px);
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 4.2em;
+  overflow: hidden;
 }
 
 .idc-small {
@@ -5107,8 +5150,12 @@ html[data-theme="dark"] .admin-shell.is-school .teach-response {
 }
 
 .idc-return {
-  margin-top: 6px !important;
+  padding: 5px 12px;
+  background: var(--idc-accent-soft);
+  color: #475569;
+  font-size: 9.5px;
   font-style: italic;
+  text-align: center;
 }
 
 .idc-editor {
@@ -7905,4 +7952,23 @@ label.bulk-choice:has(input:checked) { border-color: var(--color-success); backg
   .portal-section { padding: 14px; }
   .portal-list li { flex-wrap: wrap; gap: 4px 10px; }
   .portal-cards-grid { grid-template-columns: 1fr; }
+}
+
+.idc-warnings {
+  margin-top: 6px;
+  padding: 8px 10px;
+  font-size: var(--text-xs, 12px);
+}
+
+.idc-warnings p {
+  margin: 0;
+}
+
+.idc-warnings p + p {
+  margin-top: 4px;
+}
+
+.leave-reason {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
