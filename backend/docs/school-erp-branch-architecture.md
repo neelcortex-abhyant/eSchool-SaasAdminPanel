@@ -52,7 +52,9 @@ Header `X-Branch-Id` is a hint. Pipeline:
 1. `require_school_admin` → server `school_id`
 2. Resolve branch (header or school default)
 3. `branch.school_id == auth.user.school_id`
-4. ACL: full school_admin → all school branches; else `v1_user_branch_access`
+4. ACL: full school_admin → all school branches; else `v1_user_branch_access`.
+   Exception: `academic_admin` / `accounts_admin` with no assignment use the only branch of a
+   single-branch school. `branch_admin` always needs an assignment.
 5. Services filter/write with `(school_id, branch_id)`
 6. Related FKs must match the same branch
 
