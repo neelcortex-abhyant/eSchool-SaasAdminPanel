@@ -69,9 +69,13 @@ PY
 DUMP_PLAIN=$NEON_DIR/neon_${TS}.dump
 DUMP_ENC=$DUMP_PLAIN.enc
 echo "dumping neon custom-format..."
-# Use docker network to reach Neon; pass URL via env to avoid shell history leakage in process list as much as practical
-docker run --rm \
-  -e DUMP_URL="$DUMP_URL" \
+# The application's network reaches Neon today and the PostgreSQL container after the cutover.
+# -e DUMP_URL without a value keeps the address out of the process list.
+NETWORK=()
+if docker network inspect instituteera_net >/dev/null 2>&1; then NETWORK=(--network instituteera_net); fi
+export DUMP_URL
+docker run --rm "${NETWORK[@]}" \
+  -e DUMP_URL \
   postgres:18 \
   bash -lc 'pg_dump --dbname="$DUMP_URL" --format=custom --no-owner --no-acl -f /tmp/neon.dump && cat /tmp/neon.dump' > "$DUMP_PLAIN"
 
@@ -88,7 +92,9 @@ sha256sum "$DUMP_ENC" | awk '{print $1}' > "${DUMP_ENC}.cipher.sha256"
 echo "neon dump encrypted OK"
 
 FILES_TAR=$FILES_DIR/files_${TS}.tar.gz
-tar -C /var/lib/instituteera -czf "$FILES_TAR" documents data
+FILES=(documents data)
+if [ -d /var/lib/instituteera/school-logos ]; then FILES+=(school-logos); fi
+tar -C /var/lib/instituteera -czf "$FILES_TAR" "${FILES[@]}"
 FILES_ENC=$FILES_TAR.enc
 openssl enc -aes-256-cbc -pbkdf2 -salt -in "$FILES_TAR" -out "$FILES_ENC" -pass file:"$KEY"
 sha256sum "$FILES_TAR" | tee "$FILES_TAR.sha256"
@@ -99,16 +105,35 @@ echo "files backup encrypted OK"
 prune_expired_backups "$NEON_DIR" 'neon_*.dump.enc' "$RETENTION_DAYS" || echo "WARN: neon prune failed"
 prune_expired_backups "$FILES_DIR" 'files_*.tar.gz.enc' "$RETENTION_DAYS" || echo "WARN: files prune failed"
 
+# After the cutover: a physical copy, which together with the archived WAL allows recovery to a
+# point in time rather than to last night. Skipped while Neon is the database.
+if docker inspect school-erp-postgres >/dev/null 2>&1; then
+  BASE_DIR=$ROOT/base
+  mkdir -p "$BASE_DIR"
+  chmod 700 "$BASE_DIR"
+  docker exec school-erp-postgres pg_basebackup -U school_erp_owner -D - -Ft -X fetch \
+    | gzip | openssl enc -aes-256-cbc -pbkdf2 -salt -out "$BASE_DIR/base_${TS}.tar.gz.enc" -pass file:"$KEY"
+  prune_expired_backups "$BASE_DIR" 'base_*.tar.gz.enc' "$RETENTION_DAYS" || echo "WARN: base prune failed"
+  find /var/lib/instituteera/wal-archive -maxdepth 1 -type f -mtime +"$RETENTION_DAYS" -delete || echo "WARN: wal prune failed"
+  echo "base backup encrypted OK"
+fi
+
+# The key is never copied with the backups: keep it separately, or a stolen copy is readable
+# and a lost server makes the offsite copy useless.
+OFFSITE=disabled
 if [ -f /opt/instituteera/compose/backup-offsite.env ]; then
   # shellcheck disable=SC1091
   source /opt/instituteera/compose/backup-offsite.env
   if [ "${OFFSITE_ENABLED:-0}" = "1" ] && [ -n "${OFFSITE_RSYNC_TARGET:-}" ]; then
-    rsync -az "$NEON_DIR"/ "$FILES_DIR"/ "$OFFSITE_RSYNC_TARGET" || echo "WARN: offsite rsync failed"
-  else
-    echo "offsite disabled"
+    OFFSITE=ok
+    for dir in "$NEON_DIR" "$FILES_DIR" "$ROOT/base"; do
+      [ -d "$dir" ] || continue
+      rsync -az "$dir" "$OFFSITE_RSYNC_TARGET/" || OFFSITE=failed
+    done
   fi
-else
-  echo "offsite config absent (example only)"
 fi
+echo "$OFFSITE" > "$ROOT/offsite.status"
+echo "offsite $OFFSITE"
 
 echo "==== backup end $TS ===="
+[ "$OFFSITE" != failed ]

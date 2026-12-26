@@ -1,0 +1,8 @@
+# These run on Linux; Windows line endings break them.
+*.sh text eol=lf
+Dockerfile text eol=lf
+*.Jenkinsfile text eol=lf
+Jenkinsfile text eol=lf
+ops/**/*.conf text eol=lf
+ops/**/*.yml text eol=lf
+ops/**/*.yaml text eol=lf

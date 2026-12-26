@@ -7,6 +7,10 @@ import type { NextConfig } from "next";
  * Those read BACKEND_URL at runtime (required on Netlify).
  */
 const nextConfig: NextConfig = {
+  // The Docker image runs a self-contained server. Netlify doesn't set this and builds as before.
+  output: process.env.BUILD_STANDALONE === "1" ? "standalone" : undefined,
+  // CI runs `npm run lint` and reports it; older findings must not stop a build.
+  eslint: { ignoreDuringBuilds: true },
   images: {
     // AVIF first (smallest), WebP fallback. Optimized results are cached for a day.
     formats: ["image/avif", "image/webp"],

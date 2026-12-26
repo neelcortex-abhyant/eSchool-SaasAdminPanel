@@ -28,7 +28,7 @@ def _script() -> ScriptDirectory:
 def test_alembic_academic_revision_chain_is_linear():
     script = _script()
     heads = script.get_heads()
-    assert heads == ["20261106_0048"], heads
+    assert heads == ["20261217_0050"], heads
     assert script.get_revision("20261106_0048").down_revision == "20261106_0047"
 
     latest = script.get_revision("20261106_0047")

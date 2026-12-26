@@ -1,0 +1,91 @@
+# Jenkins configuration as code. ${lower_case} names are files in /run/secrets; ${UPPER_CASE} names are
+# environment variables from docker-compose.yml. Changes made in the web page are lost on restart,
+# except user accounts.
+
+jenkins:
+  systemMessage: "School ERP CI/CD. Configured from ops/jenkins in the repository."
+  # Nothing runs next to Jenkins' own secrets.
+  numExecutors: 0
+  mode: EXCLUSIVE
+  securityRealm:
+    local:
+      allowsSignup: false
+      users:
+        - { id: admin, password: "${admin_password}" }
+  authorizationStrategy:
+    projectMatrix:
+      entries:
+        - user: { name: admin, permissions: [Overall/Administer] }
+        - group: { name: authenticated, permissions: [Overall/Read, Job/Read, View/Read] }
+  globalNodeProperties:
+    - envVars:
+        env:
+          - { key: DEPLOY_HOST, value: "${DEPLOY_HOST}" }
+          - { key: RELEASE_APPROVERS, value: "${RELEASE_APPROVERS}" }
+          - { key: DATABASE_APPROVERS, value: "${DATABASE_APPROVERS}" }
+          - { key: ALERT_EMAIL, value: "${ALERT_EMAIL:-}" }
+  nodes:
+    - permanent:
+        name: docker
+        labelString: docker
+        mode: EXCLUSIVE
+        numExecutors: 4
+        remoteFS: /srv/jenkins-agent
+        launcher:
+          ssh:
+            host: docker-agent
+            port: 22
+            credentialsId: jenkins-agent-ssh
+            javaPath: /opt/java/openjdk/bin/java
+            # A private network inside this one server.
+            sshHostKeyVerificationStrategy: nonVerifyingKeyVerificationStrategy
+    - permanent:
+        name: release
+        labelString: release
+        mode: EXCLUSIVE
+        # Rollback and health checks must be able to run while a release waits.
+        numExecutors: 3
+        remoteFS: /home/jenkins/agent
+        nodeProperties:
+          - envVars: { env: [{ key: KNOWN_HOSTS, value: /etc/school-erp/known_hosts }] }
+        launcher:
+          ssh:
+            host: release-agent
+            port: 22
+            credentialsId: jenkins-agent-ssh
+            javaPath: /opt/java/openjdk/bin/java
+            sshHostKeyVerificationStrategy: nonVerifyingKeyVerificationStrategy
+
+credentials:
+  system:
+    domainCredentials:
+      - credentials:
+          - basicSSHUserPrivateKey:
+              # SYSTEM: only for connecting agents; jobs cannot use it.
+              scope: SYSTEM
+              id: jenkins-agent-ssh
+              username: jenkins
+              privateKeySource: { directEntry: { privateKey: "${agent_ssh_key}" } }
+          - gitHubApp:
+              scope: GLOBAL
+              id: github-app-school-erp
+              appID: "${GITHUB_APP_ID}"
+              privateKey: "${github_app_key}"
+          - string: { scope: GLOBAL, id: github-webhook-secret, secret: "${github_webhook_secret}" }
+          - usernamePassword: { scope: GLOBAL, id: ghcr-push, username: "${GHCR_USER}", password: "${ghcr_token}" }
+
+unclassified:
+  location:
+    url: "${JENKINS_PUBLIC_URL}"
+    adminAddress: "${ALERT_EMAIL:-nobody@example.com}"
+  gitHubPluginConfig:
+    # Unsigned webhooks are refused.
+    hookSecretConfigs: [{ credentialsId: github-webhook-secret }]
+  mailer:
+    smtpHost: "${SMTP_HOST:-}"
+    smtpPort: "587"
+    useTls: true
+    authentication: { username: "${SMTP_USER:-}", password: "${smtp_password}" }
+
+jobs:
+  - file: /opt/school-erp/jobs.groovy

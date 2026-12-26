@@ -1,0 +1,30 @@
+# Secret scan of the checked-out files. Checked 26 Dec 2026: the four existing matches are made-up
+# idempotency keys and one browser storage name, not secrets. Each is excluded by file and line text,
+# so a real secret added to the same file is still found.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Idempotency keys in documentation and tests"
+condition = "AND"
+regexTarget = "line"
+paths = [
+  '''backend/docs/PAYMENTS_API\.md$''',
+  '''backend/docs/school-admin-erp-field-level-api-audit\.md$''',
+  '''backend/tests/v1/test_school_admin_payroll_process\.py$''',
+]
+regexes = ['''(?i)idempotency[-_]key''']
+
+[[allowlists]]
+description = "Jenkins plugin versions"
+condition = "AND"
+regexTarget = "line"
+paths = ['''ops/jenkins/plugins\.txt$''']
+regexes = ['''^[a-z-]+:[0-9]+\.''']
+
+[[allowlists]]
+description = "Name of a browser storage entry"
+condition = "AND"
+regexTarget = "line"
+paths = ['''admin-web/lib/operations/payroll\.ts$''']
+regexes = ['''const KEY = "opera''']

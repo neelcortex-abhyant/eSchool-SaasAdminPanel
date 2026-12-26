@@ -1,13 +1,18 @@
-﻿# HostDzire Compose — Phase E uses Neon via NEON_DATABASE_URL.
-# Local postgres service is for rehearsal/cutover only; do not dual-write.
-# Build from repository root:
-#   docker compose -f ops/hostdzire/docker-compose.yml build
+﻿# School ERP on HostDzire. Started by release-wrapper.sh, which supplies the image digests:
+#   docker compose --env-file <release env> -f docker-compose.yml up -d --no-deps api web
+# Images are built and tested by Jenkins; nothing is built on this server.
+name: compose
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
 services:
   api:
-    build:
-      context: ../../backend
-      dockerfile: Dockerfile
-    image: instituteera-api:local
+    image: ${API_IMAGE:?set by release-wrapper.sh}
+    pull_policy: never
     container_name: instituteera-api
     restart: unless-stopped
     env_file:
@@ -32,10 +37,31 @@ services:
       timeout: 5s
       retries: 5
       start_period: 40s
+    mem_limit: 1g
+    security_opt: ["no-new-privileges:true"]
+    logging: *logging
     networks:
       - instituteera
 
-  # Rehearsal / cutover DB only. Keep stopped while API points at Neon.
+  web:
+    image: ${WEB_IMAGE:-school-erp-frontend:none}
+    pull_policy: never
+    container_name: school-erp-web
+    restart: unless-stopped
+    environment:
+      BACKEND_URL: http://api:8000
+    volumes:
+      # Must be owned by uid 10001; install-release-access.sh creates it.
+      - /var/lib/instituteera/school-logos:/app/data/school-logos
+    ports:
+      - "127.0.0.1:3000:3000"
+    mem_limit: 512m
+    security_opt: ["no-new-privileges:true"]
+    logging: *logging
+    networks:
+      - instituteera
+
+  # Old rehearsal copy (data from Oct 2026). Never promote it; see RUNBOOK.md.
   db:
     image: postgres:18
     container_name: instituteera-db
@@ -59,6 +85,41 @@ services:
     networks:
       - instituteera
 
+  # The future production database. Started only during the approved cutover (RUNBOOK.md).
+  # No published port: reachable from the Docker network only.
+  postgres:
+    image: postgres:18
+    container_name: school-erp-postgres
+    restart: unless-stopped
+    profiles: ["primarydb"]
+    command:
+      - postgres
+      - -c
+      - archive_mode=on
+      - -c
+      - archive_timeout=300
+      - -c
+      - archive_command=test ! -f /wal-archive/%f && cp %p /wal-archive/%f.tmp && mv /wal-archive/%f.tmp /wal-archive/%f
+    environment:
+      POSTGRES_DB: eschool_saas_v1
+      POSTGRES_USER: school_erp_owner
+      POSTGRES_PASSWORD_FILE: /run/secrets/pg_primary_password
+    secrets:
+      - pg_primary_password
+    volumes:
+      - /var/lib/instituteera/pgdata-primary:/var/lib/postgresql
+      - /var/lib/instituteera/wal-archive:/wal-archive
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U school_erp_owner -d eschool_saas_v1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    mem_limit: 768m
+    shm_size: 128m
+    logging: *logging
+    networks:
+      - instituteera
+
 networks:
   instituteera:
     name: instituteera_net
@@ -66,4 +127,5 @@ networks:
 secrets:
   pg_password:
     file: ./secrets/pg_password
-
+  pg_primary_password:
+    file: ./secrets/pg_primary_password

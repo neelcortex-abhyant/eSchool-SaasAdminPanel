@@ -1,4 +1,4 @@
-﻿# HostDzire Phase B notes (no secrets)
+# HostDzire Phase B notes (no secrets)
 # App data: /var/lib/instituteera/{pgdata,documents,data,backups,logs}
 # Compose:  /opt/instituteera/compose
 # Nginx:    /opt/instituteera/nginx

@@ -1,0 +1,95 @@
+# Isolated QA on the Jenkins server: same images, routing and PostgreSQL version as production,
+# made-up data, no published ports. deploy-qa.Jenkinsfile starts it and creates the secrets.
+name: school-erp-qa
+
+services:
+  postgres:
+    image: postgres:18
+    environment:
+      POSTGRES_DB: school_erp_qa
+      POSTGRES_USER: qa
+      POSTGRES_PASSWORD: ${QA_DB_PASSWORD:?}
+    tmpfs:
+      - /var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U qa -d school_erp_qa"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    networks: [qa]
+
+  api:
+    image: ${API_IMAGE:?}
+    environment: &api-environment
+      APP_ENV: qa
+      APP_DEBUG: "false"
+      ALLOW_DDL: "false"
+      NEON_DATABASE_URL: postgresql://qa:${QA_DB_PASSWORD:?}@postgres:5432/school_erp_qa
+      SESSION_SECRET: ${QA_SESSION_SECRET:?}
+      SCHOOL_BASE_DOMAIN: qa.example.com
+      APP_URL: http://nginx
+      TRUSTED_PROXY_HOPS: "1"
+      DOCUMENT_STORAGE_BACKEND: local
+      DOCUMENT_STORAGE_PATH: /var/lib/instituteera/documents
+      BACKUP_STORAGE_PATH: /var/lib/instituteera/backups
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/health/ready"]
+      interval: 3s
+      timeout: 5s
+      retries: 30
+    # Production's limits, so a memory problem shows up here first.
+    mem_limit: 1g
+    networks: [qa]
+
+  migrate:
+    image: ${API_IMAGE:?}
+    profiles: [tools]
+    environment:
+      <<: *api-environment
+      PYTHONPATH: /app
+    command: ["alembic", "-c", "/app/alembic.ini", "upgrade", "head"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [qa]
+
+  web:
+    image: ${WEB_IMAGE:?}
+    environment:
+      BACKEND_URL: http://api:8000
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/frontend-version').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 3s
+      timeout: 5s
+      retries: 30
+    mem_limit: 512m
+    networks: [qa]
+
+  nginx:
+    image: nginx:1.29.8
+    volumes:
+      - ./nginx-qa.conf:/etc/nginx/conf.d/default.conf:ro
+      - ../hostdzire/nginx-school-erp-routes.conf:/etc/nginx/snippets/school-erp-routes.conf:ro
+    depends_on:
+      api:
+        condition: service_healthy
+      web:
+        condition: service_healthy
+    networks: [qa]
+
+  smoke:
+    image: python:3.12-slim-bookworm
+    profiles: [tools]
+    environment:
+      QA_PASSWORD: ${QA_PASSWORD:?}
+      PYTHONDONTWRITEBYTECODE: "1"
+    volumes:
+      - .:/ci:ro
+    working_dir: /ci
+    networks: [qa]
+
+networks:
+  qa:

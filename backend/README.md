@@ -46,6 +46,7 @@ Docs:
 
 ```bash
 cd backend
+pip install -r requirements-dev.txt
 # TEST_DATABASE_URL must point at a non-live DB (e.g. .../eschool_saas_test)
 $env:ALLOW_DDL="true"
 .\.venv\Scripts\python.exe -m pytest -q

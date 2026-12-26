@@ -42,7 +42,7 @@ def test_linear_chain_0045_to_0048():
     cfg = Config(str(BACKEND_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(BACKEND_ROOT / "alembic"))
     script = ScriptDirectory.from_config(cfg)
-    assert script.get_heads() == ["20261106_0048"]
+    assert script.get_heads() == ["20261217_0050"]
     assert script.get_revision("20261106_0048").down_revision == "20261106_0047"
     assert script.get_revision("20261106_0047").down_revision == "20261105_0046"
     assert script.get_revision("20261105_0046").down_revision == "20261030_0045"
