@@ -1,4 +1,4 @@
-# Placeholders — replace server_name after DNS is ready. Do not enable until API container is up.
+﻿# Placeholders — replace server_name after DNS is ready. Do not enable until API container is up.
 server {
     listen 80;
     server_name _;
