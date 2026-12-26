@@ -7,7 +7,7 @@ set -euo pipefail
 umask 077
 
 COMPOSE_DIR=/opt/instituteera/compose
-TOOLS=/opt/instituteera/release-tools
+TOOLS=$(cd "$(dirname "$0")" && pwd)
 RUN=school-erp-rehearsal-$$
 WORK=$(mktemp -d)
 cleanup() {
