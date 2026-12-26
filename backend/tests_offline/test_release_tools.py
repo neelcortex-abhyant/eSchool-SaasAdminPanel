@@ -263,3 +263,14 @@ def test_unreachable_backend_blocks_the_first_release(server):
     assert result.returncode == 20
     assert "does not report its commit" in result.stdout
     assert " up " not in server.get("docker.log")
+
+
+def test_database_comparison_accepts_only_the_cast_rewrite():
+    spec = importlib.util.spec_from_file_location("compare_databases", ROOT / "ops/hostdzire/compare_databases.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    source = "CHECK (((s)::text = ANY ((ARRAY['a'::character varying, 'b'::character varying])::text[])))"
+    restored = "CHECK (((s)::text = ANY (ARRAY[('a'::character varying)::text, ('b'::character varying)::text])))"
+    assert module.same_rule(source) == module.same_rule(restored)
+    for changed in (restored.replace("'b'", "'c'"), restored.replace("ANY", "ALL"), restored.replace(", ('b'::character varying)::text", "")):
+        assert module.same_rule(source) != module.same_rule(changed)

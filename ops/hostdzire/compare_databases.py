@@ -10,6 +10,7 @@ Exit code 0 only when everything matches.
 from __future__ import annotations
 
 import os
+import re
 import sys
 
 import psycopg
@@ -57,6 +58,17 @@ def snapshot(conn: psycopg.Connection) -> dict[str, dict[str, object]]:
     return result
 
 
+def same_rule(definition: str) -> str:
+    """PostgreSQL rewrites (ARRAY['a'::character varying, ...])::text[] on restore, casting each item
+    instead of the list. Only that is treated as equal."""
+    item = r"'(?:[^']|'')*'::character varying"
+    return re.sub(
+        rf"\(ARRAY\[({item}(?:, {item})*)\]\)::text\[\]",
+        lambda match: "ARRAY[" + re.sub(item, lambda one: f"({one.group()})::text", match.group(1)) + "]",
+        definition,
+    )
+
+
 def differences(source: dict, target: dict) -> list[str]:
     found = []
     for kind, expected in source.items():
@@ -66,6 +78,9 @@ def differences(source: dict, target: dict) -> list[str]:
                 found.append(f"{kind}: {name} is missing from the target")
             elif name not in expected:
                 found.append(f"{kind}: {name} exists only in the target")
+            elif kind in ("constraints", "indexes"):
+                if same_rule(expected[name]) != same_rule(actual[name]):
+                    found.append(f"{kind}: {name} differs\n  source: {expected[name]}\n  target: {actual[name]}")
             elif expected[name] != actual[name]:
                 detail = ""
                 if kind == "rows":
