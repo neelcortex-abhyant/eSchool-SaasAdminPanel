@@ -73,11 +73,19 @@ def test_parent_and_teacher_and_staff_login(client):
 
 
 def test_stub_route_marked_not_ported(client):
-    response = client.get("/api/student/lessons", headers={"school-code": "DEMO"})
+    response = client.get("/api/system-settings", headers={"school-code": "DEMO"})
     assert response.status_code == 200
     body = response.json()
     assert body["error"] is True
+    assert body["code"] == 501
     assert body["details"] == "contract-stub"
+
+
+def test_student_lessons_is_ported_and_needs_a_login(client):
+    response = client.get("/api/student/lessons", headers={"school-code": "DEMO"})
+    body = response.json()
+    assert body.get("details") != "contract-stub"
+    assert response.status_code == 401 or (body["error"] is True and body["code"] == 401), (response.status_code, body)
 
 
 def test_student_profile_school_settings_session_years(client):

@@ -83,6 +83,20 @@ def _seed_portal_rows():
                     updated_at=utcnow(),
                 )
             )
+        music = Subject(
+            name="Music", code="MU1", type="Elective", medium_id=1, school_id=school.id, created_at=utcnow()
+        )
+        db.add(music)
+        db.flush()
+        db.add(
+            ClassSubject(
+                school_id=school.id,
+                class_id=link.class_id,
+                subject_id=music.id,
+                created_at=utcnow(),
+                updated_at=utcnow(),
+            )
+        )
         staff = None
         if teacher is not None:
             staff = db.scalar(
@@ -251,8 +265,10 @@ def test_portal_reads_return_real_or_empty_lists(client):
 
     class_subjects = client.get("/api/student/class-subjects", headers=headers).json()
     assert class_subjects["error"] is False
-    assert isinstance(class_subjects["data"], list)
-    assert class_subjects["data"]
+    # Student app contract: electives only, grouped. Core subjects come from /student/subjects.
+    [group] = class_subjects["data"]["elective_subject_group"]
+    assert [s["name"] for s in group["subjects"]] == ["Music"]
+    assert group["total_selectable_subjects"] == 1
 
     sliders = client.get("/api/student/sliders", headers=headers).json()
     assert sliders["error"] is False
@@ -298,7 +314,16 @@ def test_parent_child_scoped_apis_and_isolation(client):
 
 
 def test_leave_settings_authenticated(client):
+    _seed_portal_rows()
     token = _login_student(client).json()["token"]
     body = client.get("/api/leave-settings", headers=_auth(token)).json()
     assert body["error"] is False
-    assert body["data"]["school_id"] is not None
+    # Shape read by both apps: a one-item list plus the holiday calendar.
+    db = session_factory()()
+    try:
+        school_id = _school(db).id
+    finally:
+        db.close()
+    [settings] = body["data"]["leave_settings"]
+    assert settings["school_id"] == school_id
+    assert [h["title"] for h in body["data"]["public_holidays"]] == ["Republic Day"]

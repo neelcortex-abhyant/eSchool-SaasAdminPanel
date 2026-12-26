@@ -50,15 +50,17 @@ def test_missing_credentials_raise_without_echoing_values():
 
 
 def test_test_and_live_keys_stay_in_their_environments():
+    # Production settings refuse to load without a strong session secret.
+    production_env = {"app_env": "production", "app_debug": False, "session_secret": "unit-only-" + "x" * 40}
     with pytest.raises(PaymentOrderError) as live_in_test:
         validate_razorpay_credentials(_settings(razorpay_key_id="rzp_live_unit"))
     assert live_in_test.value.status_code == 503
     assert "rzp_live_unit" not in live_in_test.value.detail
     with pytest.raises(PaymentOrderError) as test_in_production:
-        validate_razorpay_credentials(_settings(app_env="production", razorpay_key_id="rzp_test_unit"))
+        validate_razorpay_credentials(_settings(**production_env, razorpay_key_id="rzp_test_unit"))
     assert test_in_production.value.status_code == 503
     production = validate_razorpay_credentials(
-        _settings(app_env="production", razorpay_key_id="rzp_live_unit")
+        _settings(**production_env, razorpay_key_id="rzp_live_unit")
     )
     assert production[0] == "rzp_live_unit"
     assert production[1] == "unit-secret"

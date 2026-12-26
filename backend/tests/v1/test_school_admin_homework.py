@@ -186,7 +186,7 @@ def _hw_body(ids, **extra):
     return body
 
 
-def _make_student(v1_db, school_id: int, ids: dict, *, email: str, admission_no: str) -> tuple[Student, str]:
+def _make_student(v1_db, school_id: int, ids: dict, *, email: str, admission_no: str, roll_number: int = 1) -> tuple[Student, str]:
     school = v1_db.get(School, school_id)
     assert school is not None
     guardian = User(
@@ -231,7 +231,7 @@ def _make_student(v1_db, school_id: int, ids: dict, *, email: str, admission_no:
         user_id=student_user.id,
         class_section_id=ids["class_section_id"],
         admission_no=admission_no,
-        roll_number=1,
+        roll_number=roll_number,
         admission_date=datetime(2026, 4, 1).date(),
         school_id=school_id,
         guardian_id=guardian.id,
@@ -387,7 +387,7 @@ def test_student_list_submit_late_evaluate_summary(v1_client, v1_db):
         v1_db, school_id, ids, email="hwst-s1@eschool.com", admission_no="HWST001"
     )
     student2, token2 = _make_student(
-        v1_db, school_id, ids, email="hwst-s2@eschool.com", admission_no="HWST002"
+        v1_db, school_id, ids, email="hwst-s2@eschool.com", admission_no="HWST002", roll_number=2
     )
     sh = _student_headers(school.code, token)
     sh2 = _student_headers(school.code, token2)

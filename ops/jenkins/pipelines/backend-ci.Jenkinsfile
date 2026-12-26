@@ -81,12 +81,7 @@ pipeline {
 
     stage('PostgreSQL tests') {
       environment { TEST_DATABASE_URL = "postgresql://postgres@${env.PG}:5432/eschool_saas_test" }
-      // Skips only the tests listed in known-test-failures.txt: on 26 Dec 2026 they disagreed with the
-      // application and someone has to decide which is right. Remove lines as that happens; add none.
-      steps {
-        sh 'echo "skipped known failures:"; cat ops/ci/known-test-failures.txt'
-        sh './run "python -m pytest tests -q @../ops/ci/known-test-failures.txt --junitxml=/src/postgres.xml"'
-      }
+      steps { sh './run "python -m pytest tests -q --junitxml=/src/postgres.xml"' }
     }
   }
 

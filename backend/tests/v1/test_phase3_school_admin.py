@@ -485,7 +485,10 @@ def test_school_admin_blocked_when_school_suspended_or_deactivated(v1_client, v1
         headers=admin_headers,
     )
     assert deactivated.status_code == 403
-    assert deactivated.json()["detail"] == "School access is suspended"
+    # status=0 and installed=0 is also how a new registration looks, so the message is the same.
+    assert deactivated.json()["detail"] == (
+        "This school is waiting for approval. You can sign in after it is activated."
+    )
 
     other = _create_school(
         v1_client, headers, code="LOCK2", name="Other Lock", support_email="lock2@eschool.com"

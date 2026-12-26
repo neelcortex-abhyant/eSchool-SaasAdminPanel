@@ -142,7 +142,6 @@ def test_dashboard_stats_counts_and_skips_deleted_records(v1_client, v1_db):
         ).status_code
         == 200
     )
-    assert v1_client.delete(f"/api/v1/super-admin/schools/{removed['id']}", headers=headers).status_code == 200
 
     plan = v1_client.post(
         "/api/v1/super-admin/plans",
@@ -228,6 +227,9 @@ def test_dashboard_stats_counts_and_skips_deleted_records(v1_client, v1_db):
         deleted_at=datetime.now(timezone.utc).replace(tzinfo=None),
     )
     _add_student(v1_db, school_id=removed["id"], user_id=removed_school_teacher.id)
+
+    # Deleted last: records cannot be added to a school that is already deleted.
+    assert v1_client.delete(f"/api/v1/super-admin/schools/{removed['id']}", headers=headers).status_code == 200
 
     stats = v1_client.get("/api/v1/super-admin/dashboard/stats", headers=headers)
     assert stats.status_code == 200
