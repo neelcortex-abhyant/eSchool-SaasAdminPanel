@@ -8,6 +8,8 @@ pipeline {
     string(name: 'GIT_SHA', description: 'Full commit SHA')
     string(name: 'BACKEND_IMAGE', description: 'Backend image with @sha256 digest')
     string(name: 'FRONTEND_IMAGE', description: 'Frontend image with @sha256 digest')
+    string(name: 'STUDENT_SHA', description: 'Full commit SHA the student-web image was built from')
+    string(name: 'STUDENT_IMAGE', description: 'Student-web image with @sha256 digest')
   }
 
   options {
@@ -20,6 +22,7 @@ pipeline {
   environment {
     API_IMAGE = "${params.BACKEND_IMAGE}"
     WEB_IMAGE = "${params.FRONTEND_IMAGE}"
+    STUDENT_IMAGE = "${params.STUDENT_IMAGE}"
     COMPOSE = 'docker compose -f ops/ci/docker-compose.qa.yml --env-file .qa.env'
   }
 
@@ -30,6 +33,9 @@ pipeline {
           def images = [params.BACKEND_IMAGE, params.FRONTEND_IMAGE]
           if (!(params.GIT_SHA ==~ /[0-9a-f]{40}/) || !images.every { it ==~ /ghcr\.io\/neelcortex-abhyant\/school-erp-(backend|frontend)@sha256:[0-9a-f]{64}/ }) {
             error 'Expected a full commit SHA and two image digests'
+          }
+          if (!(params.STUDENT_SHA ==~ /[0-9a-f]{40}/) || !(params.STUDENT_IMAGE ==~ /ghcr\.io\/neelcortex-abhyant\/school-erp-student-web@sha256:[0-9a-f]{64}/)) {
+            error 'Expected a student-web commit SHA and image digest'
           }
           currentBuild.displayName = "#${env.BUILD_NUMBER} ${params.GIT_SHA.take(7)}"
           currentBuild.description = "QA ${params.GIT_SHA}"
@@ -49,7 +55,7 @@ pipeline {
     }
 
     stage('Start') {
-      steps { sh '$COMPOSE up -d --wait --wait-timeout 180 api web nginx' }
+      steps { sh '$COMPOSE up -d --wait --wait-timeout 180 api web student-web nginx' }
     }
 
     stage('Verify') {
@@ -61,7 +67,7 @@ pipeline {
   }
 
   post {
-    unsuccessful { sh '$COMPOSE logs --no-color --tail 200 api web nginx || true' }
+    unsuccessful { sh '$COMPOSE logs --no-color --tail 200 api web student-web nginx || true' }
     always {
       sh '$COMPOSE --profile tools down -v --remove-orphans || true; rm -f .qa.env'
     }

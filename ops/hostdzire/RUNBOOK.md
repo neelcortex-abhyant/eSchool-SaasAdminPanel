@@ -21,6 +21,11 @@ Never paste passwords, tokens, keys or database addresses into chats, tickets, c
 
 ## 2. Jenkins server
 
+Current setup: Jenkins runs on the EaseMySeat machine (the same Jenkins that builds EaseMySeat);
+nothing Jenkins-related is installed on HostDzire. See `ops/jenkins/EASEMYSEAT-SETUP.md` for the
+jobs, credential IDs and agent labels to create there. The dedicated-server steps below are the
+original alternative and are not used in the current setup.
+
 Ubuntu LTS, 4 vCPU, 8 GB memory, 80 GB disk, Docker Engine with the Compose plugin. Open port 22, and ports 80 and 443
 if GitHub's webhook will be used. Never use HostDzire for this.
 
@@ -89,7 +94,10 @@ then fails, which is expected that one time.
 1. Merge to `main`. School-ERP-Pipeline tests, scans, builds and runs QA.
 2. Release → Deploy-Production → enter the full commit SHA. An older commit also needs its pipeline build number.
 3. A release approver accepts. If migrations are pending, a database approver reads `plan.txt` and accepts it.
-4. The job takes a backup, proves it restores, migrates if approved, deploys both images and checks the public address.
+4. The job takes a backup, proves it restores, migrates if approved, deploys all three images
+   (backend, frontend, student web) and checks the public address. The student web runs at
+   `/student/` on this address; reinstall the release wrapper and compose files first
+   (`install-release-access.sh`) so the wrapper knows the student-web service.
 
 | Result | Meaning |
 |---|---|

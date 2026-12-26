@@ -123,6 +123,14 @@ def check_isolation(site: Site, password: str) -> None:
     print("ok schools are isolated")
 
 
+def check_student(site: Site) -> None:
+    # The student web is a separate container under /student. Any response below 500 proves the
+    # container and this host's routing are up; the QA/live flows pin its exact image digest.
+    status, _raw, _content_type = site.request("/student/")
+    if status >= 500:
+        raise Failed(f"/student/: HTTP {status}")
+
+
 def check_logo(site: Site) -> None:
     boundary = "smoke"
     body = (
@@ -146,6 +154,8 @@ def main(argv: list[str]) -> int:
     try:
         check_release(site, sha)
         check_frontend(site)
+        if os.environ.get("STUDENT_IMAGE"):
+            check_student(site)
         if mode == "live":
             check_login(site, os.environ["SMOKE_EMAIL"], os.environ["SMOKE_PASSWORD"])
         elif mode == "qa":

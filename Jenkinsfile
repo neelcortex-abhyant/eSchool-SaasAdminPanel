@@ -10,11 +10,13 @@ pipeline {
     timeout(time: 4, unit: 'HOURS')
     timestamps()
     copyArtifactPermission('/Release/Deploy-Production')
+    copyArtifactPermission('/Student-Web-Pipeline')
   }
 
   environment {
     BACKEND_REPO = 'ghcr.io/neelcortex-abhyant/school-erp-backend'
     FRONTEND_REPO = 'ghcr.io/neelcortex-abhyant/school-erp-frontend'
+    STUDENT_REPO = 'ghcr.io/neelcortex-abhyant/school-erp-student-web'
     TRIVY = 'aquasec/trivy:0.77.0'
     GITLEAKS = 'zricethezav/gitleaks:v8.30.1'
   }
@@ -96,6 +98,36 @@ pipeline {
       }
     }
 
+    stage('Student web release') {
+      // The student web lives in its own repository and releases on its own commits. This stage
+      // pins the exact student SHA and image digest its last green pipeline published, verifies
+      // the image revision label, and puts both into release.properties with the other two.
+      when { branch 'main' }
+      agent { label 'docker' }
+      steps {
+        copyArtifacts projectName: '/Student-Web-Pipeline', filter: 'student-web.properties', selector: lastSuccessful()
+        script {
+          def props = [:]
+          readFile('student-web.properties').readLines().each { line ->
+            def parts = line.trim().split('=', 2)
+            if (parts.size() == 2) { props[parts[0]] = parts[1] }
+          }
+          env.STUDENT_SHA = props.STUDENT_SHA ?: ''
+          env.STUDENT_IMAGE = props.STUDENT_IMAGE ?: ''
+          if (!(env.STUDENT_SHA ==~ /[0-9a-f]{40}/) || !(env.STUDENT_IMAGE ==~ /ghcr\.io\/neelcortex-abhyant\/school-erp-student-web@sha256:[0-9a-f]{64}/)) {
+            error 'Student-Web-Pipeline has not produced a valid student-web.properties. Run it first.'
+          }
+          currentBuild.description += "\nstudent ${env.STUDENT_SHA.take(7)} ${env.STUDENT_IMAGE}"
+        }
+        sh '''
+          set -eu
+          docker pull -q "$STUDENT_IMAGE" >/dev/null
+          revision=$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$STUDENT_IMAGE")
+          test "$revision" = "$STUDENT_SHA"
+        '''
+      }
+    }
+
     stage('Deploy-QA') {
       when { branch 'main' }
       steps {
@@ -103,6 +135,8 @@ pipeline {
           string(name: 'GIT_SHA', value: env.GIT_SHA),
           string(name: 'BACKEND_IMAGE', value: env.BACKEND_IMAGE),
           string(name: 'FRONTEND_IMAGE', value: env.FRONTEND_IMAGE),
+          string(name: 'STUDENT_SHA', value: env.STUDENT_SHA),
+          string(name: 'STUDENT_IMAGE', value: env.STUDENT_IMAGE),
         ]
       }
     }
@@ -116,6 +150,8 @@ pipeline {
           GIT_SHA=${env.GIT_SHA}
           BACKEND_IMAGE=${env.BACKEND_IMAGE}
           FRONTEND_IMAGE=${env.FRONTEND_IMAGE}
+          STUDENT_SHA=${env.STUDENT_SHA}
+          STUDENT_IMAGE=${env.STUDENT_IMAGE}
           """.stripIndent()
         archiveArtifacts artifacts: 'release.properties', fingerprint: true
       }

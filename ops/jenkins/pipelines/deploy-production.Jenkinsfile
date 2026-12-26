@@ -48,7 +48,12 @@ pipeline {
           }
           env.BACKEND_IMAGE = release.BACKEND_IMAGE
           env.FRONTEND_IMAGE = release.FRONTEND_IMAGE
-          currentBuild.description = "production ${params.GIT_SHA}\n${env.BACKEND_IMAGE}\n${env.FRONTEND_IMAGE}"
+          env.STUDENT_SHA = release.STUDENT_SHA
+          env.STUDENT_IMAGE = release.STUDENT_IMAGE
+          if (!(env.STUDENT_SHA ==~ /[0-9a-f]{40}/) || !(env.STUDENT_IMAGE ==~ /ghcr\.io\/neelcortex-abhyant\/school-erp-student-web@sha256:[0-9a-f]{64}/)) {
+            error 'That pipeline build has no student web release. Run School-ERP-Pipeline on main again.'
+          }
+          currentBuild.description = "production ${params.GIT_SHA}\n${env.BACKEND_IMAGE}\n${env.FRONTEND_IMAGE}\n${env.STUDENT_IMAGE}"
         }
       }
     }
@@ -85,7 +90,7 @@ pipeline {
           sshUserPrivateKey(credentialsId: 'hostdzire-deploy-ssh', keyFileVariable: 'DEPLOY_KEY', usernameVariable: 'DEPLOY_USER'),
         ]) {
           script {
-            def code = sh(returnStatus: true, script: 'bash ops/ci/hostdzire.sh deploy "$GIT_SHA" "$BACKEND_IMAGE" "$FRONTEND_IMAGE"')
+            def code = sh(returnStatus: true, script: 'bash ops/ci/hostdzire.sh deploy "$GIT_SHA" "$BACKEND_IMAGE" "$FRONTEND_IMAGE" "$STUDENT_SHA" "$STUDENT_IMAGE"')
             if (code == 20) { env.OUTCOME = 'BLOCKED'; error 'BLOCKED by a safety check on HostDzire. Nothing changed.' }
             if (code == 30) { env.OUTCOME = 'ROLLED BACK'; error 'The release failed its checks. HostDzire restored the previous one.' }
             if (code != 0) { env.OUTCOME = 'NEEDS ATTENTION'; error "The release ended with code ${code}. Check HostDzire now." }

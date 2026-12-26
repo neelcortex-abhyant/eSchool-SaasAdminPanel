@@ -68,6 +68,20 @@ services:
     mem_limit: 512m
     networks: [qa]
 
+  student-web:
+    image: ${STUDENT_IMAGE:?}
+    environment:
+      NODE_ENV: production
+      NODE_PORT: "3000"
+      NEXT_PUBLIC_BASE_PATH: /student
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/student/').then(r=>process.exit(r.status<500?0:1),()=>process.exit(1))"]
+      interval: 3s
+      timeout: 5s
+      retries: 30
+    mem_limit: 512m
+    networks: [qa]
+
   nginx:
     image: nginx:1.29.8
     volumes:
@@ -78,6 +92,8 @@ services:
         condition: service_healthy
       web:
         condition: service_healthy
+      student-web:
+        condition: service_healthy
     networks: [qa]
 
   smoke:
@@ -85,6 +101,7 @@ services:
     profiles: [tools]
     environment:
       QA_PASSWORD: ${QA_PASSWORD:?}
+      STUDENT_IMAGE: ${STUDENT_IMAGE:-}
       PYTHONDONTWRITEBYTECODE: "1"
     volumes:
       - .:/ci:ro

@@ -1,4 +1,5 @@
-// The nine jobs. Applied at every start by casc.yaml. Parameters and schedules repeat what the
+// The ten jobs. Applied at every start by casc.yaml on the dedicated server; on the shared
+// EaseMySeat Jenkins the same definitions are created once (see EASEMYSEAT-SETUP.md). Parameters and schedules repeat what the
 // Jenkinsfiles declare, because Jenkins learns those only after a job's first run.
 
 def repo = 'https://github.com/neelcortex-abhyant/eSchool-SaasAdminPanel'
@@ -59,11 +60,34 @@ job('Backend-CI', 'backend-ci', 'Lint, offline tests, migrations and tests on Po
 job('Frontend-CI', 'frontend-ci', 'Lint report, type check, tests and production build.') {
   parameters { stringParam('GIT_SHA', '', 'Full commit SHA to test') }
 }
+
+// The student web is a separate repository with its own Jenkinsfile at its root. Its last green
+// build's student-web.properties joins the release record in School-ERP-Pipeline.
+pipelineJob('Student-Web-Pipeline') {
+  description('Student web checks, image build and registry push by digest.')
+  definition {
+    cpsScm {
+      lightweight(true)
+      scriptPath('Jenkinsfile')
+      scm {
+        git {
+          remote {
+            url('https://github.com/neelcortex-abhyant/eSchool-SaasStudentWebCode.git')
+            credentials('github-app-school-erp')
+          }
+          branch('main')
+        }
+      }
+    }
+  }
+}
 job('Deploy-QA', 'deploy-qa', 'The published images with an empty database and made-up data, on this server.') {
   parameters {
     stringParam('GIT_SHA', '', 'Full commit SHA')
     stringParam('BACKEND_IMAGE', '', 'Backend image with @sha256 digest')
     stringParam('FRONTEND_IMAGE', '', 'Frontend image with @sha256 digest')
+    stringParam('STUDENT_SHA', '', 'Student-web image commit SHA')
+    stringParam('STUDENT_IMAGE', '', 'Student-web image with @sha256 digest')
   }
 }
 
@@ -137,10 +161,10 @@ job('Release/Backup-Verification', 'backup-verification', 'Restores the newest b
 }
 
 listView('School ERP') {
-  description('All nine jobs')
+  description('All ten jobs')
   recurse(true)
   jobs {
-    names('School-ERP-Pipeline', 'Backend-CI', 'Frontend-CI', 'Deploy-QA', 'Release/Deploy-Production',
+    names('School-ERP-Pipeline', 'Backend-CI', 'Frontend-CI', 'Student-Web-Pipeline', 'Deploy-QA', 'Release/Deploy-Production',
       'Release/Database-Migration', 'Release/Rollback', 'Release/Health-Monitoring', 'Release/Backup-Verification')
   }
   columns { status(); weather(); name(); lastSuccess(); lastFailure(); lastDuration(); buildButton() }

@@ -61,6 +61,23 @@ services:
     networks:
       - instituteera
 
+  student-web:
+    image: ${STUDENT_IMAGE:-school-erp-student-web:none}
+    pull_policy: never
+    container_name: school-erp-student-web
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      NODE_PORT: "3000"
+      NEXT_PUBLIC_BASE_PATH: /student
+    ports:
+      - "127.0.0.1:3001:3000"
+    mem_limit: 512m
+    security_opt: ["no-new-privileges:true"]
+    logging: *logging
+    networks:
+      - instituteera
+
   # Old rehearsal copy (data from Oct 2026). Never promote it; see RUNBOOK.md.
   db:
     image: postgres:18

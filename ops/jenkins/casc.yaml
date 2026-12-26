@@ -1,6 +1,10 @@
 # Jenkins configuration as code. ${lower_case} names are files in /run/secrets; ${UPPER_CASE} names are
 # environment variables from docker-compose.yml. Changes made in the web page are lost on restart,
 # except user accounts.
+#
+# NOTE: this file and docker-compose.yml describe the original dedicated Jenkins server. On the
+# shared EaseMySeat Jenkins do not apply them; create the same credential IDs and jobs there
+# instead. See EASEMYSEAT-SETUP.md.
 
 jenkins:
   systemMessage: "School ERP CI/CD. Configured from ops/jenkins in the repository."

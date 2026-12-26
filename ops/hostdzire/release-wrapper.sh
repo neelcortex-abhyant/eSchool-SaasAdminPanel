@@ -11,7 +11,8 @@
 #   verify-backup [file name]                       restore-test an existing backup
 #   migrate-plan <sha> <backend image>              pending migrations and their SQL; changes nothing
 #   migrate <sha> <backend image> <current> <head> <sql sha256> [allow-risky]
-#   deploy <sha> <backend image> <frontend image>   both images; restores the old pair if checks fail
+#   deploy <sha> <backend image> <frontend image> [student sha] [student image]
+#                                             all images; restores the old set if checks fail
 #   rollback                                        previous pair of images; never touches the database
 #
 # Exit codes: 0 done, 2 bad request, 20 blocked by a safety check (nothing changed),
@@ -44,8 +45,10 @@ BACKUPS=$ROOT/var/lib/instituteera/backups
 CERT=$ROOT/etc/school-erp/tls/live/school-erp-ip/fullchain.pem
 BACKEND=ghcr.io/neelcortex-abhyant/school-erp-backend
 FRONTEND=ghcr.io/neelcortex-abhyant/school-erp-frontend
+STUDENT=ghcr.io/neelcortex-abhyant/school-erp-student-web
 API_URL=http://127.0.0.1:8000
 WEB_URL=http://127.0.0.1:3000
+STUDENT_URL=http://127.0.0.1:3001
 
 REQUIRE_OFFSITE=1          # migrations need a backup that also left this server
 BACKUP_VALID_SECONDS=7200  # how long a verified backup authorises a migration
@@ -104,7 +107,7 @@ alembic_in() {
 only_revision() { sed -nE 's/^([A-Za-z0-9_]+)( \(.*\))?$/\1/p' | tail -n 1; }
 
 candidate_env() {
-  printf 'RELEASE_SHA=%s\nAPI_IMAGE=%s\nWEB_IMAGE=%s\n' "$1" "$2" "$3"
+  printf 'RELEASE_SHA=%s\nAPI_IMAGE=%s\nWEB_IMAGE=%s\nSTUDENT_IMAGE=%s\n' "$1" "$2" "$3" "${4:-}"
 }
 
 # --- release -------------------------------------------------------------
@@ -125,26 +128,43 @@ snapshot_current() {
 
 start_release() {
   local env_file=$1
+  local -a services=(api)
   if [[ -n $(value "$env_file" WEB_IMAGE) ]]; then
-    compose "$env_file" up -d --no-build --no-deps api web
+    services+=(web)
   else
     # The release before the frontend moved here had no frontend container.
     docker rm -f school-erp-web >/dev/null 2>&1 || true
-    compose "$env_file" up -d --no-build --no-deps api
   fi
+  if [[ -n $(value "$env_file" STUDENT_IMAGE) ]]; then
+    services+=(student-web)
+  else
+    docker rm -f school-erp-student-web >/dev/null 2>&1 || true
+  fi
+  compose "$env_file" up -d --no-build --no-deps "${services[@]}"
+}
+
+student_ok() {
+  local code
+  code=$(curl -s -m 10 -o /dev/null -w '%{http_code}' "$STUDENT_URL/student/" 2>/dev/null || true)
+  case "$code" in
+    2*|3*|4*) return 0 ;;
+    *) return 1 ;;
+  esac
 }
 
 release_ok() {
-  local env_file=$1 sha web try
+  local env_file=$1 sha web student try
   sha=$(value "$env_file" RELEASE_SHA)
   web=$(value "$env_file" WEB_IMAGE)
+  student=$(value "$env_file" STUDENT_IMAGE)
   for ((try = 1; try <= HEALTH_TRIES; try++)); do
     if curl -fsS -m 10 -o /dev/null "$API_URL/health/ready" 2>/dev/null \
       && [[ $(served_sha "$API_URL/health") == "$sha" ]] \
       && { [[ -z $web ]] || {
         [[ $(served_sha "$WEB_URL/api/frontend-version") == "$sha" ]] \
           && curl -fsS -m 10 -o /dev/null "$WEB_URL/login" 2>/dev/null
-      }; }; then
+      }; } \
+      && { [[ -z $student ]] || student_ok; }; then
       return 0
     fi
     sleep "$HEALTH_WAIT"
@@ -156,8 +176,10 @@ remove_old_images() {
   local repo id keep
   keep=$(docker image inspect -f '{{.Id}}' \
     "$(value "$STATE/current.env" API_IMAGE)" "$(value "$STATE/current.env" WEB_IMAGE)" \
-    "$(value "$STATE/previous.env" API_IMAGE)" "$(value "$STATE/previous.env" WEB_IMAGE)" 2>/dev/null || true)
-  for repo in "$BACKEND" "$FRONTEND"; do
+    "$(value "$STATE/current.env" STUDENT_IMAGE)" \
+    "$(value "$STATE/previous.env" API_IMAGE)" "$(value "$STATE/previous.env" WEB_IMAGE)" \
+    "$(value "$STATE/previous.env" STUDENT_IMAGE)" 2>/dev/null || true)
+  for repo in "$BACKEND" "$FRONTEND" "$STUDENT"; do
     # Newest first; only this system's own images.
     docker images --no-trunc --format '{{.ID}}' "$repo" | awk '!seen[$0]++' | tail -n "+$((KEEP_IMAGES + 1))" \
       | while read -r id; do
@@ -167,15 +189,22 @@ remove_old_images() {
 }
 
 deploy() {
-  [[ $# -eq 3 ]] || refuse "deploy <sha> <backend image> <frontend image>"
-  local sha=$1 api=$2 web=$3 free current head
+  [[ $# -eq 3 || $# -eq 5 ]] || refuse "deploy <sha> <backend image> <frontend image> [student sha] [student image]"
+  local sha=$1 api=$2 web=$3 student_sha=${4:-} student=${5:-} free current head
   need_sha "$sha"; need_image "$BACKEND" "$api"; need_image "$FRONTEND" "$web"
+  if [[ -n $student ]]; then
+    # The student web releases on its own commits, so its revision is checked against its own SHA.
+    need_sha "$student_sha"; need_image "$STUDENT" "$student"
+  fi
   lock
   free=$(df -Pm "$STATE" | awk 'NR==2 {print $4}')
   ((free >= MIN_FREE_MB)) || blocked "only ${free} MB of disk free"
   fetch_image "$api" "$sha"
   fetch_image "$web" "$sha"
-  candidate_env "$sha" "$api" "$web" >"$STATE/candidate.env"
+  if [[ -n $student ]]; then
+    fetch_image "$student" "$student_sha"
+  fi
+  candidate_env "$sha" "$api" "$web" "$student" >"$STATE/candidate.env"
 
   current=$(alembic_in "$STATE/candidate.env" current 2>/dev/null | only_revision) || true
   head=$(alembic_in "$STATE/candidate.env" heads 2>/dev/null | only_revision) || true
@@ -183,7 +212,7 @@ deploy() {
   [[ $current == "$head" ]] || blocked "database is at $current, this release needs $head: run Database-Migration first"
 
   snapshot_current
-  log "DEPLOY start sha=$sha backend=$api frontend=$web previous=$(value "$STATE/before.env" RELEASE_SHA)"
+  log "DEPLOY start sha=$sha backend=$api frontend=$web student=${student:-none} previous=$(value "$STATE/before.env" RELEASE_SHA)"
   if start_release "$STATE/candidate.env" && release_ok "$STATE/candidate.env"; then
     mv "$STATE/before.env" "$STATE/previous.env"
     mv "$STATE/candidate.env" "$STATE/current.env"
@@ -195,6 +224,7 @@ deploy() {
   log "DEPLOY failed sha=$sha; restoring the previous release"
   docker logs --tail 40 instituteera-api >"$STATE/failed-$sha-api.log" 2>&1 || true
   docker logs --tail 40 school-erp-web >"$STATE/failed-$sha-web.log" 2>&1 || true
+  docker logs --tail 40 school-erp-student-web >"$STATE/failed-$sha-student.log" 2>&1 || true
   if start_release "$STATE/before.env" && release_ok "$STATE/before.env"; then
     log "RESTORED sha=$(value "$STATE/before.env" RELEASE_SHA) after failed $sha"
     exit 30
@@ -337,7 +367,7 @@ status() {
   local name
   if [[ -f $STATE/current.env ]]; then cat "$STATE/current.env"; else say "RELEASE_SHA=$(served_sha "$API_URL/health" || true)"; fi
   if [[ -f $STATE/previous.env ]]; then sed 's/^/PREVIOUS_/' "$STATE/previous.env"; fi
-  for name in instituteera-api school-erp-web school-erp-postgres; do
+  for name in instituteera-api school-erp-web school-erp-student-web school-erp-postgres; do
     docker inspect -f '{{.Name}} {{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{end}} restarts={{.RestartCount}}' "$name" 2>/dev/null || true
   done
   if [[ -f $LOG ]]; then tail -n 15 "$LOG"; fi
@@ -355,7 +385,7 @@ report() {
   say "MEMORY_AVAILABLE_MB=$available"
   ((available > 300)) || problem "only ${available} MB of memory available"
 
-  for name in instituteera-api school-erp-web school-erp-postgres; do
+  for name in instituteera-api school-erp-web school-erp-student-web school-erp-postgres; do
     restarts=$(docker inspect -f '{{.RestartCount}}' "$name" 2>/dev/null) || continue
     say "RESTARTS $name=$restarts"
     ((restarts < 5)) || problem "$name restarted $restarts times"
