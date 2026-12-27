@@ -1,0 +1,49 @@
+# The two frontends on HostDzire, apart from the backend's Compose project, so releasing one can't
+# touch the API or its settings. Started by frontend-release.sh, which supplies the image digests.
+#
+# docker-compose.yml (the full release) also defines these containers. Before the first full release,
+# remove this project: docker compose -p school-erp-frontends -f frontends.compose.yml down
+name: school-erp-frontends
+
+x-common: &common
+  pull_policy: never
+  restart: unless-stopped
+  mem_limit: 512m
+  security_opt: ["no-new-privileges:true"]
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "5"
+  networks:
+    - instituteera
+
+services:
+  admin-web:
+    <<: *common
+    image: ${ADMIN_WEB_IMAGE:-school-erp-frontend:none}
+    container_name: school-erp-web
+    environment:
+      BACKEND_URL: http://instituteera-api:8000
+    volumes:
+      # Owned by uid 10001; install-frontend-release.sh creates it.
+      - /var/lib/instituteera/school-logos:/app/data/school-logos
+    ports:
+      - "127.0.0.1:3000:3000"
+
+  student-web:
+    <<: *common
+    image: ${STUDENT_WEB_IMAGE:-school-erp-student-web:none}
+    container_name: school-erp-student-web
+    environment:
+      # Served at the root of student.instituteera.in. Must match the build (frontend-release.Jenkinsfile);
+      # the image's own default is /student.
+      NEXT_PUBLIC_BASE_PATH: ""
+      NODE_PORT: "3000"
+    ports:
+      - "127.0.0.1:3001:3000"
+
+networks:
+  instituteera:
+    name: instituteera_net
+    external: true
