@@ -1,4 +1,4 @@
-// Frontend-CI: called by School-ERP-Pipeline with an exact commit. Uses no credentials beyond reading
+// eschoolsaasfrontend: called by School-ERP-Pipeline with an exact commit. Uses no credentials beyond reading
 // the repository.
 
 pipeline {
@@ -14,7 +14,12 @@ pipeline {
   }
 
   // Node 22, as in the image. On Node 25 and later the tests fail: Node's own localStorage hides jsdom's.
-  environment { NODE = 'node:22-bookworm-slim' }
+  // Jenkins runs in a container here, but Docker resolves mounts on the host, so /var/jenkins_home has
+  // to be given as its host path. Memory is limited because live sites share this machine.
+  environment {
+    HOST_HOME = '/srv/jenkins/home'
+    NODE = 'node:22-bookworm-slim'
+  }
 
   stages {
     stage('Checkout') {
@@ -31,7 +36,7 @@ pipeline {
           test "$(git rev-parse HEAD)" = "$GIT_SHA"
           printf '%s\\n' '#!/bin/sh' \
             'exec docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -e CI=1 -e NEXT_TELEMETRY_DISABLED=1 \\' \
-            '  -v "$WORKSPACE:/src" -w /src/admin-web "$NODE" sh -c "$1"' >run
+            '  --memory 1800m --memory-swap 2800m --cpus 1.5 -v "$HOST_HOME${WORKSPACE#/var/jenkins_home}:/src" -w /src/admin-web "$NODE" sh -c "$1"' >run
           chmod +x run
         '''
       }

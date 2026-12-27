@@ -36,10 +36,10 @@ pipeline {
     stage('Checks') {
       parallel {
         stage('Backend-CI') {
-          steps { build job: '/Backend-CI', parameters: [string(name: 'GIT_SHA', value: env.GIT_SHA)] }
+          steps { build job: '/eschoolsaasbackend', parameters: [string(name: 'GIT_SHA', value: env.GIT_SHA)] }
         }
         stage('Frontend-CI') {
-          steps { build job: '/Frontend-CI', parameters: [string(name: 'GIT_SHA', value: env.GIT_SHA)] }
+          steps { build job: '/eschoolsaasfrontend', parameters: [string(name: 'GIT_SHA', value: env.GIT_SHA)] }
         }
         stage('Secrets and dependencies') {
           agent { label 'docker' }

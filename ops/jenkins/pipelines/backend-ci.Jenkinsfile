@@ -1,4 +1,4 @@
-// Backend-CI: called by School-ERP-Pipeline with an exact commit. Uses no credentials beyond reading
+// eschoolsaasbackend: called by School-ERP-Pipeline with an exact commit. Uses no credentials beyond reading
 // the repository. The PostgreSQL tests erase their database, so it is created and destroyed here.
 
 pipeline {
@@ -9,11 +9,14 @@ pipeline {
   options {
     buildDiscarder(logRotator(numToKeepStr: '50'))
     skipDefaultCheckout()
-    timeout(time: 150, unit: 'MINUTES')
+    timeout(time: 300, unit: 'MINUTES')
     timestamps()
   }
 
+  // Jenkins runs in a container here, but Docker resolves mounts on the host, so /var/jenkins_home has
+  // to be given as its host path. Memory is limited because live sites share this machine.
   environment {
+    HOST_HOME = '/srv/jenkins/home'
     PYTHON = 'python:3.12-slim-bookworm'
     PG = "erp-ci-pg-${env.BUILD_NUMBER}"
     NET = "erp-ci-${env.BUILD_NUMBER}"
@@ -36,7 +39,7 @@ pipeline {
           # Same steps for every stage: this repository at /src, tools installed once in .venv.
           printf '%s\\n' '#!/bin/sh' \
             'exec docker run --rm --network "$NET" -u "$(id -u):$(id -g)" -e HOME=/tmp -e TEST_DATABASE_URL -e ALLOW_TEST_MIGRATIONS \\' \
-            '  -v "$WORKSPACE:/src" -w /src/backend "$PYTHON" sh -c "PATH=/src/.venv/bin:\\$PATH; $1"' >run
+            '  --memory 1g --cpus 1.5 -v "$HOST_HOME${WORKSPACE#/var/jenkins_home}:/src" -w /src/backend "$PYTHON" sh -c "PATH=/src/.venv/bin:\\$PATH; $1"' >run
           chmod +x run
         '''
       }
@@ -62,7 +65,7 @@ pipeline {
       steps {
         sh '''
           set -eu
-          docker run -d --name "$PG" --network "$NET" --tmpfs /var/lib/postgresql \
+          docker run -d --name "$PG" --network "$NET" --memory 1g --tmpfs /var/lib/postgresql \
             -e POSTGRES_HOST_AUTH_METHOD=trust postgres:18 -c fsync=off -c max_connections=200 >/dev/null
           for i in $(seq 1 60); do docker exec "$PG" pg_isready -q -h 127.0.0.1 -U postgres && break; sleep 1; done
           docker exec "$PG" createdb -h 127.0.0.1 -U postgres eschool_saas_test
