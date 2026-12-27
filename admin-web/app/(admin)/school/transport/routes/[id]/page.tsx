@@ -13,7 +13,6 @@ import { OPS_LIVE_NOTE } from "@/components/ops/notes";
 import { TeachingPage } from "@/components/teaching/Frame";
 import { Chip, Stat } from "@/components/ui/Badge";
 import { errorMessage } from "@/lib/academics";
-import { isOpsLive } from "@/lib/ops/mode";
 import { transportService } from "@/lib/ops/transport";
 import { stopProblems } from "@/lib/ops/transport-rules";
 import type { Route, Stop } from "@/lib/ops/types";
@@ -73,14 +72,12 @@ function RouteBody({ id }: { id: number }) {
           columns={columns}
           rows={route.stops}
           loading={state.loading}
-          emptyText="No stops yet. Add them in the order the vehicle reaches them in the morning."
+          emptyText="No stops yet. Add them in the order the vehicle reaches them in the morning. Students can be assigned to this route once it has stops."
           actions={(row) => (
             <>
-              {isOpsLive("transport") ? null : (
-                <button className="link-btn" type="button" onClick={() => setEditing(row)}>
-                  Edit
-                </button>
-              )}
+              <button className="link-btn" type="button" onClick={() => setEditing(row)}>
+                Edit
+              </button>
               <button className="link-btn danger" type="button" onClick={() => setRemoving(row)}>
                 Remove
               </button>

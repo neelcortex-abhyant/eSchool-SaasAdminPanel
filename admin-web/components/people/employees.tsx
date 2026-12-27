@@ -36,6 +36,7 @@ import {
 } from "@/lib/people";
 import { email, focusFirstError, phone, required, todayIso, type Errors } from "@/lib/people/validate";
 import { IconStaff, IconTeacher } from "@/lib/icons";
+import { CustomFieldsCard } from "@/components/people/CustomFields";
 
 const PAGE_SIZE = 10;
 const assignmentService = academicsService("assignments");
@@ -686,6 +687,7 @@ function EmployeeProfile({ kind, id }: { kind: EmployeeKind; id: number }) {
           ]}
         />
       </div>
+      <CustomFieldsCard module={kind} id={employee.id} />
       {kind === "teachers" ? <TeacherAssignments teacherId={employee.id} /> : null}
       {support.files ? (
         <InfoCard title="Documents" action={<Link className="link-btn" href={`${copy.base}/${employee.id}/edit`}>Upload</Link>}>

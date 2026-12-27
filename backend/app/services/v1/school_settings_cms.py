@@ -21,6 +21,10 @@ from app.models.tables import (
     SchoolEmailTemplate,
     SchoolFaq,
     SchoolFormField,
+    SchoolFormFieldValue,
+    Staff,
+    Student,
+    User,
     SchoolIntegrationSecret,
     SchoolLeaveSetting,
     SchoolOnlineExamTerms,
@@ -693,12 +697,50 @@ def list_email_templates(
     return _envelope([_email_item(r) for r in rows], total, page, page_size)
 
 
+_TEMPLATE_KEY_RE = re.compile(r"^[a-z][a-z0-9_.-]{0,63}$")
+EMAIL_LOCALES = frozenset({"en", "hi"})
+
+
+def _clean_template_key(value: object) -> str:
+    key = str(value or "").strip().lower()
+    if not key:
+        raise AcademicError(422, "key is required")
+    if not _TEMPLATE_KEY_RE.match(key):
+        raise AcademicError(
+            422,
+            "Template key must start with a letter and use only lowercase letters, digits, underscores, dots or dashes, e.g. fee_reminder",
+        )
+    return key
+
+
+def _clean_locale(value: object) -> str:
+    """No language chosen means English, the default the mailer falls back to."""
+    locale = str(value or "").strip().lower() or "en"
+    if locale not in EMAIL_LOCALES:
+        raise AcademicError(422, "Language must be English (en) or Hindi (hi)")
+    return locale
+
+
+def _assert_template_key_free(db: Session, school_id: int, key: str, exclude_id: int | None = None) -> None:
+    q = select(SchoolEmailTemplate.id).where(
+        SchoolEmailTemplate.school_id == school_id,
+        SchoolEmailTemplate.key == key,
+        SchoolEmailTemplate.deleted_at.is_(None),
+    )
+    if exclude_id is not None:
+        q = q.where(SchoolEmailTemplate.id != exclude_id)
+    if db.scalar(q.limit(1)) is not None:
+        raise AcademicError(409, f"Another template already uses the key {key}")
+
+
 def create_email_template(db: Session, school_id: int, body: dict) -> dict:
     data = sanitize_body(body)
-    key = str(data.get("key") or "").strip()[:64]
+    key = _clean_template_key(data.get("key"))
     subject = str(data.get("subject") or "").strip()[:255]
-    if not key or not subject:
-        raise AcademicError(422, "key and subject are required")
+    if not subject:
+        raise AcademicError(422, "subject is required")
+    locale = _clean_locale(data.get("locale"))
+    _assert_template_key_free(db, school_id, key)
     now = _now()
     row = SchoolEmailTemplate(
         school_id=school_id,
@@ -706,7 +748,7 @@ def create_email_template(db: Session, school_id: int, body: dict) -> dict:
         subject=subject,
         body_text=str(data.get("body_text") or ""),
         body_html=_strip_scripts(data["body_html"]) if data.get("body_html") is not None else None,
-        locale=str(data.get("locale") or "en")[:16],
+        locale=locale,
         created_at=now,
         updated_at=now,
     )
@@ -724,9 +766,8 @@ def update_email_template(db: Session, school_id: int, row_id: int, body: dict) 
     row = _owned(db, SchoolEmailTemplate, row_id, school_id)
     data = sanitize_body(body)
     if "key" in data:
-        key = str(data.get("key") or "").strip()[:64]
-        if not key:
-            raise AcademicError(422, "key is required")
+        key = _clean_template_key(data.get("key"))
+        _assert_template_key_free(db, school_id, key, exclude_id=row.id)
         row.key = key
     if "subject" in data:
         subject = str(data.get("subject") or "").strip()[:255]
@@ -737,8 +778,8 @@ def update_email_template(db: Session, school_id: int, row_id: int, body: dict) 
         row.body_text = str(data.get("body_text") or "")
     if "body_html" in data:
         row.body_html = None if data["body_html"] is None else _strip_scripts(data["body_html"])
-    if "locale" in data and data["locale"] is not None:
-        row.locale = str(data["locale"])[:16]
+    if "locale" in data:
+        row.locale = _clean_locale(data["locale"])
     row.updated_at = _now()
     _commit(db)
     db.refresh(row)
@@ -895,24 +936,74 @@ def list_form_fields(
         .offset((page - 1) * page_size)
         .limit(page_size)
     ).all()
-    return _envelope([_form_field_item(r) for r in rows], total, page, page_size)
+    counts = _form_value_counts(db, school_id, [r.id for r in rows])
+    return _envelope([{**_form_field_item(r), "values_count": counts.get(r.id, 0)} for r in rows], total, page, page_size)
+
+
+_FIELD_KEY_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+
+
+def _clean_field_key(value: object) -> str:
+    key = str(value or "").strip().lower()
+    if not key:
+        raise AcademicError(422, "field_key is required")
+    if not _FIELD_KEY_RE.match(key):
+        raise AcademicError(
+            422,
+            "Field key must start with a letter and use only lowercase letters, digits and underscores (no spaces), e.g. blood_group",
+        )
+    return key
+
+
+def _clean_options(field_type: str, options: object) -> list[str] | dict | None:
+    """Choices for a list field: trimmed, blank and duplicate entries dropped; at least one."""
+    if options is not None and not isinstance(options, (list, dict)):
+        raise AcademicError(422, "options must be a list or object")
+    if field_type != "select":
+        return options  # type: ignore[return-value]
+    raw = list(options.values()) if isinstance(options, dict) else list(options or [])
+    seen: set[str] = set()
+    cleaned: list[str] = []
+    for item in raw:
+        text_value = str(item if not isinstance(item, dict) else item.get("label") or item.get("value") or "").strip()
+        if text_value and text_value.lower() not in seen:
+            seen.add(text_value.lower())
+            cleaned.append(text_value)
+    if not cleaned:
+        raise AcademicError(422, "Add at least one choice for a choice field")
+    return cleaned
+
+
+def _assert_field_key_free(db: Session, school_id: int, entity_type: str, field_key: str, exclude_id: int | None = None) -> None:
+    q = select(SchoolFormField.id).where(
+        SchoolFormField.school_id == school_id,
+        SchoolFormField.field_key == field_key,
+        SchoolFormField.deleted_at.is_(None),
+    )
+    # "All users" fields appear on every record's form, so their keys can't repeat any other
+    # field's key, and a student/staff/parent key can't repeat an "all users" key.
+    if entity_type != "user":
+        q = q.where(SchoolFormField.entity_type.in_([entity_type, "user"]))
+    if exclude_id is not None:
+        q = q.where(SchoolFormField.id != exclude_id)
+    if db.scalar(q.limit(1)) is not None:
+        raise AcademicError(409, f"Another field already uses the key {field_key}")
 
 
 def create_form_field(db: Session, school_id: int, body: dict) -> dict:
     data = sanitize_body(body)
     entity_type = str(data.get("entity_type") or "").strip().lower()
     field_type = str(data.get("field_type") or "").strip().lower()
-    field_key = str(data.get("field_key") or "").strip()[:64]
     label = str(data.get("label") or "").strip()[:255]
     if entity_type not in FORM_ENTITY_TYPES:
         raise AcademicError(422, f"Invalid entity_type: {entity_type}")
     if field_type not in FORM_FIELD_TYPES:
         raise AcademicError(422, f"Invalid field_type: {field_type}")
-    if not field_key or not label:
-        raise AcademicError(422, "field_key and label are required")
-    options = data.get("options")
-    if options is not None and not isinstance(options, (list, dict)):
-        raise AcademicError(422, "options must be a list or object")
+    if not label:
+        raise AcademicError(422, "label is required")
+    field_key = _clean_field_key(data.get("field_key"))
+    _assert_field_key_free(db, school_id, entity_type, field_key)
+    options = _clean_options(field_type, data.get("options"))
     now = _now()
     row = SchoolFormField(
         school_id=school_id,
@@ -946,10 +1037,9 @@ def update_form_field(db: Session, school_id: int, row_id: int, body: dict) -> d
             raise AcademicError(422, f"Invalid field_type: {ft}")
         row.field_type = ft
     if "field_key" in data:
-        fk = str(data.get("field_key") or "").strip()[:64]
-        if not fk:
-            raise AcademicError(422, "field_key is required")
-        row.field_key = fk
+        row.field_key = _clean_field_key(data.get("field_key"))
+    if "field_key" in data or "entity_type" in data:
+        _assert_field_key_free(db, school_id, row.entity_type, row.field_key, exclude_id=row.id)
     if "label" in data:
         label = str(data.get("label") or "").strip()[:255]
         if not label:
@@ -957,10 +1047,8 @@ def update_form_field(db: Session, school_id: int, row_id: int, body: dict) -> d
         row.label = label
     if "required" in data:
         row.required = 1 if data.get("required") in (1, True, "1", "true") else 0
-    if "options" in data:
-        options = data["options"]
-        if options is not None and not isinstance(options, (list, dict)):
-            raise AcademicError(422, "options must be a list or object")
+    if "options" in data or "field_type" in data:
+        options = _clean_options(row.field_type, data["options"] if "options" in data else _parse_json(row.options_json))
         row.options_json = json.dumps(options) if options is not None else None
     if "sort_order" in data and data["sort_order"] is not None:
         row.sort_order = int(data["sort_order"])
@@ -975,7 +1063,167 @@ def soft_delete_form_field(db: Session, school_id: int, row_id: int) -> dict:
     row.deleted_at = _now()
     row.updated_at = row.deleted_at
     _commit(db)
+    # Entered values are kept (not shown any more) so an accidental delete loses nothing in the database.
     return {"ok": True, "id": row_id}
+
+
+def _form_value_counts(db: Session, school_id: int, field_ids: list[int]) -> dict[int, int]:
+    if not field_ids:
+        return {}
+    rows = db.execute(
+        select(SchoolFormFieldValue.field_id, func.count(SchoolFormFieldValue.id))
+        .where(
+            SchoolFormFieldValue.school_id == school_id,
+            SchoolFormFieldValue.field_id.in_(field_ids),
+            SchoolFormFieldValue.value_text.is_not(None),
+            SchoolFormFieldValue.value_text != "",
+        )
+        .group_by(SchoolFormFieldValue.field_id)
+    ).all()
+    return {int(field_id): int(count) for field_id, count in rows}
+
+
+# ---- Form field values (what people entered) ----
+
+VALUE_ENTITY_TYPES = frozenset({"student", "staff", "parent"})
+
+
+def _assert_value_entity(db: Session, school_id: int, entity_type: str, entity_id: int) -> None:
+    """Ids match the people pages: students.id for a student, users.id for staff and parents."""
+    if entity_type not in VALUE_ENTITY_TYPES:
+        raise AcademicError(422, f"Invalid entity_type: {entity_type}")
+    if entity_type == "student":
+        row = db.get(Student, entity_id)
+    else:
+        row = db.get(User, entity_id)
+        if row is not None and entity_type == "staff":
+            staff = db.scalar(select(Staff.id).where(Staff.user_id == entity_id, Staff.school_id == school_id).limit(1))
+            row = row if staff is not None else None
+    if row is None or getattr(row, "school_id", None) != school_id or getattr(row, "deleted_at", None) is not None:
+        raise AcademicError(404, "Record not found")
+
+
+def _fields_for(db: Session, school_id: int, entity_type: str) -> list[SchoolFormField]:
+    return list(
+        db.scalars(
+            select(SchoolFormField)
+            .where(
+                SchoolFormField.school_id == school_id,
+                SchoolFormField.deleted_at.is_(None),
+                SchoolFormField.entity_type.in_([entity_type, "user"]),
+            )
+            .order_by(SchoolFormField.sort_order.asc(), SchoolFormField.id.asc())
+        ).all()
+    )
+
+
+def _coerce_field_value(field: SchoolFormField, raw: object) -> str | None:
+    """Validate one entered value against its field; returns the stored text (None = empty)."""
+    from datetime import date as _date
+
+    if raw is None or (isinstance(raw, str) and raw.strip() == ""):
+        if int(field.required or 0):
+            raise AcademicError(422, f"{field.label} is required")
+        return None
+    kind = field.field_type
+    if kind == "number":
+        try:
+            number = float(str(raw).strip())
+        except ValueError:
+            raise AcademicError(422, f"{field.label} must be a number") from None
+        if number != number or number in (float("inf"), float("-inf")):
+            raise AcademicError(422, f"{field.label} must be a number")
+        return str(int(number)) if number.is_integer() else str(number)
+    if kind == "date":
+        try:
+            return _date.fromisoformat(str(raw).strip()[:10]).isoformat()
+        except ValueError:
+            raise AcademicError(422, f"{field.label} must be a date (YYYY-MM-DD)") from None
+    if kind == "boolean":
+        text_value = str(raw).strip().lower()
+        if raw is True or text_value in ("1", "true", "yes"):
+            return "1"
+        if raw is False or text_value in ("0", "false", "no"):
+            return "0"
+        raise AcademicError(422, f"{field.label} must be yes or no")
+    if kind == "select":
+        choices = _parse_json(field.options_json)
+        allowed = [str(c).strip() for c in (choices.values() if isinstance(choices, dict) else choices or [])]
+        text_value = str(raw).strip()
+        match = next((c for c in allowed if c.lower() == text_value.lower()), None)
+        if match is None:
+            raise AcademicError(422, f"{field.label}: choose one of {', '.join(allowed)}")
+        return match
+    text_value = str(raw).strip()
+    if len(text_value) > 2000:
+        raise AcademicError(422, f"{field.label} is too long (2000 characters at most)")
+    return text_value
+
+
+def get_form_field_values(db: Session, school_id: int, entity_type: str, entity_id: int) -> dict:
+    et = str(entity_type or "").strip().lower()
+    _assert_value_entity(db, school_id, et, entity_id)
+    fields = _fields_for(db, school_id, et)
+    stored = {
+        v.field_id: v.value_text
+        for v in db.scalars(
+            select(SchoolFormFieldValue).where(
+                SchoolFormFieldValue.school_id == school_id,
+                SchoolFormFieldValue.entity_type == et,
+                SchoolFormFieldValue.entity_id == entity_id,
+            )
+        ).all()
+    }
+    items = [{**_form_field_item(f), "value": stored.get(f.id)} for f in fields]
+    return {"entity_type": et, "entity_id": entity_id, "items": items}
+
+
+def put_form_field_values(db: Session, school_id: int, entity_type: str, entity_id: int, values: dict) -> dict:
+    """Save values by field_key. Keys left out keep their value; unknown keys are refused."""
+    et = str(entity_type or "").strip().lower()
+    _assert_value_entity(db, school_id, et, entity_id)
+    if not isinstance(values, dict):
+        raise AcademicError(422, "values must be an object of field_key: value")
+    fields = {f.field_key: f for f in _fields_for(db, school_id, et)}
+    unknown = [k for k in values if k not in fields]
+    if unknown:
+        raise AcademicError(422, f"Unknown field: {', '.join(sorted(unknown))}")
+    existing = {
+        v.field_id: v
+        for v in db.scalars(
+            select(SchoolFormFieldValue).where(
+                SchoolFormFieldValue.school_id == school_id,
+                SchoolFormFieldValue.entity_type == et,
+                SchoolFormFieldValue.entity_id == entity_id,
+            )
+        ).all()
+    }
+    # Required fields must end up filled, whether sent now or saved before.
+    for key, field in fields.items():
+        if int(field.required or 0) and key not in values and not (existing.get(field.id) and existing[field.id].value_text):
+            raise AcademicError(422, f"{field.label} is required")
+    now = _now()
+    for key, raw in values.items():
+        field = fields[key]
+        stored = _coerce_field_value(field, raw)
+        row = existing.get(field.id)
+        if row is None:
+            db.add(
+                SchoolFormFieldValue(
+                    school_id=school_id,
+                    field_id=field.id,
+                    entity_type=et,
+                    entity_id=entity_id,
+                    value_text=stored,
+                    created_at=now,
+                    updated_at=now,
+                )
+            )
+        else:
+            row.value_text = stored
+            row.updated_at = now
+    _commit(db)
+    return get_form_field_values(db, school_id, et, entity_id)
 
 
 # ---- Contact inquiries ----

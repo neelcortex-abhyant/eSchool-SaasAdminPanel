@@ -6,15 +6,16 @@ import { apiBlobUrl } from "@/lib/api";
 /** Downloads a PDF the server makes for signed-in users (fetched with the session token, then saved). */
 export function PdfDownload({ path, fileName, label = "Download PDF", className = "btn-pill btn-pill-green-soft" }: { path: string; fileName: string; label?: string; className?: string }) {
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
   return (
+    <>
     <button
       className={className}
       type="button"
       disabled={busy}
       onClick={async () => {
         setBusy(true);
-        setFailed(false);
+        setFailed(null);
         try {
           const url = await apiBlobUrl(path);
           const link = document.createElement("a");
@@ -24,8 +25,8 @@ export function PdfDownload({ path, fileName, label = "Download PDF", className 
           link.click();
           link.remove();
           setTimeout(() => URL.revokeObjectURL(url), 1000);
-        } catch {
-          setFailed(true);
+        } catch (caught) {
+          setFailed(caught instanceof Error && caught.message ? caught.message : "The download didn't work.");
         } finally {
           setBusy(false);
         }
@@ -33,5 +34,11 @@ export function PdfDownload({ path, fileName, label = "Download PDF", className 
     >
       {busy ? "Downloading…" : failed ? "Couldn't download, try again" : label}
     </button>
+    {failed ? (
+      <span className="field-error" role="alert">
+        {failed}
+      </span>
+    ) : null}
+    </>
   );
 }

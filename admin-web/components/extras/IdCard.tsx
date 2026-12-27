@@ -51,7 +51,7 @@ export function initials(name: string): string {
 }
 
 /** One ID card, front and back, at CR80 size (85.6 × 54 mm) when printed. */
-export function IdCardView({ card, school }: { card: CardData; school: CardSchool }) {
+export function IdCardView({ card, school, outlineCustom = false }: { card: CardData; school: CardSchool; outlineCustom?: boolean }) {
   const label = card.kind === "student" ? "Student" : "Staff";
   const image = safeImage(card.image);
   return (
@@ -77,18 +77,33 @@ export function IdCardView({ card, school }: { card: CardData; school: CardSchoo
           </div>
         </div>
         {safeImage(card.code) ? <img className="idc-code" src={safeImage(card.code) as string} alt="QR code" /> : null}
-        {card.front ? <p className="idc-note">{card.front}</p> : null}
+        {card.front ? <p className={`idc-note${outlineCustom ? " idc-custom" : ""}`}>{card.front}</p> : null}
       </article>
       <article className="idc idc-back" aria-label={`${label} ID card, back`}>
         <header className="idc-band idc-band-thin">
+          {school.logo ? <img className="idc-logo" src={school.logo} alt="" /> : null}
           <span className="idc-school">{school.name}</span>
         </header>
         <div className="idc-back-body">
-          {card.back ? <p className="idc-back-text">{card.back}</p> : null}
-          {school.address ? <p className="idc-small">{school.address}</p> : null}
-          {school.phone ? <p className="idc-small">Phone: {school.phone}</p> : null}
-          <p className="idc-small idc-return">If found, please return to the school.</p>
+          {card.back ? <p className={`idc-back-text${outlineCustom ? " idc-custom" : ""}`}>{card.back}</p> : null}
+          {school.address || school.phone ? (
+            <dl className="idc-contact">
+              {school.address ? (
+                <div>
+                  <dt>Address</dt>
+                  <dd>{school.address}</dd>
+                </div>
+              ) : null}
+              {school.phone ? (
+                <div>
+                  <dt>Phone</dt>
+                  <dd>{school.phone}</dd>
+                </div>
+              ) : null}
+            </dl>
+          ) : null}
         </div>
+        <footer className="idc-return">If found, please return to the school.</footer>
       </article>
     </div>
   );

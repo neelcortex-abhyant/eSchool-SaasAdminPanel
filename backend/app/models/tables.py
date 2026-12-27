@@ -2912,6 +2912,28 @@ class SchoolFormField(Base, TimestampMixin):
     deleted_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
 
 
+class SchoolFormFieldValue(Base, TimestampMixin):
+    """A value someone entered for a school's extra (custom) field, per person record.
+
+    entity_type is the record's kind (student, staff, parent); entity_id is the id the people
+    pages use: students.id for a student, users.id for staff (teachers too) and parents. Fields defined "for all users" store
+    their values under the record's own kind.
+    """
+
+    __tablename__ = "school_form_field_values"
+    __table_args__ = (
+        UniqueConstraint("field_id", "entity_type", "entity_id", name="uq_school_form_field_values_field_entity"),
+        Index("ix_school_form_field_values_school_entity", "school_id", "entity_type", "entity_id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    school_id: Mapped[int] = mapped_column(Integer, ForeignKey("schools.id"), nullable=False, index=True)
+    field_id: Mapped[int] = mapped_column(Integer, ForeignKey("school_form_fields.id"), nullable=False, index=True)
+    entity_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    entity_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    value_text: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+
 class ContactInquiry(Base, TimestampMixin):
     __tablename__ = "contact_inquiries"
     __table_args__ = (Index("ix_contact_inquiries_school_status", "school_id", "status"),)

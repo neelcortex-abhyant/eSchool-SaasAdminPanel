@@ -11,6 +11,7 @@ import { StatusAction } from "@/components/people/StatusAction";
 import { ResetParentPassword } from "@/components/people/ResetParentPassword";
 import { peopleService, peopleSupport } from "@/lib/people";
 import { IconUsers } from "@/lib/icons";
+import { CustomFieldsCard } from "@/components/people/CustomFields";
 
 const service = peopleService("parents");
 const support = peopleSupport("parents");
@@ -80,6 +81,7 @@ function ParentProfile({ id }: { id: number }) {
           ]}
         />
       </div>
+      <CustomFieldsCard module="parents" id={parent.id} />
       <ChildrenManager parent={parent} onChanged={reload} editable={false} manageHref={support.edit ? `/school/parents/${parent.id}/edit` : undefined} />
     </div>
   );

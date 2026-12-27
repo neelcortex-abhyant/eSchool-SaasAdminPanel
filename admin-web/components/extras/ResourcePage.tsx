@@ -214,7 +214,7 @@ function ResourceBody({
       {removing ? (
         <ConfirmDialog
           title={`Delete this ${config.noun}?`}
-          body="It will be removed from the list. This can't be undone here."
+          body={config.deleteWarning?.(removing) ?? "It will be removed from the list. This can't be undone here."}
           confirmLabel="Delete"
           tone="danger"
           pending={pending}

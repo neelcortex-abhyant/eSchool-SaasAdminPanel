@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useCallback, useState } from "react";
 import { DataTable, type Column } from "@/components/ui/DataTable";
 import { ErrorAlert } from "@/components/ui/ErrorAlert";
@@ -40,6 +41,7 @@ export default function RoutesPage() {
 
 function RoutesBody({ editing, setEditing }: { editing: Route | "new" | null; setEditing: (value: Route | "new" | null) => void }) {
   const toast = useToast();
+  const router = useRouter();
   const state = useOptions(useCallback(() => transportService().routes(), []));
   const [searchInput, setSearchInput] = useState("");
   const search = useDebounced(searchInput.trim().toLowerCase());
@@ -106,9 +108,15 @@ function RoutesBody({ editing, setEditing }: { editing: Route | "new" | null; se
         <RouteForm
           route={editing === "new" ? null : editing}
           onClose={() => setEditing(null)}
-          onSaved={(created) => {
+          onSaved={(saved, created) => {
             setEditing(null);
-            toast("success", created ? "Route added. Open it to add stops." : "Route saved.");
+            if (created) {
+              // A new route has no stops, and students can't be assigned until it does.
+              toast("success", "Route added. Now add its stops in travel order.");
+              router.push(`/school/transport/routes/${saved.id}`);
+              return;
+            }
+            toast("success", "Route saved.");
             void state.reload();
           }}
         />
@@ -117,7 +125,7 @@ function RoutesBody({ editing, setEditing }: { editing: Route | "new" | null; se
   );
 }
 
-function RouteForm({ route, onClose, onSaved }: { route: Route | null; onClose: () => void; onSaved: (created: boolean) => void }) {
+function RouteForm({ route, onClose, onSaved }: { route: Route | null; onClose: () => void; onSaved: (saved: Route, created: boolean) => void }) {
   const vehicles = useOptions(useCallback(() => transportService().vehicles(), []));
   const [name, setName] = useState(route?.name ?? "");
   const [description, setDescription] = useState(route?.description ?? "");
@@ -134,8 +142,8 @@ function RouteForm({ route, onClose, onSaved }: { route: Route | null; onClose: 
     errors.clear();
     setSaving(true);
     try {
-      await transportService().saveRoute({ name, description: description || null, vehicle_id: vehicleId ? Number(vehicleId) : null, status: active ? 1 : 0 }, route?.id);
-      onSaved(!route);
+      const saved = await transportService().saveRoute({ name, description: description || null, vehicle_id: vehicleId ? Number(vehicleId) : null, status: active ? 1 : 0 }, route?.id);
+      onSaved(saved, !route);
     } catch (caught) {
       errors.fromError(caught, "Unable to save the route.");
       setSaving(false);
@@ -157,6 +165,16 @@ function RouteForm({ route, onClose, onSaved }: { route: Route | null; onClose: 
       />
       <TextAreaField id="rt-description" label="Description" span maxLength={255} value={description} onChange={setDescription} />
       <StatusToggle id="rt-active" checked={active} onChange={setActive} label="Active" />
+      {route ? (
+        <p className="muted field-span">
+          {route.stops.length ? `${route.stops.length} stop${route.stops.length === 1 ? "" : "s"}. ` : "No stops yet. "}
+          <Link className="teach-strong-link" href={`/school/transport/routes/${route.id}`}>
+            Manage stops
+          </Link>
+        </p>
+      ) : (
+        <p className="muted field-span">After saving you'll add the route's stops, in the order the vehicle reaches them.</p>
+      )}
     </FormModal>
   );
 }

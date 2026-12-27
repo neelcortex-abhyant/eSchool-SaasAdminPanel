@@ -12,6 +12,7 @@ import { StatusAction } from "@/components/people/StatusAction";
 import { formatDate, GENDERS, peopleService, peopleSupport } from "@/lib/people";
 import { IconUsers } from "@/lib/icons";
 import { StudentSignInDetails, useSchoolCode } from "@/components/school/appSignIn";
+import { CustomFieldsCard } from "@/components/people/CustomFields";
 
 const service = peopleService("students");
 const support = peopleSupport("students");
@@ -85,6 +86,7 @@ function StudentProfile({ id }: { id: number }) {
           ]}
         />
       </div>
+      <CustomFieldsCard module="students" id={student.id} />
       <InfoCard title="App sign-in">
         <StudentSignInDetails schoolCode={schoolCode} admissionNo={student.admission_no} email={student.email} />
       </InfoCard>

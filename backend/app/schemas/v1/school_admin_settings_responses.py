@@ -26,6 +26,7 @@ __all__ = [
     "OnlineAssessmentQuestionsImportOut",
     "OnlineExamTermsOut",
     "UserFormFieldOut",
+    "UserFormFieldValuesOut",
     "SupportTicketOut",
     "SupportTicketMessageOut",
     "ContactInquiryOut",
@@ -208,6 +209,7 @@ class OnlineExamTermsOut(_Out):
 
 class UserFormFieldOut(_Out):
     id: int
+    values_count: int | None = None
     entity_type: str
     field_key: str
     label: str
@@ -217,6 +219,18 @@ class UserFormFieldOut(_Out):
     sort_order: int = 0
     updated_at: str | None = None
     created_at: str | None = None
+
+
+class UserFormFieldValueOut(UserFormFieldOut):
+    value: str | None = None
+
+
+class UserFormFieldValuesOut(_Out):
+    """One person's extra fields (theirs and the "all users" ones) with the saved values."""
+
+    entity_type: str
+    entity_id: int
+    items: list[UserFormFieldValueOut] = Field(default_factory=list)
 
 
 class SupportTicketOut(_Out):

@@ -12,7 +12,7 @@ import { ExtrasPage, StudentSearch } from "@/components/extras/Frame";
 import { Chip, Stat, type ChipTone } from "@/components/ui/Badge";
 import { errorMessage } from "@/lib/academics";
 import { create, displayValue, getOne, listRows, replace, staffDirectory, update, type Raw, type StaffRef } from "@/lib/extras/api";
-import { CARD_PLACEHOLDERS, idCardBody, parseIdCardSettings, type CardKind, type IdCardSettings } from "@/lib/extras/idCards";
+import { CARD_PLACEHOLDERS, idCardBody, idCardTextWarnings, parseIdCardSettings, type CardKind, type IdCardSettings } from "@/lib/extras/idCards";
 import { IdCardView, useCardSchool, type CardData } from "@/components/extras/IdCard";
 import type { StudentRow } from "@/lib/people";
 import { num, optStr, str } from "@/lib/teaching/client";
@@ -516,8 +516,8 @@ export function IdCardSettingsPage() {
 const SAMPLE: Record<CardKind, { title: string; lines: [string, string][]; values: Record<string, string> }> = {
   student: {
     title: "Diya Patel",
-    lines: [["Class", "5 A"], ["Roll no.", "12"], ["Admission no.", "ADM2026001"], ["Guardian", "Kiran Patel"], ["Session", "2026-27"]],
-    values: { name: "Diya Patel", class: "5 A", roll_number: "12", admission_no: "ADM2026001", guardian: "Kiran Patel", session: "2026-27" },
+    lines: [["Class", "Class 5 A"], ["Roll no.", "12"], ["Admission no.", "ADM2026001"], ["Guardian", "Kiran Patel"], ["Session", "2026-27"]],
+    values: { name: "Diya Patel", class: "Class 5", section: "A", roll_number: "12", admission_no: "ADM2026001", guardian: "Kiran Patel", session: "2026-27" },
   },
   staff: {
     title: "Ravi Kumar",
@@ -595,12 +595,13 @@ function IdCardSettingsBody() {
           </p>
           <div className="form-field">
             <label htmlFor="idc-front">Front side text</label>
-            <textarea id="idc-front" rows={3} value={values[kind].front} placeholder={kind === "student" ? "Valid for the session {session}" : "Staff of the school"} onFocus={() => setSide("front")} onChange={(event) => set(event.target.value, "front")} />
+            <textarea id="idc-front" rows={3} value={values[kind].front} placeholder={kind === "student" ? "Valid for the session {session}" : "Staff of the school"} onFocus={() => setSide("front")} onChange={(event) => set(event.target.value, "front")} aria-describedby="idc-front-hint" />
+            <TextWarnings id="idc-front-hint" warnings={idCardTextWarnings(kind, "front", values[kind].front)} hint="Printed under the details. Keep it short: one or two lines fit." />
           </div>
           <div className="form-field">
             <label htmlFor="idc-back">Back side text</label>
-            <textarea id="idc-back" rows={3} value={values[kind].back} placeholder="Emergency: 1800 000 0000" onFocus={() => setSide("back")} onChange={(event) => set(event.target.value, "back")} />
-            <p className="field-hint">The school's address and phone are added on the back automatically.</p>
+            <textarea id="idc-back" rows={3} value={values[kind].back} placeholder="Emergency: 1800 000 0000" onFocus={() => setSide("back")} onChange={(event) => set(event.target.value, "back")} aria-describedby="idc-back-hint" />
+            <TextWarnings id="idc-back-hint" warnings={idCardTextWarnings(kind, "back", values[kind].back)} hint="The school's address and phone are added on the back automatically. Label any number, e.g. Emergency: 1800 000 0000." />
           </div>
           <div className="form-field">
             <span className="field-label">Insert into the {side} side</span>
@@ -617,11 +618,25 @@ function IdCardSettingsBody() {
           </button>
         </section>
         <section className="resource-card idc-preview" aria-label="Preview">
-          <p className="field-label">Preview with sample details</p>
-          <IdCardView card={preview} school={school} />
+          <p className="field-label">Preview</p>
+          <p className="muted">
+            {sample.title} is a made-up {kind === "student" ? "student" : "staff member"}: each real card shows that person&apos;s own photo and details. Your text is outlined with a dashed line (the outline doesn&apos;t print).
+          </p>
+          <IdCardView card={preview} school={school} outlineCustom />
         </section>
       </div>
     </form>
+  );
+}
+
+function TextWarnings({ id, warnings, hint }: { id: string; warnings: string[]; hint: string }) {
+  if (!warnings.length) return <p className="field-hint" id={id}>{hint}</p>;
+  return (
+    <div id={id} className="alert alert-info idc-warnings" role="status">
+      {warnings.map((line) => (
+        <p key={line}>{line}</p>
+      ))}
+    </div>
   );
 }
 

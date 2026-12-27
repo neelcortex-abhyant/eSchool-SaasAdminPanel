@@ -48,6 +48,7 @@ export default function SettingsPage() {
   const [dob, setDob] = useState("");
   const [currentAddress, setCurrentAddress] = useState("");
   const [permanentAddress, setPermanentAddress] = useState("");
+  const [sameAddress, setSameAddress] = useState(false);
   const [image, setImage] = useState("");
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [twoFactor, setTwoFactor] = useState(false);
@@ -77,6 +78,8 @@ export default function SettingsPage() {
       setDob((result.data.dob || "").slice(0, 10));
       setCurrentAddress(result.data.current_address || "");
       setPermanentAddress(result.data.permanent_address || "");
+      const current = (result.data.current_address || "").trim();
+      setSameAddress(Boolean(current) && current === (result.data.permanent_address || "").trim());
       setImage(result.data.image || "");
       setTwoFactor(result.data.two_factor_enabled === 1);
       setLoading(false);
@@ -102,10 +105,15 @@ export default function SettingsPage() {
       setError("Enter a date of birth.");
       return;
     }
-    if (!currentAddress.trim() || !permanentAddress.trim()) {
-      setError("Enter the current and permanent address.");
+    if (!currentAddress.trim()) {
+      setError("Enter the current address.");
       return;
     }
+    if (!sameAddress && !permanentAddress.trim()) {
+      setError("Enter the permanent address, or tick Same as current address.");
+      return;
+    }
+    const permanent = sameAddress ? currentAddress.trim() : permanentAddress.trim();
     setSaving(true);
     setError("");
     const fullBody = {
@@ -116,7 +124,7 @@ export default function SettingsPage() {
       gender,
       dob,
       current_address: currentAddress.trim(),
-      permanent_address: permanentAddress.trim(),
+      permanent_address: permanent,
       image: image || null,
       two_factor_enabled: twoFactor ? 1 : 0,
     };
@@ -224,7 +232,29 @@ export default function SettingsPage() {
             </div>
             <div className="form-field">
               <label htmlFor="profile-permanent">Permanent address *</label>
-              <textarea id="profile-permanent" value={permanentAddress} onChange={(event) => setPermanentAddress(event.target.value)} required maxLength={512} />
+              <textarea
+                id="profile-permanent"
+                value={sameAddress ? currentAddress : permanentAddress}
+                onChange={(event) => setPermanentAddress(event.target.value)}
+                required={!sameAddress}
+                readOnly={sameAddress}
+                aria-describedby="profile-same-hint"
+                maxLength={512}
+              />
+              <label className="profile-check" htmlFor="profile-same">
+                <input
+                  id="profile-same"
+                  type="checkbox"
+                  checked={sameAddress}
+                  onChange={(event) => {
+                    // Unticking keeps the copied text so it can be edited from there.
+                    if (!event.target.checked) setPermanentAddress(currentAddress);
+                    setSameAddress(event.target.checked);
+                  }}
+                />
+                Same as current address
+              </label>
+              <span id="profile-same-hint" className="muted">{sameAddress ? "Follows the current address as you edit it." : ""}</span>
             </div>
           </div>
           <label className="profile-check">

@@ -173,11 +173,18 @@ export async function loadLeaves(types: LeaveType[]): Promise<LeaveRequest[]> {
       const reason = optStr(row.leave_type) ? str(row.reason ?? row.name) : legacy.reason;
       const from = str(row.from_date).slice(0, 10);
       const to = str(row.to_date).slice(0, 10);
+      const person = people.find((item) => item.user_id === userId);
       return {
         id: num(row.id),
         user_id: userId,
-        person_name: people.find((person) => person.user_id === userId)?.name ?? `User #${userId}`,
-        kind: row.student_id !== null && row.student_id !== undefined ? "student" : kindOf(userId, people),
+        person_name: optStr(row.applicant_name) ?? person?.name ?? `User #${userId}`,
+        kind: row.student_id !== null && row.student_id !== undefined ? "student" : row.applicant_type === "teacher" ? "teacher" : row.applicant_type === "staff" ? "staff" : kindOf(userId, people),
+        employee_id: optStr(row.employee_id) ?? person?.employee_code ?? null,
+        designation: optStr(row.designation) ?? (person?.designation || null),
+        department: optStr(row.department) ?? person?.department ?? null,
+        applied_on: optStr(row.created_at)?.slice(0, 10) ?? null,
+        decided_by: optStr(row.decided_by_name),
+        decided_at: optStr(row.decided_at)?.slice(0, 16).replace("T", " ") ?? null,
         leave_type: type,
         reason,
         from_date: from,
