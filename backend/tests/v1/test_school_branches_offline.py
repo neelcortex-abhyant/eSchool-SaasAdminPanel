@@ -28,7 +28,7 @@ def test_alembic_head_is_0046():
     cfg.set_main_option("script_location", str(BACKEND_ROOT / "alembic"))
     script = ScriptDirectory.from_config(cfg)
     heads = script.get_heads()
-    assert heads == ["20261106_0048"]
+    assert heads == ["20261217_0050"]
     assert script.get_revision("20261106_0048").down_revision == "20261106_0047"
     assert script.get_revision("20261106_0047").down_revision == "20261105_0046"
     assert script.get_revision("20261105_0046").down_revision == "20261030_0045"

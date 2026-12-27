@@ -175,7 +175,6 @@ def verify_checkout_payment(
                 entity_id=row.id,
                 school_id=row.school_id,
                 metadata=_remote_metadata(remote, payment_id),
-                commit=False,
             )
             _commit_or_raise(db)
             raise PaymentOrderError("Payment does not match the order", status_code=409)
@@ -211,7 +210,6 @@ def verify_checkout_payment(
             entity_id=row.id,
             school_id=row.school_id,
             metadata={"status": row.status, "order_id": row.gateway_order_id},
-            commit=False,
         )
     _commit_or_raise(db)
     try:
@@ -349,7 +347,6 @@ def _apply_refund(db: Session, event: _ParsedEvent) -> WebhookOutcome:
         entity_id=row.id,
         school_id=row.school_id,
         metadata={"bill_id": row.bill_id, "amount_paise": refunded},
-        commit=False,
     )
     _add_event(db, event, row.id, OUTCOME_APPLIED)
     db.commit()
@@ -390,7 +387,6 @@ def _settle_capture(db: Session, row: PaymentTransaction, *, actor: User | None)
                 "bill_status": None if bill is None else bill.status,
                 "refund_required": True,
             },
-            commit=False,
         )
         return _SETTLE_REFUSED
     wrote = False
@@ -405,7 +401,6 @@ def _settle_capture(db: Session, row: PaymentTransaction, *, actor: User | None)
             entity_id=bill.id,
             school_id=bill.school_id,
             metadata={"status": bill.status, "payment_transaction_id": row.id},
-            commit=False,
         )
         wrote = True
     if find_invoice_for_payment(db, row.id) is None:
@@ -540,7 +535,6 @@ def _record_problem(
             "expected_amount_paise": int(row.amount_paise),
             "expected_currency": row.currency,
         },
-        commit=False,
     )
     _add_event(db, event, row.id if link else None, outcome)
 

@@ -77,8 +77,8 @@ Every School Admin has the platform role `role: "school_admin"`. On top of that,
 
 | Key | Label | Permissions |
 |---|---|---|
-| `school_admin` | School Admin | All nine permissions |
-| `academic_admin` | Academic Admin | `dashboard.view`, `students.manage`, `teachers.manage`, `exams.manage`, `attendance.manage`, `reports.view` |
+| `school_admin` | School Admin | All ten permissions |
+| `academic_admin` | Academic Admin | `dashboard.view`, `students.manage`, `teachers.manage`, `staff.manage`, `exams.manage`, `attendance.manage`, `reports.view` |
 | `accounts_admin` | Accounts Admin | `dashboard.view`, `fees.manage`, `reports.view` |
 
 An admin with several roles gets the union of their permissions.
@@ -107,12 +107,12 @@ Use `GET /super-admin/roles` and `GET /super-admin/permissions` to build pickers
     {
       "key": "school_admin",
       "label": "School Admin",
-      "permissions": ["dashboard.view", "school.manage", "students.manage", "teachers.manage", "fees.manage", "exams.manage", "attendance.manage", "reports.view", "settings.manage"]
+      "permissions": ["dashboard.view", "school.manage", "students.manage", "teachers.manage", "staff.manage", "fees.manage", "exams.manage", "attendance.manage", "reports.view", "settings.manage"]
     },
     {
       "key": "academic_admin",
       "label": "Academic Admin",
-      "permissions": ["dashboard.view", "students.manage", "teachers.manage", "exams.manage", "attendance.manage", "reports.view"]
+      "permissions": ["dashboard.view", "students.manage", "teachers.manage", "staff.manage", "exams.manage", "attendance.manage", "reports.view"]
     },
     {
       "key": "accounts_admin",
@@ -132,6 +132,7 @@ Use `GET /super-admin/roles` and `GET /super-admin/permissions` to build pickers
     {"key": "school.manage", "label": "School Management"},
     {"key": "students.manage", "label": "Student Management"},
     {"key": "teachers.manage", "label": "Teacher Management"},
+    {"key": "staff.manage", "label": "Staff Management"},
     {"key": "fees.manage", "label": "Fees"},
     {"key": "exams.manage", "label": "Exams"},
     {"key": "attendance.manage", "label": "Attendance"},
@@ -176,7 +177,7 @@ Mock:
   "school_name": "ABC Public School",
   "status": 1,
   "roles": ["school_admin"],
-  "permissions": ["dashboard.view", "school.manage", "students.manage", "teachers.manage", "fees.manage", "exams.manage", "attendance.manage", "reports.view", "settings.manage"],
+  "permissions": ["dashboard.view", "school.manage", "students.manage", "teachers.manage", "staff.manage", "fees.manage", "exams.manage", "attendance.manage", "reports.view", "settings.manage"],
   "created_at": "2026-10-16T10:00:00Z",
   "invite_sent": null
 }
@@ -284,7 +285,7 @@ Mock `200`:
       "school_name": "ABC Public School",
       "status": 1,
       "roles": ["academic_admin"],
-      "permissions": ["dashboard.view", "students.manage", "teachers.manage", "exams.manage", "attendance.manage", "reports.view"],
+      "permissions": ["dashboard.view", "students.manage", "teachers.manage", "staff.manage", "exams.manage", "attendance.manage", "reports.view"],
       "created_at": "2026-10-16T10:00:00Z",
       "invite_sent": null
     }
@@ -412,8 +413,8 @@ These apply to School Admin tokens on `/api/v1/school-admin/...`, `/api/v1/schoo
 | No or bad token, logged out, session ended by deactivation or password change | `401` | `Not authenticated` |
 | Account deactivated (token still valid) | `403` | `Account inactive` |
 | Not a School Admin (Super Admin or plain user) | `403` | `Forbidden` |
-| School pending approval | `403` | `This school is waiting for approval. You can sign in after it is activated.` |
-| School suspended or deactivated | `403` | `School access is suspended` |
+| School pending approval, or deactivated (`status=0`, `installed=0`) | `403` | `This school is waiting for approval. You can sign in after it is activated.` |
+| School suspended or deleted | `403` | `School access is suspended` |
 | Subscription expired | `403` | `Subscription access is not available` |
 | Role lacks the module's permission | `403` | `Permission denied` |
 | Record belongs to another school | `404` | `Record not found` |

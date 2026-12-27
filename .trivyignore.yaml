@@ -1,0 +1,5 @@
+# Accepted critical findings. Each needs a reason and an end date, after which the build fails again:
+#   - id: CVE-2026-00000
+#     statement: why this cannot be reached here
+#     expired_at: 2027-01-31
+vulnerabilities: []

@@ -132,7 +132,7 @@ def test_modules_revision_chain_0032_through_0038_is_linear():
         rev = script.get_revision(revision)
         assert rev is not None, revision
         assert rev.down_revision == parent, (revision, rev.down_revision)
-    assert script.get_heads() == ["20261106_0048"]
+    assert script.get_heads() == ["20261217_0050"]
 
 
 def test_school_domain_columns_match_migration_0038():

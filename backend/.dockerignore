@@ -1,0 +1,10 @@
+# Only what the image needs. New files stay out unless listed here.
+*
+!requirements.txt
+!alembic.ini
+!alembic/
+!app/
+**/__pycache__/
+**/*.pyc
+**/.env
+**/.env.*

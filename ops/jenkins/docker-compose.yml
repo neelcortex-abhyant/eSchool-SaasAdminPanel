@@ -1,0 +1,103 @@
+# Independent Jenkins server (its own VPS). Never run this on HostDzire.
+# Settings: .env next to this file. Secrets: files in /etc/school-erp-jenkins, owned by uid 1000, mode 0400.
+# See ops/hostdzire/RUNBOOK.md.
+
+name: school-erp-jenkins
+
+x-common: &common
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options: { max-size: 10m, max-file: "5" }
+
+services:
+  controller:
+    <<: *common
+    build: { context: ., target: controller }
+    # Reach the dashboard through an SSH tunnel: ssh -L 8080:127.0.0.1:8080 <jenkins server>
+    ports: ["127.0.0.1:8080:8080"]
+    environment:
+      JENKINS_PUBLIC_URL: ${JENKINS_PUBLIC_URL:-http://127.0.0.1:8080/}
+      DEPLOY_HOST: 163.227.192.33
+      RELEASE_APPROVERS: ${RELEASE_APPROVERS:?comma-separated Jenkins user names}
+      DATABASE_APPROVERS: ${DATABASE_APPROVERS:?comma-separated Jenkins user names}
+      ALERT_EMAIL: ${ALERT_EMAIL:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_USER: ${SMTP_USER:-}
+      GITHUB_APP_ID: ${GITHUB_APP_ID:?}
+      GHCR_USER: ${GHCR_USER:?}
+      DEPLOY_USER: deploy
+      SMOKE_EMAIL: ${SMOKE_EMAIL:?}
+    volumes: ["jenkins-home:/var/jenkins_home"]
+    secrets:
+      - admin_password
+      - agent_ssh_key
+      - github_app_key
+      - github_webhook_secret
+      - ghcr_token
+      - smtp_password
+      - hostdzire_deploy_key
+      - smoke_password
+    mem_limit: 2g
+    networks: [agents, web]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8080/login"]
+      interval: 30s
+      timeout: 10s
+      retries: 10
+      start_period: 180s
+
+  docker-agent:
+    <<: *common
+    build:
+      context: .
+      target: docker-agent
+      args: { DOCKER_GID: "${DOCKER_GID:?run: stat -c %g /var/run/docker.sock}" }
+    environment: { JENKINS_AGENT_SSH_PUBKEY: "${AGENT_SSH_PUBKEY:?}" }
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      # Same path inside and outside, so workspaces can be mounted into test containers.
+      - /srv/jenkins-agent:/srv/jenkins-agent
+    networks: [agents]
+
+  release-agent:
+    <<: *common
+    build: { context: ., target: release-agent }
+    environment: { JENKINS_AGENT_SSH_PUBKEY: "${AGENT_SSH_PUBKEY:?}" }
+    volumes:
+      - release-agent:/home/jenkins/agent
+      # HostDzire's SSH host key, checked by a person when it was recorded.
+      - /etc/school-erp-jenkins/hostdzire_known_hosts:/etc/school-erp/known_hosts:ro
+    mem_limit: 768m
+    networks: [agents]
+
+  # Optional: receives GitHub's webhook over HTTPS. Start with --profile public.
+  caddy:
+    <<: *common
+    image: caddy:2.11.2-alpine
+    profiles: [public]
+    ports: ["80:80", "443:443"]
+    environment: { JENKINS_PUBLIC_HOST: "${JENKINS_PUBLIC_HOST:-}" }
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+    networks: [web]
+
+networks:
+  agents:
+  web:
+
+volumes:
+  jenkins-home:
+  release-agent:
+  caddy-data:
+
+secrets:
+  admin_password: { file: /etc/school-erp-jenkins/admin_password }
+  agent_ssh_key: { file: /etc/school-erp-jenkins/agent_ssh_key }
+  github_app_key: { file: /etc/school-erp-jenkins/github_app_key }
+  github_webhook_secret: { file: /etc/school-erp-jenkins/github_webhook_secret }
+  ghcr_token: { file: /etc/school-erp-jenkins/ghcr_token }
+  smtp_password: { file: /etc/school-erp-jenkins/smtp_password }
+  hostdzire_deploy_key: { file: /etc/school-erp-jenkins/hostdzire_deploy_key }
+  smoke_password: { file: /etc/school-erp-jenkins/smoke_password }

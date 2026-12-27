@@ -1,0 +1,12 @@
+node_modules
+.next
+.env
+.env.*
+data
+docs
+qa
+tests
+coverage
+*.tsbuildinfo
+Dockerfile
+.dockerignore
