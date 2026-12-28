@@ -312,6 +312,19 @@ def evaluate_submission(
     return result
 
 
+def homework_attachment(db: Session, school_id: int, user: User, homework_id: int, index: int):
+    resolve_active_teacher(db, school_id, user)
+    _assert_owns_homework(db, school_id, homework_id, user.id)
+    return homework_svc.homework_attachment(db, school_id, homework_id, index)
+
+
+def submission_attachment(db: Session, school_id: int, user: User, submission_id: int, index: int):
+    resolve_active_teacher(db, school_id, user)
+    row = _owned(db, HomeworkSubmission, submission_id, school_id)
+    _assert_owns_homework(db, school_id, row.homework_id, user.id)
+    return homework_svc.submission_attachment(db, school_id, submission_id, index)
+
+
 def append_homework_attachment(
     db: Session,
     school_id: int,

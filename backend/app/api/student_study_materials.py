@@ -6,13 +6,13 @@ Identity from ``require_student_user``; enrollment/class-section scoping in serv
 from __future__ import annotations
 
 from typing import Tuple
-from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
 from app.api.deps import require_student_user
+from app.api.downloads import download_response
 from app.models.tables import School, User
 from app.services.v1 import school_study_materials as materials_svc
 from app.services.v1.school_academics import AcademicError
@@ -25,16 +25,6 @@ def _run(action):
         return action()
     except AcademicError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from None
-
-
-def _download_response(data: bytes, content_type: str, filename: str | None) -> Response:
-    safe_name = (filename or "download").replace('"', "")
-    headers = {
-        "Content-Disposition": f'attachment; filename="{safe_name}"; filename*=UTF-8\'\'{quote(safe_name)}',
-        "X-Content-Type-Options": "nosniff",
-        "Cache-Control": "private, no-store",
-    }
-    return Response(content=data, media_type=content_type, headers=headers)
 
 
 @router.get("/student/study-materials")
@@ -85,4 +75,4 @@ def student_download_study_material(
     data, content_type, filename = _run(
         lambda: materials_svc.get_student_file_bytes(db, school.id, user, material_id)
     )
-    return _download_response(data, content_type, filename)
+    return download_response(data, content_type, filename)

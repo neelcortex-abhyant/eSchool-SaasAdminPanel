@@ -9,6 +9,7 @@ from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.utils import get_openapi
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.api.admin import router as admin_router
 from app.api.admin_writes import router as admin_writes_router
@@ -17,6 +18,7 @@ from app.core.cors import cors_middleware_kwargs
 from app.api.docs_access import register_protected_docs
 from app.api.mobile import router as mobile_router
 from app.api.mobile_portal import router as mobile_portal_router
+from app.api.school_logos import router as school_logos_router
 from app.api.staff_and_writes import router as staff_and_writes_router
 from app.api.staff_transport import router as staff_transport_router
 from app.api.student_homework import router as student_homework_router
@@ -30,6 +32,7 @@ from app.api.teacher_staff_flutter import router as teacher_staff_flutter_router
 from app.api.stubs import router as stub_router
 from app.api.v1.router import router as v1_router
 from app.core.config import get_settings
+from app.services.v1.school_branches import BranchError
 
 logging.basicConfig(level=getattr(logging, get_settings().log_level.upper(), logging.INFO))
 logger = logging.getLogger("eschool")
@@ -122,6 +125,12 @@ async def api_error_handler(_request: Request, exc: ApiError):
     return JSONResponse(content=exc.payload)
 
 
+@app.exception_handler(BranchError)
+async def branch_error_handler(_request: Request, exc: BranchError):
+    """Raised while saving, outside the routes' own error mapping."""
+    return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
+
+
 @app.exception_handler(Exception)
 async def unhandled_exception_handler(request: Request, exc: Exception):
     """Catch-all: return JSON 500 with the real error so admin panel can display it.
@@ -139,11 +148,17 @@ async def unhandled_exception_handler(request: Request, exc: Exception):
         type(exc).__name__,
     )
     headers = {"X-Request-ID": request_id} if request_id else None
+    # A database error's text holds the SQL and its values (emails, password hashes).
+    message = (
+        "Database error. Quote the request id to support."
+        if isinstance(exc, SQLAlchemyError)
+        else str(exc) or type(exc).__name__
+    )
     return JSONResponse(
         status_code=500,
         content={
             "error": True,
-            "message": str(exc) or type(exc).__name__,
+            "message": message,
             "code": 500,
             "type": type(exc).__name__,
             "request_id": request_id,
@@ -266,6 +281,7 @@ def health_ready():
 
 app.include_router(mobile_router, prefix="/api")
 app.include_router(student_reads_router, prefix="/api")
+app.include_router(school_logos_router, prefix="/api")
 app.include_router(mobile_portal_router, prefix="/api")
 app.include_router(student_homework_router, prefix="/api")
 app.include_router(student_study_materials_router, prefix="/api")

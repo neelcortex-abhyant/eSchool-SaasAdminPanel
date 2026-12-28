@@ -154,55 +154,204 @@ def _send_fcm_message(access_token: str, project_id: str, message: dict) -> dict
         return {"status_code": resp.status_code, "body": body, "ok": 200 <= resp.status_code < 300}
 
 
-def _audience_users(db: Session, school_id: int, audience: list[str]) -> list[User]:
-    """Resolve school-scoped users with FCM tokens matching audience roles."""
-    normalized = {str(a).strip().lower() for a in audience} or {"all"}
-    q = db.query(User).filter(
-        User.school_id == school_id,
-        User.deleted_at.is_(None),
-        User.fcm_id.isnot(None),
-        User.fcm_id != "",
-    )
-    users = list(q.all())
-    if "all" in normalized:
-        return users
+# Automatic notices about one person. Older rows of these kinds were addressed to a whole role
+# ("parents", "staff"), so they are never shown to other people in the app feeds.
+_PRIVATE_EVENT_PREFIXES = ("leave:", "event:student_absence", "event:fee_reminder")
 
-    staff_user_ids = {
-        int(s.user_id)
-        for s in db.query(Staff).filter(Staff.school_id == school_id).all()
+
+def targeted_audience(user_ids, *, audience: list[str] | None = None) -> dict:
+    """Audience for named users only. An empty list reaches nobody, never everybody."""
+    return {
+        "type": "users",
+        "user_ids": sorted({int(uid) for uid in user_ids if uid}),
+        "roles": [],
+        "audience": list(audience or []),
+        "targeted": True,
     }
-    student_user_ids = {
-        int(s.user_id)
-        for s in db.query(Student)
-        .filter(Student.school_id == school_id, Student.deleted_at.is_(None))
+
+
+def _load_audience(raw: str | None):
+    """Stored audience: a list of audience names, or a dict naming users or roles."""
+    if not raw:
+        return ["all"]
+    try:
+        data = json.loads(raw)
+    except (TypeError, ValueError):
+        return []
+    return data if isinstance(data, (list, dict)) and data else ["all"]
+
+
+def audience_names(raw: str | None) -> list[str]:
+    """Audience as the admin panel shows it. A send to named users has no group name."""
+    data = _load_audience(raw)
+    if isinstance(data, dict):
+        names = data.get("audience") or [str(role).lower() for role in data.get("roles") or []]
+        return list(names) or (["users"] if data.get("user_ids") or data.get("targeted") else ["all"])
+    return [str(item) for item in data]
+
+
+def _user_groups(db: Session, school_id: int, user_ids: set[int]) -> dict[int, set[str]]:
+    """Audience names and role names (lower case) that apply to each user."""
+    groups: dict[int, set[str]] = {uid: set() for uid in user_ids}
+    if not user_ids:
+        return groups
+    from app.models.tables import USER_MODEL, ModelHasRole, Role, StudentGuardian
+
+    students = db.query(Student).filter(
+        Student.school_id == school_id, Student.deleted_at.is_(None)
+    )
+    for (uid,) in students.filter(Student.user_id.in_(user_ids)).with_entities(Student.user_id):
+        groups[int(uid)].add("students")
+    for (uid,) in students.filter(Student.guardian_id.in_(user_ids)).with_entities(
+        Student.guardian_id
+    ):
+        groups[int(uid)].add("parents")
+    linked = (
+        db.query(StudentGuardian.guardian_user_id)
+        .join(Student, Student.id == StudentGuardian.student_id)
+        .filter(
+            StudentGuardian.school_id == school_id,
+            StudentGuardian.deleted_at.is_(None),
+            StudentGuardian.guardian_user_id.in_(user_ids),
+            Student.deleted_at.is_(None),
+        )
+    )
+    for (uid,) in linked:
+        groups[int(uid)].add("parents")
+    for (uid,) in db.query(Staff.user_id).filter(
+        Staff.school_id == school_id, Staff.user_id.in_(user_ids)
+    ):
+        groups[int(uid)].add("staff")
+    roles = (
+        db.query(ModelHasRole.model_id, Role.name)
+        .join(Role, Role.id == ModelHasRole.role_id)
+        .filter(
+            ModelHasRole.model_type == USER_MODEL,
+            ModelHasRole.model_id.in_(user_ids),
+            Role.school_id == school_id,
+        )
+    )
+    for uid, name in roles:
+        key = str(name).strip().lower()
+        groups[int(uid)].add(f"role:{key}")
+        if key == "teacher":
+            groups[int(uid)].update({"teachers", "staff"})
+    return groups
+
+
+def _audience_includes(audience, user_id: int, groups: set[str]) -> bool:
+    if isinstance(audience, dict):
+        user_ids = audience.get("user_ids") or []
+        roles = {str(role).strip().lower() for role in audience.get("roles") or []}
+        if not user_ids and not roles and not audience.get("targeted"):
+            return True
+        if user_ids or audience.get("targeted"):
+            # Roles sent with named users only filtered the sender's picker.
+            try:
+                return int(user_id) in {int(uid) for uid in user_ids}
+            except (TypeError, ValueError):
+                return False
+        return any(f"role:{role}" in groups for role in roles)
+    names = {str(item).strip().lower() for item in audience}
+    return "all" in names or bool(names & groups)
+
+
+def visible_notifications(db: Session, school_id: int, user_id: int, *, limit: int = 100) -> list[Notification]:
+    """Newest notifications addressed to this user, or written by them."""
+    groups = _user_groups(db, school_id, {int(user_id)})[int(user_id)]
+    rows = (
+        db.query(Notification)
+        .filter(
+            Notification.school_id == school_id,
+            Notification.deleted_at.is_(None),
+            Notification.status == 1,
+        )
+        .order_by(Notification.id.desc())
+        .limit(max(limit * 20, 1000))
+    )
+    out: list[Notification] = []
+    for row in rows:
+        audience = _load_audience(row.audience_json)
+        created_by = str(row.created_by or "")
+        if created_by != str(user_id):
+            if isinstance(audience, list) and created_by.startswith(_PRIVATE_EVENT_PREFIXES):
+                continue
+            if not _audience_includes(audience, user_id, groups):
+                continue
+        out.append(row)
+        if len(out) >= limit:
+            break
+    return out
+
+
+def _audience_users(db: Session, school_id: int, audience) -> list[User]:
+    """School users with an FCM token whom the stored audience addresses."""
+    users = (
+        db.query(User)
+        .filter(
+            User.school_id == school_id,
+            User.deleted_at.is_(None),
+            User.fcm_id.isnot(None),
+            User.fcm_id != "",
+        )
         .all()
+    )
+    if isinstance(audience, list) and "all" in {str(a).strip().lower() for a in audience}:
+        return users
+    groups = _user_groups(db, school_id, {int(u.id) for u in users})
+    return [u for u in users if _audience_includes(audience, int(u.id), groups[int(u.id)])]
+
+
+def guardian_user_ids(db: Session, school_id: int, student_ids) -> set[int]:
+    """Guardians of these students, from both the guardian links and the older column."""
+    from app.models.tables import StudentGuardian
+
+    ids = {int(sid) for sid in student_ids}
+    if not ids:
+        return set()
+    out = {
+        int(uid)
+        for (uid,) in db.query(Student.guardian_id).filter(
+            Student.school_id == school_id, Student.id.in_(ids), Student.guardian_id.isnot(None)
+        )
     }
-    guardian_ids = {
-        int(s.guardian_id)
-        for s in db.query(Student)
+    out.update(
+        int(uid)
+        for (uid,) in db.query(StudentGuardian.guardian_user_id).filter(
+            StudentGuardian.school_id == school_id,
+            StudentGuardian.student_id.in_(ids),
+            StudentGuardian.deleted_at.is_(None),
+        )
+    )
+    return out
+
+
+def class_section_user_ids(
+    db: Session, school_id: int, class_section_ids, audience: list[str]
+) -> set[int]:
+    """Students and/or parents of these class sections, as the audience asks."""
+    names = {str(item).strip().lower() for item in audience}
+    rows = (
+        db.query(Student.id, Student.user_id)
         .filter(
             Student.school_id == school_id,
             Student.deleted_at.is_(None),
-            Student.guardian_id.isnot(None),
+            Student.class_section_id.in_([int(cid) for cid in class_section_ids]),
         )
         .all()
-        if s.guardian_id
-    }
-
-    out: list[User] = []
-    for u in users:
-        uid = int(u.id)
-        roles: set[str] = set()
-        if uid in student_user_ids:
-            roles.add("students")
-        if uid in guardian_ids:
-            roles.add("parents")
-        if uid in staff_user_ids:
-            roles.add("staff")
-            roles.add("teachers")  # staff includes teachers for push fan-out
-        if roles & normalized:
-            out.append(u)
+    )
+    out: set[int] = set()
+    if names & {"all", "students"}:
+        out.update(int(uid) for _sid, uid in rows)
+    if names & {"all", "parents"}:
+        out.update(guardian_user_ids(db, school_id, [sid for sid, _uid in rows]))
     return out
+
+
+def _student_name(db: Session, student: Student | None) -> str:
+    user = db.get(User, student.user_id) if student is not None else None
+    name = f"{user.first_name or ''} {user.last_name or ''}".strip() if user is not None else ""
+    return name or "Your child"
 
 
 def _enqueue(
@@ -211,7 +360,7 @@ def _enqueue(
     *,
     title: str,
     body: str,
-    audience: list[str],
+    audience: list[str] | dict,
     created_by: str | None = None,
     idempotency_key: str | None = None,
 ) -> dict:
@@ -269,6 +418,19 @@ def _enqueue(
 
 
 def enqueue_leave_decision(db: Session, school_id: int, leave: Leave, *, decision: str) -> dict:
+    # Only the person who applied is told; for a student that includes the guardians.
+    recipients = {int(leave.user_id)}
+    student = (
+        db.query(Student)
+        .filter(
+            Student.school_id == school_id,
+            Student.user_id == leave.user_id,
+            Student.deleted_at.is_(None),
+        )
+        .first()
+    )
+    if student is not None:
+        recipients |= guardian_user_ids(db, school_id, [student.id])
     title = f"Leave {decision}"
     body = f"Your leave request ({leave.from_date} to {leave.to_date}) was {decision}."
     return _enqueue(
@@ -276,7 +438,7 @@ def enqueue_leave_decision(db: Session, school_id: int, leave: Leave, *, decisio
         school_id,
         title=title,
         body=body,
-        audience=["staff", "teachers"],
+        audience=targeted_audience(recipients),
         created_by=f"leave:{leave.id}",
         idempotency_key=f"leave:{leave.id}:{decision}",
     )
@@ -289,7 +451,7 @@ def enqueue_event(
     event_type: str,
     title: str,
     body: str,
-    audience: list[str] | None = None,
+    audience: list[str] | dict | None = None,
     idempotency_key: str | None = None,
 ) -> dict:
     key = idempotency_key or f"event:{event_type}:{title[:40]}"
@@ -312,13 +474,14 @@ def enqueue_student_absence(
     student_id: int,
     attendance_date,
 ) -> dict:
+    student = db.get(Student, student_id)
     return enqueue_event(
         db,
         school_id,
         event_type="student_absence",
         title="Student absence",
-        body=f"Student #{student_id} marked absent on {attendance_date}.",
-        audience=["parents"],
+        body=f"{_student_name(db, student)} was marked absent on {attendance_date}.",
+        audience=targeted_audience(guardian_user_ids(db, school_id, [student_id])),
         idempotency_key=f"absence:{school_id}:{attendance_id}",
     )
 
@@ -331,14 +494,36 @@ def enqueue_fee_reminder(
     student_id: int,
     amount: float,
 ) -> dict:
+    student = db.get(Student, student_id)
+    recipients = guardian_user_ids(db, school_id, [student_id])
+    if student is not None:
+        recipients.add(int(student.user_id))
     return enqueue_event(
         db,
         school_id,
         event_type="fee_reminder",
         title="Fee reminder",
-        body=f"Outstanding fee balance {amount:.2f} for student #{student_id}.",
-        audience=["parents", "students"],
+        body=f"Outstanding fee balance {amount:.2f} for {_student_name(db, student)}.",
+        audience=targeted_audience(recipients),
         idempotency_key=f"fee_reminder:{school_id}:{assignment_id}",
+    )
+
+
+def _exam_audience(db: Session, school_id: int, exam_id: int) -> list[str] | dict:
+    """The exam's own class section; the whole school only when the exam names none."""
+    from app.models.tables import Exam
+
+    exam = db.get(Exam, exam_id)
+    section_id = getattr(exam, "class_section_id", None)
+    if not section_id:
+        return ["students", "parents"]
+    return section_audience(db, school_id, int(section_id))
+
+
+def section_audience(db: Session, school_id: int, class_section_id: int) -> dict:
+    names = ["students", "parents"]
+    return targeted_audience(
+        class_section_user_ids(db, school_id, [class_section_id], names), audience=names
     )
 
 
@@ -351,7 +536,7 @@ def enqueue_exam_announcement(
         event_type="exam_announcement",
         title=f"Exam: {exam_name[:80]}",
         body=f"Examination '{exam_name}' has been published.",
-        audience=["students", "parents"],
+        audience=_exam_audience(db, school_id, exam_id),
         idempotency_key=f"exam_publish:{school_id}:{exam_id}",
     )
 
@@ -365,7 +550,7 @@ def enqueue_exam_results(
         event_type="exam_results",
         title=f"Results: {exam_name[:80]}",
         body=f"Results for '{exam_name}' are available.",
-        audience=["students", "parents"],
+        audience=_exam_audience(db, school_id, exam_id),
         idempotency_key=f"exam_results:{school_id}:{exam_id}",
     )
 
@@ -393,12 +578,7 @@ def attempt_deliver_notification(db: Session, notification_id: int) -> dict[str,
     if retry_count >= max_retries and row.delivery == "failed":
         return {"ok": False, "delivery": "failed", "id": row.id, "reason": "max_retries"}
 
-    audience: list[str] = []
-    if row.audience_json:
-        try:
-            audience = json.loads(row.audience_json) or []
-        except (TypeError, ValueError):
-            audience = ["all"]
+    audience = _load_audience(row.audience_json)
 
     school_id = int(row.school_id) if row.school_id is not None else 0
     if not school_id:
@@ -532,7 +712,7 @@ def cancel_notification(db: Session, school_id: int, row_id: int) -> dict:
         "body": row.body,
         "status": row.status,
         "school_id": row.school_id,
-        "audience": json.loads(row.audience_json) if row.audience_json else ["all"],
+        "audience": audience_names(row.audience_json),
         "recipients": row.recipients,
         "delivered": row.delivered,
         "failed": row.failed,

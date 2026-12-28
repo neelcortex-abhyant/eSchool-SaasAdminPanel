@@ -902,8 +902,27 @@ class ReportStudentsOut(_Out):
     by_enrollment_status: dict[str, int]
 
 
+class AttendanceLockOut(_Out):
+    id: int
+    class_section_id: int | None = None
+    session_year_id: int
+    date: str
+    reason: str | None = None
+    locked: bool
+    locked_at: str | None = None
+    unlocked_at: str | None = None
+
+
+class AttendanceLockListOut(_Out):
+    items: list[AttendanceLockOut]
+    total: int
+    page: int
+    page_size: int
+
+
 class ReportTeachersOut(_Out):
     total_staff: int
+    total_teachers: int = 0
 
 
 class ReportStaffOut(_Out):

@@ -16,7 +16,6 @@ from app.core.database import session_factory
 from app.services.v1 import notification_delivery as notif_delivery
 from app.models.tables import (
     Announcement,
-    Attendance,
     ClassSection,
     ClassSubject,
     Exam,
@@ -33,6 +32,7 @@ from app.models.tables import (
 from app.schemas.v1 import school_admin_core_responses as core_out
 from app.services.v1 import rbac
 from app.services.v1 import school_academics as academics
+from app.services.v1 import school_attendance as attendance
 
 # Mounted under school_admin.router (/school-admin) so URLs stay
 # /api/v1/school-admin/academics/... . Tag is applied by the parent include.
@@ -269,6 +269,9 @@ def index(
     session_year_id: int | None = Query(default=None, ge=1),
     section_id: int | None = Query(default=None, ge=1),
     session_id: int | None = Query(default=None, ge=1),
+    student_id: int | None = Query(default=None, ge=1),
+    from_date: Date | None = Query(default=None, description="Attendance only"),
+    to_date: Date | None = Query(default=None, description="Attendance only"),
 ):
     _allow(auth, db, resource, write=False)
     school_id = _school_id(auth)
@@ -319,21 +322,17 @@ def index(
                 session_year_id=session_year_id,
             )
         if resource == "attendances":
-            return academics.list_named(
+            return attendance.list_attendances(
                 db,
-                Attendance,
                 school_id,
-                "",
                 page,
                 page_size,
-                lambda row: {
-                    "id": row.id,
-                    "name": row.date.isoformat(),
-                    "student_id": row.student_id,
-                    "type": row.type,
-                    "date": row.date.isoformat(),
-                    "remark": row.remark,
-                },
+                class_section_id=class_section_id,
+                class_id=class_id,
+                session_year_id=session_year_id if session_year_id is not None else session_id,
+                student_id=student_id,
+                from_date=from_date,
+                to_date=to_date,
             )
         if resource == "exams":
             return academics.list_named(
@@ -515,6 +514,10 @@ def update(
             return academics.update_session(db, school_id, row_id, data)
         if resource == "leaves":
             return academics.update_leave(db, school_id, row_id, data)
+        if resource == "attendances":
+            return attendance.correct_attendance(
+                db, school_id, row_id, body.model_dump(exclude_unset=True), actor=auth.user
+            )
         models = {
             "mediums": Medium,
             "exams": Exam,

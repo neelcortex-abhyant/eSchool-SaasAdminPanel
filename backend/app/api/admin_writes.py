@@ -34,7 +34,13 @@ from app.api.admin import (
 )
 from app.api.deps import close_admin_db
 from app.core.security import hash_password
-from app.services.v1.school_academics import REFERENCE_FIELDS, AcademicError, check_references
+from app.services.v1.school_academics import (
+    REFERENCE_FIELDS,
+    AcademicError,
+    check_references,
+    parse_attendance_type,
+)
+from app.services.v1.school_attendance import assert_not_locked
 from app.models.tables import (
     Announcement,
     Attendance,
@@ -409,10 +415,23 @@ def delete_subject(row_id: int, request: Request, context=Depends(structure_writ
         close_admin_db(request)
 
 
+def _check_attendance(db, school_id: int, body: AttendanceWrite | None, row=None) -> None:
+    """Same status values and class/date locks as the v1 API."""
+    try:
+        if row is not None:
+            assert_not_locked(db, school_id, row.class_section_id, row.date)
+        if body is not None:
+            parse_attendance_type(body.type)
+            assert_not_locked(db, school_id, body.class_section_id, body.date)
+    except AcademicError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+
+
 @router.post("/attendances", status_code=201)
 def create_attendance(body: AttendanceWrite, request: Request, context=Depends(attendance_guard)):
     db, _user, actor_school = context
     try:
+        _check_attendance(db, _school_id(body.school_id, actor_school), body)
         row = Attendance(
             class_section_id=body.class_section_id,
             student_id=body.student_id,
@@ -434,6 +453,7 @@ def update_attendance(row_id: int, body: AttendanceWrite, request: Request, cont
     db, _user, actor_school = context
     try:
         row = _get_owned(db, Attendance, row_id, actor_school)
+        _check_attendance(db, row.school_id, body, row)
         _check_refs(db, row.school_id, row, body.model_dump(exclude_unset=True))
         row.class_section_id = body.class_section_id
         row.student_id = body.student_id
@@ -453,7 +473,9 @@ def update_attendance(row_id: int, body: AttendanceWrite, request: Request, cont
 def delete_attendance(row_id: int, request: Request, context=Depends(attendance_guard)):
     db, _user, actor_school = context
     try:
-        _remove(db, _get_owned(db, Attendance, row_id, actor_school))
+        row = _get_owned(db, Attendance, row_id, actor_school)
+        _check_attendance(db, row.school_id, None, row)
+        _remove(db, row)
         return {"error": False, "message": "Deleted"}
     finally:
         close_admin_db(request)

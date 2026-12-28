@@ -112,6 +112,9 @@ def admin_context(
                 if v1_user.school_id is None:
                     raise HTTPException(status_code=403, detail="No school is assigned to this account")
                 require_active_admin_school(central, v1_user.school_id)
+                from app.services.v1.branch_scope import bind_branch_scope
+
+                bind_branch_scope(central, v1_user, None)
                 return central, v1_user, v1_user.school_id
             if v1_user.role != ROLE_SUPER_ADMIN:
                 raise HTTPException(status_code=403, detail="This account cannot use the school admin API")

@@ -12,11 +12,11 @@ from datetime import date, datetime
 from typing import Any, Tuple
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
-from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
 from app.api.deps import require_teacher_user
+from app.api.downloads import download_response
 from app.core.config import get_settings
 from app.models.tables import School, User
 from app.services.v1 import teacher_portal as portal
@@ -331,6 +331,30 @@ def teacher_homework_summary(
     return _run(lambda: portal.homework_summary(db, school.id, user, homework_id))
 
 
+@router.get("/teacher/homework/{homework_id}/attachments/{index}")
+def teacher_download_homework_attachment(
+    homework_id: int,
+    index: int,
+    tenant: Tuple[Session, User, School] = Depends(require_teacher_user),
+):
+    db, user, school = tenant
+    return download_response(
+        *_run(lambda: portal.homework_attachment(db, school.id, user, homework_id, index))
+    )
+
+
+@router.get("/teacher/homework-submissions/{submission_id}/attachments/{index}")
+def teacher_download_submission_attachment(
+    submission_id: int,
+    index: int,
+    tenant: Tuple[Session, User, School] = Depends(require_teacher_user),
+):
+    db, user, school = tenant
+    return download_response(
+        *_run(lambda: portal.submission_attachment(db, school.id, user, submission_id, index))
+    )
+
+
 @router.post("/teacher/homework/{homework_id}/attachments", status_code=201)
 async def teacher_homework_attachment(
     homework_id: int,
@@ -486,16 +510,9 @@ def teacher_download_material(
 ):
     db, user, school = tenant
 
-    def _download():
-        data, content_type, download_name = portal.download_material(
-            db, school.id, user, material_id
-        )
-        headers: dict[str, Any] = {}
-        if download_name:
-            headers["Content-Disposition"] = f'attachment; filename="{download_name}"'
-        return Response(content=data, media_type=content_type, headers=headers)
-
-    return _run(_download)
+    return download_response(
+        *_run(lambda: portal.download_material(db, school.id, user, material_id))
+    )
 
 
 # --- Offline exam marks ---

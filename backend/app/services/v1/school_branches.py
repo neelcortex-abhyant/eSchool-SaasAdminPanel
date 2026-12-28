@@ -236,11 +236,22 @@ def _fill_missing_branch_ids(session: Session) -> None:
     pending_new = [obj for obj in session.new if obj is not None]
     if not pending_new:
         return
+    from app.services.v1.branch_scope import current_scope, inherited_branch_id
+
+    scope = current_scope(session)
     cache: dict[int, int] = {}
     session.info["_branch_autofill_running"] = True
     try:
         for obj in pending_new:
             table = getattr(getattr(obj, "__table__", None), "name", None)
+            if (
+                table == "staffs"
+                and scope is not None
+                and scope.allowed is not None
+                and obj.branch_id is None
+            ):
+                # Staff without a branch are visible to every branch; a limited admin's are not.
+                obj.branch_id = scope.active_branch_id()
             if table not in BRANCH_SCOPED_REQUIRED_TABLES:
                 continue
             if getattr(obj, "branch_id", None) is not None:
@@ -254,14 +265,27 @@ def _fill_missing_branch_ids(session: Session) -> None:
                         or int(row.school_id) != int(school_id)
                     ):
                         raise BranchError(422, "branch_id does not belong to this school")
+                if scope is not None and not scope.permits(bid):
+                    raise BranchError(403, "Not authorized for this branch")
                 continue
             school_id = getattr(obj, "school_id", None)
             if school_id is None:
                 raise BranchError(422, f"school_id is required for {table}")
             sid = int(school_id)
+            inherited = inherited_branch_id(session, obj)
+            if inherited is not None:
+                if scope is not None and not scope.permits(inherited):
+                    raise BranchError(403, "Not authorized for this branch")
+                obj.branch_id = inherited
+                continue
             if sid not in cache:
-                # flush=True so a newly created Main branch receives a PK before dependents insert.
-                cache[sid] = resolve_required_branch_id(session, sid, None, flush=True)
+                # A school's first record creates its Main branch, which only the
+                # flush-safe path below can do while a flush is running.
+                if scope is not None and scope.school_id == sid and _active_branches(session, sid):
+                    cache[sid] = scope.active_branch_id()
+                else:
+                    # flush=True so a newly created Main branch receives a PK before dependents insert.
+                    cache[sid] = resolve_required_branch_id(session, sid, None, flush=True)
             obj.branch_id = cache[sid]
     finally:
         session.info.pop("_branch_autofill_running", None)

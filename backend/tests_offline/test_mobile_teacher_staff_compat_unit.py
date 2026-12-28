@@ -54,8 +54,10 @@ def test_update_profile_allowlist_blocks_role_school():
         updated_at=None,
     )
     db = _DB()
+    school = SimpleNamespace(id=9, name="Demo", domain=None)
     out = update_profile(
         db,
+        school,
         user,
         {
             "first_name": "Ann",

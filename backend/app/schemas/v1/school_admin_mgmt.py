@@ -425,11 +425,30 @@ class StudentDiaryCreateBody(_MgmtBase):
     entry_date: Date | None = None
 
 
+class AttendanceLockBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    class_section_id: int = Field(ge=1)
+    date: Date
+    session_year_id: int | None = Field(
+        default=None, ge=1, description="Defaults to the school's active session"
+    )
+    reason: str | None = Field(default=None, max_length=512)
+
+
 class NotificationCreateBody(_MgmtBase):
     title: str = Field(..., min_length=1)
     body: str | None = None
     status: int = 1
     audience: list[str] | None = None
+    user_ids: list[int] | None = Field(
+        default=None, max_length=1000, description="Send only to these users of the school"
+    )
+    class_section_ids: list[int] | None = Field(
+        default=None,
+        max_length=100,
+        description="Send only to these classes; audience picks students, parents or all",
+    )
 
 
 class AnnouncementCreateBody(_MgmtBase):
