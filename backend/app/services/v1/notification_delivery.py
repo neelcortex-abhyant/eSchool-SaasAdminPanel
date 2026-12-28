@@ -486,6 +486,28 @@ def enqueue_student_absence(
     )
 
 
+def _fee_reminder_user_ids(db: Session, school_id: int, student_id: int) -> list[int]:
+    from app.models.tables import Student, StudentGuardian
+
+    student = db.get(Student, student_id)
+    if student is None or student.school_id != school_id:
+        return []
+    ids = {int(student.user_id)} if student.user_id else set()
+    if student.guardian_id:
+        ids.add(int(student.guardian_id))
+    for row in (
+        db.query(StudentGuardian)
+        .filter(
+            StudentGuardian.school_id == school_id,
+            StudentGuardian.student_id == student_id,
+            StudentGuardian.deleted_at.is_(None),
+        )
+        .all()
+    ):
+        ids.add(int(row.guardian_user_id))
+    return sorted(ids)
+
+
 def enqueue_fee_reminder(
     db: Session,
     school_id: int,
@@ -496,7 +518,7 @@ def enqueue_fee_reminder(
 ) -> dict:
     student = db.get(Student, student_id)
     recipients = guardian_user_ids(db, school_id, [student_id])
-    if student is not None:
+    if student is not None and student.user_id:
         recipients.add(int(student.user_id))
     return enqueue_event(
         db,

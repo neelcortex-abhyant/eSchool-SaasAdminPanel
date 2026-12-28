@@ -49,6 +49,8 @@ function BankBody({ editing, setEditing, bulk, setBulk }: { editing: BankQuestio
   const search = useDebounced(searchInput.trim());
   const [subject, setSubject] = useState("");
   const [formSubject, setFormSubject] = useState("");
+  const [formDifficulty, setFormDifficulty] = useState("");
+  const [formClass, setFormClass] = useState("");
   const [deleting, setDeleting] = useState<BankQuestion | null>(null);
   /** A saved question opened as a new one (Duplicate). */
   const [copying, setCopying] = useState<BankQuestion | null>(null);
@@ -66,6 +68,8 @@ function BankBody({ editing, setEditing, bulk, setBulk }: { editing: BankQuestio
 
   function openForm(value: BankQuestion | "new") {
     setFormSubject(value === "new" ? subject : value.subject_name ?? "");
+    setFormDifficulty(value === "new" ? "" : value.difficulty ?? "");
+    setFormClass(value === "new" || !value.class_section_id ? "" : String(value.class_section_id));
     setEditing(value);
   }
 
@@ -138,18 +142,32 @@ function BankBody({ editing, setEditing, bulk, setBulk }: { editing: BankQuestio
           question={editing === "new" ? null : editing}
           nextOrder={0}
           extra={
-            <SelectField
-              id="bank-subject"
-              label="Subject"
-              placeholder="No subject"
-              value={formSubject}
-              onChange={setFormSubject}
-              options={subjectNames.map((name) => ({ value: name, label: name }))}
-            />
+            <>
+              <SelectField
+                id="bank-subject"
+                label="Subject"
+                placeholder="No subject"
+                value={formSubject}
+                onChange={setFormSubject}
+                options={subjectNames.map((name) => ({ value: name, label: name }))}
+              />
+              <SelectField
+                id="bank-difficulty"
+                label="Difficulty"
+                placeholder="Not set"
+                value={formDifficulty}
+                onChange={setFormDifficulty}
+                options={[{ value: "easy", label: "Easy" }, { value: "medium", label: "Medium" }, { value: "hard", label: "Hard" }]}
+              />
+              <label className="form-field" htmlFor="bank-class">
+                <span className="field-label">Class section id</span>
+                <input id="bank-class" inputMode="numeric" value={formClass} onChange={(event) => setFormClass(event.target.value)} placeholder="Optional" />
+              </label>
+            </>
           }
           onClose={() => setEditing(null)}
           onSubmit={async (input) => {
-            await saveBankQuestion({ ...input, subject_name: formSubject || null }, editing === "new" ? undefined : editing.id);
+            await saveBankQuestion({ ...input, subject_name: formSubject || null, difficulty: formDifficulty || null, class_section_id: formClass ? Number(formClass) : null }, editing === "new" ? undefined : editing.id);
             setEditing(null);
             toast("success", editing === "new" ? "Question added to the bank." : "Question updated.");
             void list.reload();
@@ -159,7 +177,7 @@ function BankBody({ editing, setEditing, bulk, setBulk }: { editing: BankQuestio
       {copying ? (
         <QuestionForm
           title="Duplicate question"
-          question={{ question_text: copying.question_text, topic: copying.topic, marks: copying.marks, sort_order: 0, choices: copying.choices }}
+          question={{ question_text: copying.question_text, topic: copying.topic, marks: copying.marks, sort_order: 0, question_type: copying.question_type, choices: copying.choices }}
           nextOrder={0}
           extra={
             <SelectField

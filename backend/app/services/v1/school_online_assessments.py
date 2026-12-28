@@ -55,6 +55,7 @@ from app.models.tables import (
     TeacherAssignment,
     User,
 )
+from app.services.v1 import question_types as qtypes
 from app.services.v1.school_academics import (
     AcademicError,
     _assert_subject_mapped_to_class,
@@ -253,33 +254,33 @@ def _question_public(
     reveal_correct: bool,
 ) -> dict:
     choices = _choices(db, q.school_id, q.id)
-    return {
+    qtype = q.question_type or "mcq"
+    raw = [_choice_public(c, reveal_correct=True) for c in choices]
+    if reveal_correct:
+        visible = [_choice_public(c, reveal_correct=True) for c in choices]
+        extras = {}
+    else:
+        visible = qtypes.student_choices(qtype, raw, seed=int(q.id))
+        extras = qtypes.student_extras(qtype, raw, seed=int(q.id))
+    item = {
         "id": q.id,
         "question_text": q.question_text,
         "topic": q.topic,
-        "question_type": q.question_type,
+        "question_type": qtype,
         "marks": q.marks,
         "sort_order": q.sort_order,
         "version": q.version,
-        "choices": [_choice_public(c, reveal_correct=reveal_correct) for c in choices],
+        "choices": visible,
     }
+    item.update(extras)
+    return item
 
 
 def _build_snapshot(db: Session, school_id: int, assessment_id: int) -> str:
     questions = _questions(db, school_id, assessment_id)
     payload = {"questions": []}
     for q in questions:
-        if q.question_type != "mcq":
-            continue
-        correct = [c.id for c in _choices(db, school_id, q.id) if int(c.is_correct) == 1]
-        payload["questions"].append(
-            {
-                "id": q.id,
-                "version": q.version,
-                "marks": float(q.marks),
-                "correct_choice_ids": correct,
-            }
-        )
+        payload["questions"].append(qtypes.snapshot_question(q, _choices(db, school_id, q.id)))
     return json.dumps(payload, separators=(",", ":"))
 
 
@@ -314,12 +315,9 @@ def evaluate_attempt(db: Session, attempt: OnlineAssessmentAttempt, assessment: 
     for qmeta in snap.get("questions") or []:
         qid = int(qmeta["id"])
         marks = float(qmeta["marks"])
-        correct_ids = {int(x) for x in (qmeta.get("correct_choice_ids") or [])}
         ans = answers.get(qid)
-        awarded = 0.0
-        if ans is not None and ans.choice_id is not None and int(ans.choice_id) in correct_ids:
-            awarded = marks
-            score += marks
+        awarded = qtypes.score_answer(qmeta, ans)
+        score += awarded
         if ans is not None:
             ans.marks_awarded = awarded
             ans.updated_at = _now()
@@ -555,10 +553,13 @@ def update_assessment(db: Session, school_id: int, assessment_id: int, body: dic
                 )
             for q in qs:
                 choices = _choices(db, school_id, q.id)
-                if len(choices) < MIN_CHOICES:
-                    raise AcademicError(422, f"Question {q.id} needs at least {MIN_CHOICES} choices")
-                if sum(1 for c in choices if int(c.is_correct) == 1) != 1:
-                    raise AcademicError(422, f"Question {q.id} must have exactly one correct choice")
+                try:
+                    qtypes.validate_choices(
+                        [{"choice_text": c.choice_text, "is_correct": c.is_correct} for c in choices],
+                        question_type=q.question_type or "mcq",
+                    )
+                except AcademicError as exc:
+                    raise AcademicError(422, f"Question {q.id}: {exc.detail}") from exc
         row.status = status
     if "results_published" in data:
         row.results_published = 1 if data["results_published"] in (True, 1, "1", "true") else 0
@@ -585,23 +586,12 @@ def soft_delete_assessment(db: Session, school_id: int, assessment_id: int) -> d
     return {"id": assessment_id, "deleted": True}
 
 
-def _validate_choices_payload(choices: list) -> list[dict]:
-    if not isinstance(choices, list) or not (MIN_CHOICES <= len(choices) <= MAX_CHOICES):
-        raise AcademicError(422, f"choices must contain {MIN_CHOICES}–{MAX_CHOICES} items")
-    out = []
-    correct = 0
-    for i, raw in enumerate(choices):
-        if not isinstance(raw, dict):
-            raise AcademicError(422, "each choice must be an object")
-        text_v = str(raw.get("choice_text") or "").strip()
-        if not text_v:
-            raise AcademicError(422, "choice_text is required")
-        is_correct = 1 if raw.get("is_correct") in (True, 1, "1", "true") else 0
-        correct += is_correct
-        out.append({"choice_text": text_v, "is_correct": is_correct, "sort_order": i})
-    if correct != 1:
-        raise AcademicError(422, "exactly one choice must be marked is_correct")
-    return out
+def _normalize_question_type(raw) -> str:
+    return qtypes.normalize_question_type(raw)
+
+
+def _validate_choices_payload(choices: list, question_type: str = "mcq") -> list[dict]:
+    return qtypes.validate_choices(choices, question_type=question_type)
 
 
 def add_question(db: Session, school_id: int, assessment_id: int, body: dict) -> dict:
@@ -617,17 +607,19 @@ def add_question(db: Session, school_id: int, assessment_id: int, body: dict) ->
         raise AcademicError(422, "marks is required") from exc
     if marks <= 0:
         raise AcademicError(422, "marks must be > 0")
-    choices = _validate_choices_payload(body.get("choices") or [])
+    question_type = _normalize_question_type(body.get("question_type"))
+    choices = _validate_choices_payload(body.get("choices") or [], question_type=question_type)
     topic = body.get("topic")
     if topic is not None:
         topic = str(topic).strip()[:255] or None
     sort_order = int(body.get("sort_order") or 0)
     q = OnlineAssessmentQuestion(
         school_id=school_id,
+        branch_id=int(getattr(assessment, "branch_id", 0) or 0),
         assessment_id=assessment.id,
         question_text=question_text,
         topic=topic,
-        question_type="mcq",
+        question_type=question_type,
         marks=marks,
         sort_order=sort_order,
         version=1,
@@ -640,6 +632,7 @@ def add_question(db: Session, school_id: int, assessment_id: int, body: dict) ->
         db.add(
             OnlineAssessmentChoice(
                 school_id=school_id,
+                branch_id=int(getattr(assessment, "branch_id", 0) or 0),
                 question_id=q.id,
                 choice_text=c["choice_text"],
                 is_correct=c["is_correct"],
@@ -675,7 +668,7 @@ def update_question(db: Session, school_id: int, question_id: int, body: dict) -
     if "sort_order" in body:
         q.sort_order = int(body["sort_order"])
     if "choices" in body:
-        choices = _validate_choices_payload(body["choices"])
+        choices = _validate_choices_payload(body["choices"], question_type=q.question_type or "mcq")
         for old in _choices(db, school_id, q.id):
             old.deleted_at = _now()
             old.updated_at = _now()
@@ -683,6 +676,7 @@ def update_question(db: Session, school_id: int, question_id: int, body: dict) -
             db.add(
                 OnlineAssessmentChoice(
                     school_id=school_id,
+                    branch_id=int(getattr(q, "branch_id", 0) or 0),
                     question_id=q.id,
                     choice_text=c["choice_text"],
                     is_correct=c["is_correct"],
@@ -732,11 +726,13 @@ def bulk_import_questions(db: Session, school_id: int, assessment_id: int, items
             marks = float(raw.get("marks"))
             if marks <= 0:
                 raise AcademicError(422, "marks must be > 0")
-            choices = _validate_choices_payload(raw.get("choices") or [])
+            question_type = _normalize_question_type(raw.get("question_type"))
+            choices = _validate_choices_payload(raw.get("choices") or [], question_type=question_type)
             topic = raw.get("topic")
             prepared.append(
                 {
                     "question_text": question_text,
+                    "question_type": question_type,
                     "marks": marks,
                     "topic": str(topic).strip()[:255] if topic else None,
                     "sort_order": int(raw.get("sort_order") or idx),
@@ -758,10 +754,11 @@ def bulk_import_questions(db: Session, school_id: int, assessment_id: int, items
     for item in prepared:
         q = OnlineAssessmentQuestion(
             school_id=school_id,
+            branch_id=int(getattr(assessment, "branch_id", 0) or 0),
             assessment_id=assessment.id,
             question_text=item["question_text"],
             topic=item["topic"],
-            question_type="mcq",
+            question_type=item.get("question_type") or "mcq",
             marks=item["marks"],
             sort_order=item["sort_order"],
             version=1,
@@ -774,6 +771,7 @@ def bulk_import_questions(db: Session, school_id: int, assessment_id: int, items
             db.add(
                 OnlineAssessmentChoice(
                     school_id=school_id,
+                    branch_id=int(getattr(assessment, "branch_id", 0) or 0),
                     question_id=q.id,
                     choice_text=c["choice_text"],
                     is_correct=c["is_correct"],
@@ -942,7 +940,7 @@ def _attempt_student_view(
             .all()
         )
         data["answers"] = [
-            {"question_id": a.question_id, "choice_id": a.choice_id} for a in answers
+            {"question_id": a.question_id, "choice_id": a.choice_id, "answer_text": a.answer_text} for a in answers
         ]
     elif include_questions and reveal_results and assessment.results_published:
         data["questions"] = [
@@ -958,6 +956,7 @@ def _attempt_student_view(
             {
                 "question_id": a.question_id,
                 "choice_id": a.choice_id,
+                "answer_text": a.answer_text,
                 "marks_awarded": a.marks_awarded,
             }
             for a in answers
@@ -991,7 +990,18 @@ def save_answers(db: Session, school_id: int, user: User, attempt_id: int, answe
         if qid not in valid_qids:
             raise AcademicError(422, f"Invalid question_id {qid}")
         choice_raw = raw.get("choice_id")
-        choice_id = None if choice_raw is None else int(choice_raw)
+        choice_ids = raw.get("choice_ids")
+        if isinstance(choice_ids, list) and choice_ids and choice_raw is None:
+            choice_raw = choice_ids[0]
+        choice_id = None if choice_raw is None or choice_raw == "" else int(choice_raw)
+        typed = str(raw.get("answer_text") or raw.get("answer") or "").strip()
+        if isinstance(choice_ids, list) and choice_ids and not typed:
+            typed = json.dumps([int(x) for x in choice_ids])
+        if choice_id is None and typed:
+            for choice in _choices(db, school_id, qid):
+                if str(choice.choice_text or "").strip().lower() == typed.lower():
+                    choice_id = int(choice.id)
+                    break
         if choice_id is not None:
             choice = db.get(OnlineAssessmentChoice, choice_id)
             if (
@@ -1014,15 +1024,18 @@ def save_answers(db: Session, school_id: int, user: User, attempt_id: int, answe
             db.add(
                 OnlineAssessmentAnswer(
                     school_id=school_id,
+                    branch_id=int(getattr(assessment, "branch_id", 0) or 0),
                     attempt_id=attempt.id,
                     question_id=qid,
                     choice_id=choice_id,
+                    answer_text=typed or None,
                     created_at=now,
                     updated_at=now,
                 )
             )
         else:
             existing.choice_id = choice_id
+            existing.answer_text = typed or None
             existing.updated_at = now
     attempt.updated_at = now
     _commit(db)

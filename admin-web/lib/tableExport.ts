@@ -13,6 +13,27 @@ export type RecordField = { label: string; value: string };
 
 const clean = (text: string | null | undefined) => (text ?? "").replace(/\s+/g, " ").trim();
 
+const BLOCK = /^(DIV|P|LI|TR|TD|TH|SECTION|ARTICLE|HEADER|FOOTER|H[1-6]|UL|OL|TABLE|DL|DT|DD)$/;
+
+/** Walks a cell so nested blocks keep a space between name, id and similar stacked lines. */
+function collectText(node: Node, parts: string[]): void {
+  if (node.nodeType === Node.TEXT_NODE) {
+    const text = node.textContent ?? "";
+    if (text) parts.push(text);
+    return;
+  }
+  if (node.nodeType !== Node.ELEMENT_NODE) return;
+  const el = node as Element;
+  if (el.tagName === "BR") {
+    parts.push(" ");
+    return;
+  }
+  const block = BLOCK.test(el.tagName);
+  if (block) parts.push(" ");
+  for (const child of Array.from(el.childNodes)) collectText(child, parts);
+  if (block) parts.push(" ");
+}
+
 function cellText(cell: Element): string {
   if (cell.querySelector("[data-export-value]")) return clean(cell.querySelector("[data-export-value]")?.getAttribute("data-export-value"));
   const copy = cell.cloneNode(true) as HTMLElement;
@@ -28,7 +49,9 @@ function cellText(cell: Element): string {
     const value = input.type === "checkbox" || input.type === "radio" ? (input.checked ? "Yes" : "No") : input.value;
     target.replaceWith(document.createTextNode(value));
   });
-  return clean(copy.textContent);
+  const parts: string[] = [];
+  collectText(copy, parts);
+  return clean(parts.join(""));
 }
 
 /** Reads a rendered table: header labels and every body row, without skipped columns. */

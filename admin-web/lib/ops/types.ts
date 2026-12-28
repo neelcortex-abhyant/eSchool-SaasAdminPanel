@@ -362,6 +362,8 @@ export type Route = {
   vehicle_label: string | null;
   capacity: number | null;
   assigned_students: number;
+  /** Students on every route that shares this vehicle. Used for remaining seats. */
+  vehicle_assigned_students?: number;
   status: RecordStatus;
   stops: Stop[];
 };

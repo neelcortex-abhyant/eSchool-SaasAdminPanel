@@ -34,7 +34,7 @@ export interface TrackingService {
   correct(id: number, status: BoardingStatus, note: string): Promise<TransportAttendance>;
   routeReport(from: string, to: string): Promise<RouteAttendanceSummary[]>;
   /** Schedule, start and finish trips (the server's routes; not in the sample). */
-  createTrip(routeId: number, vehicleId?: number | "", driverStaffId?: number | ""): Promise<void>;
+  createTrip(routeId: number, vehicleId?: number | "", driverStaffId?: number | "", extra?: { helperStaffId?: number | ""; scheduledDate?: string; scheduledStart?: string }): Promise<void>;
   startTrip(id: number): Promise<void>;
   completeTrip(id: number): Promise<void>;
   canManageTrips: boolean;
@@ -102,19 +102,28 @@ export function tripFromServer(row: Raw, context: Pick<LiveContext, "routes" | "
   const route = context.routes.find((item) => item.id === num(row.route_id));
   const vehicle = context.vehicles.find((item) => item.id === num(row.vehicle_id));
   const driver = context.people.find((person) => person.staff_id === optNum(row.driver_staff_id));
+  const helper = context.people.find((person) => person.staff_id === optNum(row.helper_staff_id));
   const started = optStr(row.started_at);
+  const scheduledDate = optStr(row.scheduled_date);
+  const scheduledStart = optStr(row.scheduled_start);
+  const point = row.latest_gps && typeof row.latest_gps === "object" ? row.latest_gps as Raw : null;
+  const latitude = point ? optNum(point.lat) : null;
+  const longitude = point ? optNum(point.lng) : null;
   return {
+    latest_gps: point && latitude !== null && longitude !== null
+      ? { latitude, longitude, recorded_at: str(point.recorded_at) }
+      : null,
     id: num(row.id),
     route_id: num(row.route_id),
     route_name: route?.name ?? `Route #${num(row.route_id)}`,
     vehicle_id: num(row.vehicle_id),
     registration_no: vehicle?.registration_no ?? `Vehicle #${num(row.vehicle_id)}`,
     driver_name: driver?.name ?? vehicle?.driver_name ?? null,
-    helper_name: vehicle?.helper_name ?? null,
+    helper_name: helper?.name ?? vehicle?.helper_name ?? null,
     direction: null,
     status: STATUS_FROM_SERVER[str(row.status)] ?? "scheduled",
-    trip_date: localDay(started ?? optStr(row.created_at)),
-    scheduled_start: optStr(row.created_at) ? new Date(str(row.created_at)).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" }) : "",
+    trip_date: scheduledDate ? scheduledDate.slice(0, 10) : localDay(started ?? optStr(row.created_at)),
+    scheduled_start: scheduledStart || (optStr(row.created_at) ? new Date(str(row.created_at)).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" }) : ""),
     started_at: started,
     ended_at: optStr(row.ended_at),
     boarded,
@@ -267,9 +276,27 @@ export const liveTracking: TrackingService = {
         };
       });
   },
-  async createTrip(routeId, vehicleId, driverStaffId) {
+  async createTrip(routeId, vehicleId, driverStaffId, extra) {
     if (!routeId) invalid({ route_id: "Choose a route." });
-    await send("POST", `${SA}/transport-trips`, { route_id: routeId, vehicle_id: vehicleId || null, driver_staff_id: driverStaffId || null }, "Unable to schedule the trip.");
+    const body = {
+      route_id: routeId,
+      vehicle_id: vehicleId || null,
+      driver_staff_id: driverStaffId || null,
+      helper_staff_id: extra?.helperStaffId || null,
+      scheduled_date: extra?.scheduledDate || null,
+      scheduled_start: extra?.scheduledStart || null,
+    };
+    const extrasUsed = Boolean(extra?.helperStaffId || extra?.scheduledDate || extra?.scheduledStart);
+    try {
+      await send("POST", `${SA}/transport-trips`, body, "Unable to schedule the trip.");
+    } catch (caught) {
+      const extraRejected = caught instanceof AcademicApiError && caught.status === 422 && /helper_staff_id|scheduled_date|scheduled_start|extra/i.test(`${caught.message} ${JSON.stringify(caught.fieldErrors)}`);
+      if (!extraRejected) throw caught;
+      if (extrasUsed) {
+        throw new AcademicApiError(422, "This school server cannot save the trip helper, date or departure time yet. Update the server, then schedule the trip again.");
+      }
+      await send("POST", `${SA}/transport-trips`, { route_id: routeId, vehicle_id: vehicleId || null, driver_staff_id: driverStaffId || null }, "Unable to schedule the trip.");
+    }
   },
   async startTrip(id) {
     await send("POST", `${SA}/transport-trips/${id}/start`, {}, "Unable to start the trip.");
@@ -288,12 +315,25 @@ export const SCHOOL_POSITION = { latitude: 12.9716, longitude: 77.5946 };
 
 type Fleet = { vehicles: Vehicle[]; routes: Route[]; riders: TransportAssignment[] };
 
+/** Every student transport row, not just the first page. */
+async function allAssignments(service: ReturnType<typeof transportService>): Promise<TransportAssignment[]> {
+  const rows: TransportAssignment[] = [];
+  let page = 1;
+  while (page <= 40) {
+    const result = await service.assignments({ page, pageSize: 50 });
+    rows.push(...result.items);
+    if (!result.items.length || rows.length >= result.total) break;
+    page += 1;
+  }
+  return rows;
+}
+
 async function fleet(): Promise<Fleet> {
   const service = transportService();
   const [vehicles, routes, riders] = await Promise.all([
     service.vehicles(),
     service.routes(),
-    service.assignments({ pageSize: 50 }).then((page) => page.items),
+    allAssignments(service),
   ]);
   return { vehicles, routes, riders };
 }

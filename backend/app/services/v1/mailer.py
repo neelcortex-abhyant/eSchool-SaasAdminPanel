@@ -12,7 +12,7 @@ from app.core.config import get_settings
 logger = logging.getLogger("eschool.mail")
 
 
-def send_mail(to: str, subject: str, body: str) -> bool:
+def send_mail(to: str, subject: str, body: str, html: str | None = None) -> bool:
     """Send one message. False when mail is not configured or delivery fails."""
     settings = get_settings()
     domain = to.rsplit("@", 1)[-1]
@@ -31,6 +31,8 @@ def send_mail(to: str, subject: str, body: str) -> bool:
     message["To"] = to
     message["Subject"] = subject
     message.set_content(body)
+    if html and str(html).strip():
+        message.add_alternative(str(html), subtype="html")
 
     context = ssl.create_default_context()
     try:

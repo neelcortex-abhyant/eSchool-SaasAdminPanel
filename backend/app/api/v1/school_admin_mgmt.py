@@ -719,10 +719,11 @@ def send_fee_reminders(
     db: Annotated[Session, Depends(central_db)],
     branch: Annotated[BranchContext, Depends(get_branch_context)],
     limit: int = Query(100, ge=1, le=200),
+    student_id: int | None = Query(default=None, ge=1),
 ):
     return _run(
         lambda: mgmt.send_fee_reminders(
-            db, _school_id(auth), limit=limit, branch_id=branch.branch_id
+            db, _school_id(auth), limit=limit, branch_id=branch.branch_id, student_id=student_id
         )
     )
 
@@ -1837,6 +1838,15 @@ def create_certificate_template(
     db: Annotated[Session, Depends(central_db)],
 ):
     return _run(lambda: mgmt.create_certificate_template(db, _school_id(auth), _mgmt_body(body)))
+
+
+@router.get("/certificate-templates/{row_id}", responses=mgmt_out.json_response(mgmt_out.CertificateTemplateOut))
+def get_certificate_template(
+    row_id: int,
+    auth: Annotated[AuthContext, Depends(require_school)],
+    db: Annotated[Session, Depends(central_db)],
+):
+    return _run(lambda: mgmt.get_certificate_template(db, _school_id(auth), row_id))
 
 
 @router.patch("/certificate-templates/{row_id}", responses=mgmt_out.json_response(mgmt_out.CertificateTemplateOut))

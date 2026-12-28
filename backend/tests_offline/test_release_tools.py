@@ -55,7 +55,7 @@ def test_additive_sql_is_allowed(statement):
 
 def test_repository_has_one_head():
     revisions = check_migrations.read_revisions(ROOT / "backend" / "alembic" / "versions")
-    assert check_migrations.single_head(revisions) == "20261217_0050"
+    assert check_migrations.single_head(revisions) == "20261228_0055"
 
 
 def test_two_heads_and_gaps_are_rejected():

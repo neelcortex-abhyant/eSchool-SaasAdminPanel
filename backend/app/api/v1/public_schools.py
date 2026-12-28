@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
 from app.api.deps import central_db
@@ -44,3 +45,13 @@ def public_school_by_code(
     payload = _run(lambda: lookup.lookup_by_code(db, code))
     response.headers["Cache-Control"] = "public, max-age=60"
     return payload
+
+
+@router.get("/logos/{name}")
+def public_school_logo(name: str):
+    from app.services.v1.school_logo_storage import content_type_for, logo_path
+
+    path = logo_path(name)
+    if path is None:
+        raise HTTPException(status_code=404, detail="Logo not found")
+    return FileResponse(path, media_type=content_type_for(name), headers={"Cache-Control": "public, max-age=86400"})

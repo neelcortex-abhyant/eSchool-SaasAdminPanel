@@ -8,6 +8,7 @@ import { uploadFiles } from "@/components/people/Files";
 import { GuardianManager } from "@/components/people/Links";
 import { PeoplePage, flashMessage, routeId } from "@/components/people/PeoplePage";
 import { ProfileSkeleton, useRecord } from "@/components/people/Profile";
+import { CustomFieldsCard } from "@/components/people/CustomFields";
 import { StudentForm } from "@/components/people/StudentForm";
 import { peopleService, peopleSupport } from "@/lib/people";
 import { IconUsers } from "@/lib/icons";
@@ -59,6 +60,7 @@ function EditStudent({ id }: { id: number }) {
         }}
       />
       <GuardianManager student={student} onChange={setRecord} editable={support.guardianLinks} />
+      <CustomFieldsCard entityType="student" entityId={student.id} />
     </div>
   );
 }

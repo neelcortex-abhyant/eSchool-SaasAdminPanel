@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { PageHeading } from "@/components/ui/PageHeading";
-import { api, apiErrorMessage } from "@/lib/api";
+import { api, apiBlobUrl, apiErrorMessage } from "@/lib/api";
 import { backupStatus, type Backup } from "@/lib/backups";
 import { IconSettings } from "@/lib/icons";
 
@@ -51,10 +51,9 @@ export default function BackupsPage() {
 
   return (
     <div>
-      <PageHeading title="Platform backups" description="Backups of the whole platform, as the server records them." icon={<IconSettings width={20} height={20} />} />
+      <PageHeading title="Platform backups" description="Full database copies of the platform, stored on the API host." icon={<IconSettings width={20} height={20} />} />
       <div className="alert alert-warning">
-        The server doesn&apos;t make full database copies yet. A backup here is a record, and a restore only records the request; nothing in the database
-        is replaced. Each row shows the server&apos;s own note.
+        Start backup writes a PostgreSQL dump when storage is configured. Download keeps a copy off the server. Restore records the request; an operator restores the downloaded dump on the database host.
       </div>
       <div className="page-actions">
         <button className="btn-pill btn-pill-green" type="button" disabled={busy} onClick={() => void create()}>
@@ -102,6 +101,25 @@ export default function BackupsPage() {
                     <td data-label="Kept until">{when(row.expires_at)}</td>
                     <td data-label="Server note">{row.error_message || "—"}</td>
                     <td>
+                      {row.status === "completed" ? (
+                        <button
+                          className="link-btn"
+                          type="button"
+                          onClick={() => {
+                            void apiBlobUrl(`/super-admin/backups/${row.id}/download`)
+                              .then((url) => {
+                                const link = document.createElement("a");
+                                link.href = url;
+                                link.download = `platform-backup-${row.id}.dump`;
+                                link.click();
+                                URL.revokeObjectURL(url);
+                              })
+                              .catch((caught: unknown) => setNotice({ ok: false, text: caught instanceof Error ? caught.message : "Unable to download the backup." }));
+                          }}
+                        >
+                          Download
+                        </button>
+                      ) : null}
                       {row.status !== "failed" && row.status !== "pending" ? (
                         <button className="link-btn danger" type="button" onClick={() => { setRestoring(row); setTyped(""); }}>
                           Request restore

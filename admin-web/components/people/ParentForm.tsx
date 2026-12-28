@@ -8,6 +8,7 @@ import { useFormErrors } from "@/components/ui/hooks";
 import { PasswordField } from "@/components/people/PasswordField";
 import { newPasswordProblems } from "@/components/ui/NewPassword";
 import { StudentSearch, useDuplicateParent } from "@/components/people/Pickers";
+import { CustomFieldsDraft } from "@/components/people/CustomFields";
 import { FormSection } from "@/components/people/Profile";
 import { peopleSupport, RELATIONSHIPS, type Parent, type ParentCreateInput, type ParentInput, type Relationship, type StudentRow } from "@/lib/people";
 import { email, focusFirstError, phone, required, type Errors } from "@/lib/people/validate";
@@ -28,9 +29,10 @@ export function ParentForm({
 }: {
   parent: Parent | null;
   cancelHref: string;
-  onSave: (input: ParentInput | ParentCreateInput) => Promise<void>;
+  onSave: (input: ParentInput | ParentCreateInput, customValues?: Record<number, string>) => Promise<void>;
 }) {
   const formRef = useRef<HTMLFormElement>(null);
+  const [customValues, setCustomValues] = useState<Record<number, string>>({});
   const [firstName, setFirstName] = useState(parent?.first_name ?? "");
   const [lastName, setLastName] = useState(parent?.last_name ?? "");
   const [emailValue, setEmail] = useState(parent?.email ?? "");
@@ -98,6 +100,7 @@ export function ParentForm({
               students: links.map((link) => ({ student_id: link.student.id, relationship: (link.relationship || "Guardian") as Relationship })),
               password: support.password ? password : undefined,
             },
+        parent ? undefined : customValues,
       );
     } catch (caught) {
       errors.fromError(caught, "Unable to save the parent.");
@@ -160,6 +163,16 @@ export function ParentForm({
           </div>
         ) : null}
       </FormSection>
+
+      {!parent ? (
+        <CustomFieldsDraft
+          entityType="parent"
+          values={customValues}
+          onChange={setCustomValues}
+          sectionTitle="Additional details"
+          sectionDescription="Optional extra fields defined for parents."
+        />
+      ) : null}
 
       {!parent ? (
         <FormSection

@@ -1,15 +1,12 @@
 /**
  * Student attendance.
- * Live: the backend's generic /school-admin/academics/attendances route: list (page only) and
- * create one record at a time with type 1 present, 0 absent or 2 late. Rows carry only the
- * student id and date, so class and section come from the students list, and summaries are
- * worked out here. Bulk marking posts one record per student with limited concurrency.
- * The live backend has no Leave status, no correction (update) route and no lock routes, so
- * those are sample data only (attendanceSupport()).
+ * Live: /school-admin/academics/attendances list, create, and PATCH corrections.
+ * Types: 1 present, 0 absent, 2 late, 3 leave. Locks use /academics/attendance-locks.
  */
 import { listAll } from "@/lib/academics";
+import { AcademicApiError } from "@/lib/academics/errors";
 import { peopleService, type StudentRow } from "@/lib/people";
-import { allPages, notAvailable, num, optStr, send, settleLimited, str } from "@/lib/teaching/client";
+import { allPages, get, notAvailable, num, optStr, send, settleLimited, str } from "@/lib/teaching/client";
 import { isLive } from "@/lib/teaching/mode";
 import { conflict, db, delay, invalid, nextId, notFound, nowIso, save } from "@/lib/teaching/store";
 import type { AttendanceLock, AttendanceMark, AttendanceQuery, AttendanceRecord, AttendanceStatus } from "@/lib/teaching/types";
@@ -27,16 +24,16 @@ export interface AttendanceService {
 export type AttendanceSupport = { leave: boolean; correction: boolean; locks: boolean };
 
 export function attendanceSupport(): AttendanceSupport {
-  return isLive("attendance") ? { leave: false, correction: false, locks: false } : { leave: true, correction: true, locks: true };
+  return { leave: true, correction: true, locks: true };
 }
 
 export const STATUS_LABEL: Record<AttendanceStatus, string> = { present: "Present", absent: "Absent", late: "Late", leave: "Leave" };
 
-const LIVE_TYPE: Record<Exclude<AttendanceStatus, "leave">, number> = { present: 1, absent: 0, late: 2 };
+const LIVE_TYPE: Record<AttendanceStatus, number> = { present: 1, absent: 0, late: 2, leave: 3 };
 
 function statusFromType(type: unknown): AttendanceStatus {
   const value = num(type);
-  return value === 1 ? "present" : value === 2 ? "late" : "absent";
+  return value === 1 ? "present" : value === 2 ? "late" : value === 3 ? "leave" : "absent";
 }
 
 async function students(sessionYearId?: number | "", classSectionId?: number | ""): Promise<StudentRow[]> {
@@ -50,7 +47,17 @@ function inRange(record: { date: string }, query: AttendanceQuery) {
 export const liveAttendance: AttendanceService = {
   async records(query = {}) {
     const [rows, roster] = await Promise.all([
-      allPages("/school-admin/academics/attendances", {}, "Unable to load attendance."),
+      allPages(
+        "/school-admin/academics/attendances",
+        {
+          class_section_id: query.classSectionId || undefined,
+          session_year_id: query.sessionYearId || undefined,
+          student_id: query.studentId || undefined,
+          date_from: query.from || undefined,
+          date_to: query.to || undefined,
+        },
+        "Unable to load attendance.",
+      ),
       students(query.sessionYearId, query.classSectionId),
     ]);
     const byId = new Map(roster.map((student) => [student.id, student]));
@@ -78,7 +85,6 @@ export const liveAttendance: AttendanceService = {
     const existing = new Set((await liveAttendance.records({ sessionYearId, classSectionId, from: date, to: date })).map((record) => record.student_id));
     const tasks = marks.map((mark) => async (): Promise<MarkResult> => {
       if (existing.has(mark.student_id)) return { student_id: mark.student_id, ok: false, skipped: true, message: "Already marked for this date" };
-      if (mark.status === "leave") return { student_id: mark.student_id, ok: false, message: "Leave isn't available on the server" };
       await send(
         "POST",
         "/school-admin/academics/attendances",
@@ -92,14 +98,50 @@ export const liveAttendance: AttendanceService = {
       result.ok ? result.value : { student_id: marks[index].student_id, ok: false, message: (result.error as Error)?.message ?? "Failed" },
     );
   },
-  async correct() {
-    return notAvailable("Correcting attendance isn't available on the school's server yet.");
+  async correct(id, status, remark) {
+    const row = await send<Record<string, unknown>>(
+      "PATCH",
+      `/school-admin/academics/attendances/${id}`,
+      { type: String(LIVE_TYPE[status]), remark: remark?.trim() || null },
+      "Unable to correct attendance.",
+    );
+    return {
+      id: num(row.id) || id,
+      student_id: num(row.student_id),
+      student_name: "",
+      admission_no: "",
+      class_section_id: num(row.class_section_id),
+      session_year_id: num(row.session_year_id),
+      date: str(row.date).slice(0, 10),
+      status: statusFromType(row.type ?? LIVE_TYPE[status]),
+      remark: optStr(row.remark) ?? remark,
+      history: [],
+    };
   },
-  async locks() {
-    return [];
+  async locks(classSectionId) {
+    try {
+      const data = await get<{ items?: Record<string, unknown>[] }>(
+        "/school-admin/academics/attendance-locks",
+        { class_section_id: classSectionId },
+        "Unable to load attendance locks.",
+      );
+      return (data.items ?? []).map((row) => ({
+        class_section_id: num(row.class_section_id),
+        date: str(row.date).slice(0, 10),
+        locked: row.locked !== false,
+      }));
+    } catch (error) {
+      if (error instanceof AcademicApiError && (error.status === 404 || error.status === 501)) return [];
+      throw error;
+    }
   },
-  async setLock() {
-    return notAvailable("Locking attendance isn't available on the school's server yet.");
+  async setLock(classSectionId, date, locked) {
+    await send(
+      "POST",
+      "/school-admin/academics/attendance-locks",
+      { class_section_id: classSectionId, date, locked: locked ? 1 : 0 },
+      "Unable to change the attendance lock.",
+    );
   },
 };
 

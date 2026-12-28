@@ -13,7 +13,6 @@ import { OPS_LIVE_NOTE } from "@/components/ops/notes";
 import { TeachingPage } from "@/components/teaching/Frame";
 import { Chip, Stat } from "@/components/ui/Badge";
 import { errorMessage } from "@/lib/academics";
-import { isOpsLive } from "@/lib/ops/mode";
 import { transportService } from "@/lib/ops/transport";
 import { stopProblems } from "@/lib/ops/transport-rules";
 import type { Route, Stop } from "@/lib/ops/types";
@@ -66,7 +65,7 @@ function RouteBody({ id }: { id: number }) {
       <div className="teach-stats">
         <Stat label="Stops" value={route.stops.length} />
         <Stat label="Students" value={route.assigned_students} tone="blue" />
-        <Stat label="Seats" value={route.capacity ?? "—"} tone={route.capacity !== null && route.assigned_students >= route.capacity ? "red" : "green"} />
+        <Stat label="Seats" value={route.capacity ?? "—"} tone={route.capacity !== null && (route.vehicle_assigned_students ?? route.assigned_students) >= route.capacity ? "red" : "green"} />
       </div>
       <section className="resource-card" aria-label="Stops">
         <DataTable
@@ -76,11 +75,9 @@ function RouteBody({ id }: { id: number }) {
           emptyText="No stops yet. Add them in the order the vehicle reaches them in the morning."
           actions={(row) => (
             <>
-              {isOpsLive("transport") ? null : (
-                <button className="link-btn" type="button" onClick={() => setEditing(row)}>
-                  Edit
-                </button>
-              )}
+              <button className="link-btn" type="button" onClick={() => setEditing(row)}>
+                Edit
+              </button>
               <button className="link-btn danger" type="button" onClick={() => setRemoving(row)}>
                 Remove
               </button>

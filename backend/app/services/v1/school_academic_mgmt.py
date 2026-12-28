@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import secrets
 from datetime import date, datetime, time
 from decimal import Decimal
@@ -514,23 +515,10 @@ def _qb_item(db: Session, row: QuestionBankQuestion) -> dict:
     )
 
 
-def _validate_qb_choices(choices: list) -> list[dict]:
-    if not isinstance(choices, list) or not (2 <= len(choices) <= 8):
-        raise AcademicError(422, "choices must contain 2–8 items")
-    out = []
-    correct = 0
-    for i, raw in enumerate(choices):
-        if not isinstance(raw, dict):
-            raise AcademicError(422, "each choice must be an object")
-        text_v = str(raw.get("choice_text") or "").strip()
-        if not text_v:
-            raise AcademicError(422, "choice_text is required")
-        is_correct = 1 if raw.get("is_correct") in (True, 1, "1", "true") else 0
-        correct += is_correct
-        out.append({"choice_text": text_v, "is_correct": is_correct, "sort_order": i})
-    if correct != 1:
-        raise AcademicError(422, "exactly one choice must be marked is_correct")
-    return out
+def _validate_qb_choices(choices: list, question_type: str = "mcq") -> list[dict]:
+    from app.services.v1.question_types import validate_choices
+
+    return validate_choices(choices, question_type=question_type)
 
 
 def list_question_bank(
@@ -578,14 +566,26 @@ def create_question_bank(db: Session, school_id: int, body: dict) -> dict:
     subject_id = body.get("subject_id")
     if subject_id is not None:
         _same_school(db, Subject, int(subject_id), school_id, "Subject")
-    choices = _validate_qb_choices(body.get("choices") or [])
+    from app.services.v1.question_types import normalize_question_type
+
+    question_type = normalize_question_type(body.get("question_type"))
+    choices = _validate_qb_choices(body.get("choices") or [], question_type=question_type)
+    class_section_id = body.get("class_section_id")
+    if class_section_id not in (None, ""):
+        _same_school(db, ClassSection, int(class_section_id), school_id, "Class section")
+        class_section_id = int(class_section_id)
+    else:
+        class_section_id = None
+    difficulty = str(body.get("difficulty") or "").strip()[:32] or None
     row = QuestionBankQuestion(
         school_id=school_id,
         subject_id=int(subject_id) if subject_id is not None else None,
         question_text=text_v,
         topic=(str(body["topic"]).strip()[:255] if body.get("topic") else None),
-        question_type="mcq",
+        question_type=question_type,
         marks=marks,
+        difficulty=difficulty,
+        class_section_id=class_section_id,
         created_at=_now(),
         updated_at=_now(),
     )
@@ -629,8 +629,21 @@ def update_question_bank(db: Session, school_id: int, question_id: int, body: di
             row.subject_id = int(sid)
         else:
             row.subject_id = None
+    if "question_type" in body:
+        from app.services.v1.question_types import normalize_question_type
+
+        row.question_type = normalize_question_type(body.get("question_type"))
+    if "difficulty" in body:
+        row.difficulty = str(body.get("difficulty") or "").strip()[:32] or None
+    if "class_section_id" in body:
+        class_section_id = body.get("class_section_id")
+        if class_section_id not in (None, ""):
+            _same_school(db, ClassSection, int(class_section_id), school_id, "Class section")
+            row.class_section_id = int(class_section_id)
+        else:
+            row.class_section_id = None
     if "choices" in body:
-        choices = _validate_qb_choices(body["choices"])
+        choices = _validate_qb_choices(body["choices"], question_type=row.question_type or "mcq")
         now = _now()
         for old in _qb_choices(db, school_id, row.id):
             old.deleted_at = now
@@ -697,10 +710,11 @@ def copy_questions_to_assessment(
         max_sort += 1
         q = OnlineAssessmentQuestion(
             school_id=school_id,
+            branch_id=int(getattr(assessment, "branch_id", 0) or 0),
             assessment_id=assessment.id,
             question_text=src.question_text,
             topic=src.topic,
-            question_type="mcq",
+            question_type=src.question_type or "mcq",
             marks=src.marks,
             sort_order=max_sort,
             version=1,
@@ -713,6 +727,7 @@ def copy_questions_to_assessment(
             db.add(
                 OnlineAssessmentChoice(
                     school_id=school_id,
+                    branch_id=int(getattr(assessment, "branch_id", 0) or 0),
                     question_id=q.id,
                     choice_text=c.choice_text,
                     is_correct=c.is_correct,
@@ -1834,7 +1849,12 @@ def _outstanding_assignments(
 
 
 def send_fee_reminders(
-    db: Session, school_id: int, *, limit: int = 100, branch_id: int | None = None
+    db: Session,
+    school_id: int,
+    *,
+    limit: int = 100,
+    branch_id: int | None = None,
+    student_id: int | None = None,
 ) -> dict:
     """Enqueue fee-reminder notifications for outstanding assignments (deduped)."""
     from app.services.v1 import notification_delivery as notif
@@ -1842,6 +1862,8 @@ def send_fee_reminders(
     limit = max(1, min(limit, 200))
     queued = skipped = considered = 0
     items, _summary = _outstanding_assignments(db, school_id, branch_id)
+    if student_id:
+        items = [item for item in items if int(item.get("student_id") or 0) == int(student_id)]
     for item in items:
         # Assignments already reminded don't use up the limit, so later ones are still reached.
         if queued >= limit:
@@ -1858,6 +1880,11 @@ def send_fee_reminders(
             skipped += 1
         else:
             queued += 1
+            if result.get("id"):
+                try:
+                    notif.attempt_deliver_notification(db, int(result["id"]))
+                except Exception:
+                    pass
     return {"queued": queued, "skipped_duplicate": skipped, "considered": considered}
 
 
@@ -2283,9 +2310,37 @@ def get_staff_qr_settings(db: Session, school_id: int) -> dict:
         .filter(StaffQrAttendanceSetting.school_id == school_id, StaffQrAttendanceSetting.deleted_at.is_(None))
         .first()
     )
-    if row is None:
-        return {"school_id": school_id, "enabled": 0, "token": None}
-    return _row_dict(row)
+    data = {"school_id": school_id, "enabled": 0, "token": None} if row is None else _row_dict(row)
+    data.update(_staff_qr_geo(db, school_id))
+    return data
+
+
+def _staff_qr_geo(db: Session, school_id: int) -> dict:
+    from app.models.tables import SchoolIntegrationSecret
+
+    row = (
+        db.query(SchoolIntegrationSecret)
+        .filter(
+            SchoolIntegrationSecret.school_id == school_id,
+            SchoolIntegrationSecret.provider == "staff_qr_geo",
+            SchoolIntegrationSecret.deleted_at.is_(None),
+        )
+        .first()
+    )
+    empty = {"latitude": None, "longitude": None, "radius": None}
+    if row is None or not row.public_config_json:
+        return empty
+    try:
+        parsed = json.loads(row.public_config_json) or {}
+    except (TypeError, ValueError):
+        return empty
+    if not isinstance(parsed, dict):
+        return empty
+    return {
+        "latitude": parsed.get("latitude"),
+        "longitude": parsed.get("longitude"),
+        "radius": parsed.get("radius"),
+    }
 
 
 def put_staff_qr_settings(db: Session, school_id: int, body: dict) -> dict:
@@ -2314,7 +2369,18 @@ def put_staff_qr_settings(db: Session, school_id: int, body: dict) -> dict:
         row.updated_at = _now()
     _commit(db)
     db.refresh(row)
-    return _row_dict(row)
+    geo = {
+        "latitude": body.get("latitude"),
+        "longitude": body.get("longitude"),
+        "radius": body.get("radius"),
+    }
+    if any(value is not None and str(value) != "" for value in geo.values()):
+        from app.services.v1.school_settings_cms import _put_integration
+
+        _put_integration(db, school_id, "staff_qr_geo", {"public_config": geo})
+    data = _row_dict(row)
+    data.update(_staff_qr_geo(db, school_id))
+    return data
 
 
 def list_staff_tasks(db: Session, school_id: int, page: int = 1, page_size: int = 20) -> dict:
@@ -2749,16 +2815,111 @@ def list_vehicles(db: Session, school_id: int, page: int = 1, page_size: int = 2
     )
 
 
+_VEHICLE_REG = re.compile(r"^[A-Za-z0-9 -]{4,20}$")
+
+
+def _norm_registration(value: str) -> str:
+    return re.sub(r"[\s-]", "", value).upper()
+
+
+def _vehicle_capacity(value: object, *, required: bool) -> int | None:
+    if value is None or value == "":
+        if required:
+            raise AcademicError(422, "capacity is required")
+        return None
+    try:
+        if isinstance(value, bool):
+            raise ValueError
+        capacity = int(value)
+        if isinstance(value, float) and value != capacity:
+            raise ValueError
+    except (TypeError, ValueError, OverflowError):
+        raise AcademicError(422, "Capacity must be a whole number from 1 to 100") from None
+    if capacity < 1 or capacity > 100:
+        raise AcademicError(422, "Capacity must be a whole number from 1 to 100")
+    return capacity
+
+
+def _vehicle_riders(db: Session, school_id: int, vehicle_id: int, exclude_route_id: int | None = None) -> int:
+    route_ids = [
+        row.id
+        for row in db.query(TransportRoute)
+        .filter(
+            TransportRoute.school_id == school_id,
+            TransportRoute.vehicle_id == vehicle_id,
+            TransportRoute.deleted_at.is_(None),
+        )
+        .all()
+        if exclude_route_id is None or row.id != exclude_route_id
+    ]
+    if not route_ids:
+        return 0
+    return (
+        db.query(func.count(StudentTransportAssignment.id))
+        .filter(
+            StudentTransportAssignment.school_id == school_id,
+            StudentTransportAssignment.route_id.in_(route_ids),
+            StudentTransportAssignment.deleted_at.is_(None),
+        )
+        .scalar()
+        or 0
+    )
+
+
+def _assert_unique_registration(db: Session, school_id: int, registration: str, exclude_id: int | None = None) -> None:
+    wanted = _norm_registration(registration)
+    rows = (
+        db.query(TransportVehicle)
+        .filter(TransportVehicle.school_id == school_id, TransportVehicle.deleted_at.is_(None))
+        .all()
+    )
+    for row in rows:
+        if exclude_id is not None and row.id == exclude_id:
+            continue
+        if _norm_registration(str(row.registration_no or "")) == wanted:
+            raise AcademicError(409, "Another vehicle has this registration number")
+
+
+def _assert_vehicle_staff(db: Session, school_id: int, row: TransportVehicle) -> None:
+    driver = getattr(row, "driver_staff_id", None)
+    helper = getattr(row, "helper_staff_id", None)
+    if driver and helper and int(driver) == int(helper):
+        raise AcademicError(422, "The helper can't be the driver")
+    for staff_id, label in ((driver, "driver"), (helper, "helper")):
+        if not staff_id:
+            continue
+        other = (
+            db.query(TransportVehicle)
+            .filter(
+                TransportVehicle.school_id == school_id,
+                TransportVehicle.deleted_at.is_(None),
+                TransportVehicle.status == 1,
+                TransportVehicle.id != (row.id or 0),
+            )
+            .filter(
+                (TransportVehicle.driver_staff_id == int(staff_id))
+                | (TransportVehicle.helper_staff_id == int(staff_id))
+            )
+            .first()
+        )
+        if other is not None:
+            raise AcademicError(409, f"This person is already assigned to {other.registration_no} as {label}")
+
+
 def create_vehicle(
     db: Session, school_id: int, body: dict, *, branch_id: int | None = None
 ) -> dict:
     from app.services.v1 import school_erp_transport as erp_transport
     from app.services.v1.school_branches import BranchError, resolve_required_branch_id
 
-    name = str(body.get("name") or "").strip()
     reg = str(body.get("registration_no") or "").strip()
-    if not name or not reg:
-        raise AcademicError(422, "name and registration_no are required")
+    name = str(body.get("name") or "").strip() or reg
+    if not reg:
+        raise AcademicError(422, "registration_no is required")
+    if not _VEHICLE_REG.match(reg) or not _norm_registration(reg):
+        raise AcademicError(422, "Use 4–20 letters, digits, spaces or hyphens for the registration number")
+    capacity = _vehicle_capacity(body.get("capacity"), required=True)
+    _assert_unique_registration(db, school_id, reg)
     try:
         resolved_branch = resolve_required_branch_id(db, school_id, branch_id)
     except BranchError as exc:
@@ -2768,12 +2929,13 @@ def create_vehicle(
         branch_id=resolved_branch,
         name=name,
         registration_no=reg,
-        capacity=int(body["capacity"]) if body.get("capacity") is not None else None,
+        capacity=capacity,
         status=int(body.get("status", 1)),
         created_at=_now(),
         updated_at=_now(),
     )
     erp_transport.update_vehicle_staff_fields(db, school_id, row, body)
+    _assert_vehicle_staff(db, school_id, row)
     db.add(row)
     _commit(db)
     db.refresh(row)
@@ -2784,15 +2946,26 @@ def update_vehicle(db: Session, school_id: int, row_id: int, body: dict) -> dict
     from app.services.v1 import school_erp_transport as erp_transport
 
     row = _owned(db, TransportVehicle, row_id, school_id)
-    if "name" in body:
-        row.name = str(body["name"] or "").strip()
     if "registration_no" in body:
-        row.registration_no = str(body["registration_no"] or "").strip()
+        reg = str(body["registration_no"] or "").strip()
+        if not reg:
+            raise AcademicError(422, "registration_no is required")
+        if not _VEHICLE_REG.match(reg) or not _norm_registration(reg):
+            raise AcademicError(422, "Use 4–20 letters, digits, spaces or hyphens for the registration number")
+        _assert_unique_registration(db, school_id, reg, exclude_id=row.id)
+        row.registration_no = reg
+    if "name" in body:
+        row.name = str(body["name"] or "").strip() or row.registration_no
     if "capacity" in body:
-        row.capacity = int(body["capacity"]) if body["capacity"] is not None else None
+        capacity = _vehicle_capacity(body["capacity"], required=True)
+        riders = _vehicle_riders(db, school_id, row.id)
+        if capacity is not None and capacity < riders:
+            raise AcademicError(409, f"{riders} students already ride this vehicle; capacity can't be lower than that")
+        row.capacity = capacity
     if "status" in body:
         row.status = int(body["status"])
     erp_transport.update_vehicle_staff_fields(db, school_id, row, body)
+    _assert_vehicle_staff(db, school_id, row)
     row.updated_at = _now()
     _commit(db)
     return erp_transport._vehicle_item(row)
@@ -2867,7 +3040,23 @@ def update_transport_route(db: Session, school_id: int, row_id: int, body: dict)
     if "vehicle_id" in body:
         vid = body["vehicle_id"]
         if vid is not None:
-            _owned(db, TransportVehicle, int(vid), school_id)
+            vehicle = _owned(db, TransportVehicle, int(vid), school_id)
+            if int(getattr(vehicle, "status", 1) or 1) == 0:
+                raise AcademicError(422, "This vehicle is inactive")
+            if row.vehicle_id != int(vid) and vehicle.capacity is not None:
+                moving = (
+                    db.query(func.count(StudentTransportAssignment.id))
+                    .filter(
+                        StudentTransportAssignment.school_id == school_id,
+                        StudentTransportAssignment.route_id == row.id,
+                        StudentTransportAssignment.deleted_at.is_(None),
+                    )
+                    .scalar()
+                    or 0
+                )
+                taken = _vehicle_riders(db, school_id, vehicle.id, exclude_route_id=row.id)
+                if int(taken) + int(moving) > int(vehicle.capacity):
+                    raise AcademicError(409, "Moving this route would overfill the vehicle")
             row.vehicle_id = int(vid)
         else:
             row.vehicle_id = None
@@ -2904,6 +3093,15 @@ def create_transport_stop(
     if not route_id or not name:
         raise AcademicError(422, "route_id and name are required")
     route = _owned(db, TransportRoute, route_id, school_id)
+    others = _route_stops(db, school_id, route_id)
+    if any(stop.name.strip().lower() == name.lower() for stop in others):
+        raise AcademicError(409, "This route already has a stop with that name")
+    raw_order = body.get("stop_order")
+    stop_order = int(raw_order) if raw_order not in (None, "") else (max((stop.stop_order or 0) for stop in others) + 1 if others else 1)
+    if stop_order < 1:
+        raise AcademicError(422, "Order must be 1 or more")
+    if any(int(stop.stop_order or 0) == stop_order for stop in others):
+        raise AcademicError(409, f"Stop {stop_order} is already used on this route")
     try:
         resolved_branch = resolve_required_branch_id(
             db,
@@ -2917,7 +3115,7 @@ def create_transport_stop(
         branch_id=resolved_branch,
         route_id=route_id,
         name=name,
-        stop_order=int(body.get("stop_order") or 0),
+        stop_order=stop_order,
         pickup_time=_parse_time(body.get("pickup_time"), "pickup_time"),
         drop_time=_parse_time(body.get("drop_time"), "drop_time"),
         landmark=body.get("landmark"),
@@ -2931,18 +3129,38 @@ def create_transport_stop(
 
 
 def soft_delete_transport_stop(db: Session, school_id: int, row_id: int) -> dict:
-    return _soft_delete(db, _owned(db, TransportStop, row_id, school_id))
+    row = _owned(db, TransportStop, row_id, school_id)
+    riders = (
+        db.query(StudentTransportAssignment)
+        .filter(
+            StudentTransportAssignment.school_id == school_id,
+            StudentTransportAssignment.stop_id == row.id,
+            StudentTransportAssignment.deleted_at.is_(None),
+        )
+        .first()
+    )
+    if riders is not None:
+        raise AcademicError(409, "Students board at this stop. Move them to another stop first.")
+    return _soft_delete(db, row)
 
 
 def update_transport_stop(db: Session, school_id: int, row_id: int, body: dict) -> dict:
     row = _owned(db, TransportStop, row_id, school_id)
+    others = [stop for stop in _route_stops(db, school_id, row.route_id) if stop.id != row.id]
     if "name" in body and body["name"] is not None:
         name = str(body["name"]).strip()
         if not name:
             raise AcademicError(422, "name is required")
+        if any(stop.name.strip().lower() == name.lower() for stop in others):
+            raise AcademicError(409, "This route already has a stop with that name")
         row.name = name
     if "stop_order" in body and body["stop_order"] is not None:
-        row.stop_order = int(body["stop_order"])
+        stop_order = int(body["stop_order"])
+        if stop_order < 1:
+            raise AcademicError(422, "Order must be 1 or more")
+        if any(int(stop.stop_order or 0) == stop_order for stop in others):
+            raise AcademicError(409, f"Stop {stop_order} is already used on this route")
+        row.stop_order = stop_order
     if "pickup_time" in body:
         row.pickup_time = _parse_time(body.get("pickup_time"), "pickup_time")
     if "drop_time" in body:
@@ -2967,18 +3185,32 @@ def create_student_transport_assignment(db: Session, school_id: int, body: dict)
     if not student_id or not route_id:
         raise AcademicError(422, "student_id and route_id are required")
     _owned(db, Student, student_id, school_id)
-    _owned(db, TransportRoute, route_id, school_id)
+    route = _owned(db, TransportRoute, route_id, school_id)
+    if int(route.status or 0) != 1:
+        raise AcademicError(422, "This route is inactive. Choose an active route.")
+    existing = (
+        db.query(StudentTransportAssignment)
+        .filter(
+            StudentTransportAssignment.school_id == school_id,
+            StudentTransportAssignment.student_id == student_id,
+            StudentTransportAssignment.deleted_at.is_(None),
+        )
+        .first()
+    )
+    if existing is not None:
+        raise AcademicError(409, "This student already has transport. Change or remove the current assignment first.")
     erp_transport.assert_route_vehicle_capacity(db, school_id, route_id)
     stop_id = body.get("stop_id")
-    if stop_id is not None:
-        stop = _owned(db, TransportStop, int(stop_id), school_id)
-        if stop.route_id != route_id:
-            raise AcademicError(422, "stop does not belong to route")
+    if stop_id in (None, ""):
+        raise AcademicError(422, "stop_id is required")
+    stop = _owned(db, TransportStop, int(stop_id), school_id)
+    if stop.route_id != route_id:
+        raise AcademicError(422, "stop does not belong to route")
     row = StudentTransportAssignment(
         school_id=school_id,
         student_id=student_id,
         route_id=route_id,
-        stop_id=int(stop_id) if stop_id is not None else None,
+        stop_id=int(stop_id),
         created_at=_now(),
         updated_at=_now(),
     )
@@ -2997,17 +3229,18 @@ def update_student_transport_assignment(db: Session, school_id: int, row_id: int
 
     row = _owned(db, StudentTransportAssignment, row_id, school_id)
     route_id = int(body["route_id"]) if body.get("route_id") is not None else int(row.route_id)
-    _owned(db, TransportRoute, route_id, school_id)
+    route = _owned(db, TransportRoute, route_id, school_id)
     if route_id != int(row.route_id):
+        if int(route.status or 0) != 1:
+            raise AcademicError(422, "This route is inactive. Choose an active route.")
         erp_transport.assert_route_vehicle_capacity(db, school_id, route_id)
     stop_id = body.get("stop_id") if "stop_id" in body else row.stop_id
-    if stop_id is not None:
-        stop = _owned(db, TransportStop, int(stop_id), school_id)
-        if stop.route_id != route_id:
-            raise AcademicError(422, "stop does not belong to route")
-        row.stop_id = int(stop_id)
-    else:
-        row.stop_id = None
+    if stop_id in (None, ""):
+        raise AcademicError(422, "stop_id is required")
+    stop = _owned(db, TransportStop, int(stop_id), school_id)
+    if stop.route_id != route_id:
+        raise AcademicError(422, "stop does not belong to route")
+    row.stop_id = int(stop_id)
     row.route_id = route_id
     row.updated_at = _now()
     _commit(db)
@@ -3042,6 +3275,10 @@ def create_certificate_template(db: Session, school_id: int, body: dict) -> dict
     return _row_dict(row)
 
 
+def get_certificate_template(db: Session, school_id: int, row_id: int) -> dict:
+    return _row_dict(_owned(db, CertificateTemplate, row_id, school_id))
+
+
 def update_certificate_template(db: Session, school_id: int, row_id: int, body: dict) -> dict:
     row = _owned(db, CertificateTemplate, row_id, school_id)
     if "name" in body:
@@ -3064,7 +3301,24 @@ def _new_verification_token() -> str:
 
 
 def _certificate_verify_path(token: str) -> str:
-    return f"/api/v1/public/certificates/verify/{token}"
+    return f"/verify/certificate/{token}"
+
+
+def _ensure_certificate_verify_token(db: Session, row: CertificateIssue) -> str | None:
+    """Give older issued certificates a public check token the first time they are opened."""
+    token = getattr(row, "verification_token", None)
+    if token:
+        return str(token)
+    token = _new_verification_token()
+    row.verification_token = token
+    row.updated_at = _now()
+    try:
+        _commit(db)
+        db.refresh(row)
+    except Exception:
+        db.rollback()
+        return getattr(row, "verification_token", None)
+    return token
 
 
 def _certificate_item(row: CertificateIssue) -> dict:
@@ -3095,9 +3349,35 @@ def issue_certificate(db: Session, school_id: int, body: dict) -> dict:
     staff = _same_school(db, Staff, staff_id, school_id, "Staff") if staff_id is not None else None
     subject_key = student.id if student else staff.id  # type: ignore[union-attr]
     prefix = "SCERT" if staff else "CERT"
-    cert_no = str(
-        body.get("certificate_no") or f"{prefix}-{school_id}-{subject_key}-{int(_now().timestamp())}"
-    )
+    def certificate_exists(number: str) -> bool:
+        return (
+            db.query(CertificateIssue.id)
+            .filter(
+                CertificateIssue.school_id == school_id,
+                CertificateIssue.certificate_no == number,
+                CertificateIssue.deleted_at.is_(None),
+            )
+            .first()
+            is not None
+        )
+
+    cert_no = str(body.get("certificate_no") or "").strip()
+    if cert_no:
+        if len(cert_no) > 64:
+            raise AcademicError(422, "Certificate number must be 64 characters or fewer.")
+        if any(ord(char) < 32 or ord(char) == 127 for char in cert_no):
+            raise AcademicError(422, "Certificate number contains invalid characters.")
+        if cert_no.startswith("IDCARD-"):
+            raise AcademicError(422, "Certificate numbers starting with IDCARD- are reserved for ID cards.")
+        if certificate_exists(cert_no):
+            raise AcademicError(409, "This certificate number is already in use. Choose another number.")
+    else:
+        base = f"{prefix}-{school_id}-{subject_key}-{int(_now().timestamp())}"
+        cert_no = base
+        while certificate_exists(cert_no):
+            import secrets
+
+            cert_no = f"{base}-{secrets.token_hex(4).upper()}"
     token = _new_verification_token()
     now = _now()
     row = CertificateIssue(
@@ -3148,6 +3428,7 @@ def list_certificates(
         query = query.filter(CertificateIssue.staff_id == int(staff_id))
     if status_filter:
         query = query.filter(CertificateIssue.status == status_filter)
+    query = query.filter(~CertificateIssue.certificate_no.startswith("IDCARD-"))
     total = query.count()
     rows = (
         query.order_by(CertificateIssue.id.desc())
@@ -3155,11 +3436,15 @@ def list_certificates(
         .limit(page_size)
         .all()
     )
+    for row in rows:
+        _ensure_certificate_verify_token(db, row)
     return _envelope([_certificate_item(r) for r in rows], total, page, page_size)
 
 
 def get_certificate(db: Session, school_id: int, row_id: int) -> dict:
-    return _certificate_item(_owned(db, CertificateIssue, row_id, school_id))
+    row = _owned(db, CertificateIssue, row_id, school_id)
+    _ensure_certificate_verify_token(db, row)
+    return _certificate_item(row)
 
 
 def revoke_certificate(db: Session, school_id: int, row_id: int) -> dict:
@@ -3190,13 +3475,36 @@ def _certificate_placeholder_map(db: Session, school_id: int, row: CertificateIs
         first = (getattr(user, "first_name", None) or "") if user else ""
         last = (getattr(user, "last_name", None) or "") if user else ""
         full = _user_name(user) if user else str(row.student_id)
+        class_name = ""
+        section_name = ""
+        session_name = ""
+        guardian_name = ""
+        if student:
+            cs = db.get(ClassSection, student.class_section_id) if student.class_section_id else None
+            if cs is not None:
+                from app.models.tables import SchoolClass, Section
+
+                klass = db.get(SchoolClass, cs.class_id)
+                section = db.get(Section, cs.section_id)
+                class_name = str(getattr(klass, "name", "") or "")
+                section_name = str(getattr(section, "name", "") or "")
+            session = db.get(SessionYear, student.session_year_id) if student.session_year_id else None
+            session_name = str(getattr(session, "name", "") or "")
+            guardian = db.get(User, student.guardian_id) if student.guardian_id else None
+            guardian_name = _user_name(guardian) if guardian else ""
         values.update(
             {
+                "name": full,
                 "student_name": full,
                 "first_name": first,
                 "last_name": last,
                 "admission_no": str(getattr(student, "admission_no", "") or ""),
                 "roll_number": str(getattr(student, "roll_number", "") or ""),
+                "class": class_name,
+                "section": section_name,
+                "guardian": guardian_name,
+                "session": session_name,
+                "date": values.get("issued_at") or "",
                 "staff_name": "",
                 "employee_id": "",
             }
@@ -3207,6 +3515,7 @@ def _certificate_placeholder_map(db: Session, school_id: int, row: CertificateIs
         full = _user_name(user) if user else str(row.staff_id)
         values.update(
             {
+                "name": full,
                 "staff_name": full,
                 "employee_id": str(getattr(staff, "employee_id", "") or ""),
                 "department": str(getattr(staff, "department", "") or ""),
@@ -3216,6 +3525,11 @@ def _certificate_placeholder_map(db: Session, school_id: int, row: CertificateIs
                 "last_name": (getattr(user, "last_name", None) or "") if user else "",
                 "admission_no": "",
                 "roll_number": "",
+                "class": "",
+                "section": "",
+                "guardian": "",
+                "session": "",
+                "date": values.get("issued_at") or "",
             }
         )
     raw = getattr(row, "data_json", None)
@@ -3249,40 +3563,140 @@ def _fill_certificate_body(template_text: str | None, values: dict[str, str]) ->
     return text
 
 
-def render_certificate_pdf(db: Session, school_id: int, row_id: int) -> bytes:
-    from fpdf import FPDF
+def _pdf_text(value: object, limit: int = 4000) -> str:
+    return str(value or "").encode("latin-1", "replace").decode("latin-1")[:limit]
 
+
+def _pdf_bytes(output: object) -> bytes:
+    if isinstance(output, (bytes, bytearray)):
+        return bytes(output)
+    return str(output or "").encode("latin-1", "replace")
+
+
+def _fallback_certificate_pdf(lines: list[str]) -> bytes:
+    """A simple PDF when fpdf2 is unavailable, so a download still returns a file."""
+    escaped = [str(line or "").encode("latin-1", "replace").decode("latin-1").replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)") for line in lines]
+    commands = ["BT", "/F1 12 Tf", "50 780 Td"]
+    for index, line in enumerate(escaped):
+        if index:
+            commands.append("0 -18 Td")
+        commands.append(f"({line[:90]}) Tj")
+    commands.append("ET")
+    stream = "\n".join(commands).encode("latin-1")
+    objects = [
+        b"1 0 obj<< /Type /Catalog /Pages 2 0 R >>endobj\n",
+        b"2 0 obj<< /Type /Pages /Kids [3 0 R] /Count 1 >>endobj\n",
+        b"3 0 obj<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>endobj\n",
+        b"4 0 obj<< /Length %d >>stream\n" % len(stream) + stream + b"\nendstream\nendobj\n",
+        b"5 0 obj<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>endobj\n",
+    ]
+    out = bytearray(b"%PDF-1.4\n")
+    offsets = [0]
+    for obj in objects:
+        offsets.append(len(out))
+        out.extend(obj)
+    xref = len(out)
+    out.extend(f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n".encode("ascii"))
+    for offset in offsets[1:]:
+        out.extend(f"{offset:010d} 00000 n \n".encode("ascii"))
+    out.extend(f"trailer<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode("ascii"))
+    return bytes(out)
+
+
+def _pdf_write(pdf: object, text: str, height: float = 8, align: str = "C") -> None:
+    """Write a full-width line and keep the cursor on the left margin for the next line."""
+    pdf.set_x(pdf.l_margin)  # type: ignore[attr-defined]
+    pdf.multi_cell(pdf.epw, height, _pdf_text(text), align=align)  # type: ignore[attr-defined]
+
+
+def render_certificate_pdf(db: Session, school_id: int, row_id: int) -> bytes:
     row = _owned(db, CertificateIssue, row_id, school_id)
+    _ensure_certificate_verify_token(db, row)
     template = _owned(db, CertificateTemplate, row.template_id, school_id)
     placeholders = _certificate_placeholder_map(db, school_id, row)
     subject_line = ""
     if row.student_id:
-        subject_line = f"Student: {placeholders.get('student_name') or row.student_id}"
+        subject_line = f"Student: {placeholders.get('name') or placeholders.get('student_name') or row.student_id}"
     elif row.staff_id:
-        subject_line = f"Staff: {placeholders.get('staff_name') or row.staff_id}"
+        subject_line = f"Staff: {placeholders.get('name') or placeholders.get('staff_name') or row.staff_id}"
     body = _fill_certificate_body(template.body_text, placeholders)
     school_name = placeholders.get("school_name") or "Certificate"
-    pdf = FPDF()
-    pdf.add_page()
-    pdf.set_font("Helvetica", "B", 16)
-    pdf.cell(0, 10, school_name[:80], ln=True, align="C")
-    pdf.set_font("Helvetica", size=12)
-    pdf.ln(4)
-    pdf.multi_cell(0, 8, f"Template: {template.name}")
-    pdf.multi_cell(0, 8, f"Certificate No: {row.certificate_no}")
-    pdf.multi_cell(0, 8, subject_line)
-    pdf.multi_cell(0, 8, f"Status: {getattr(row, 'status', 'issued')}")
-    if body:
-        pdf.ln(4)
-        # fpdf latin-1: strip unsupported glyphs rather than crashing.
-        safe = body.encode("latin-1", "replace").decode("latin-1")
-        pdf.multi_cell(0, 8, safe[:4000])
+    date_line = f"Date: {placeholders.get('date') or placeholders.get('issued_at') or ''}"
     token = getattr(row, "verification_token", None)
+    lines = [school_name, template.name, f"Certificate No: {row.certificate_no}"]
+    if subject_line:
+        lines.append(subject_line)
+    lines.append(date_line)
+    if str(getattr(row, "status", "issued") or "issued") != "issued":
+        lines.append(f"Status: {getattr(row, 'status', 'issued')}")
+    if body:
+        lines.extend(str(body).splitlines() or [body])
     if token:
-        pdf.ln(4)
-        pdf.set_font("Helvetica", size=9)
-        pdf.multi_cell(0, 6, f"Verify: {_certificate_verify_path(token)}")
-    return bytes(pdf.output())
+        lines.append(f"Verify: {_certificate_verify_path(token)}")
+    try:
+        from fpdf import FPDF
+
+        pdf = FPDF()
+        pdf.set_auto_page_break(auto=True, margin=15)
+        pdf.add_page()
+        pdf.set_font("Helvetica", "B", 18)
+        _pdf_write(pdf, school_name, 12)
+        pdf.set_font("Helvetica", "B", 14)
+        _pdf_write(pdf, str(template.name or "Certificate"), 10)
+        pdf.set_font("Helvetica", size=11)
+        pdf.ln(2)
+        _pdf_write(pdf, f"Certificate No: {row.certificate_no}")
+        if subject_line:
+            _pdf_write(pdf, subject_line)
+        _pdf_write(pdf, date_line)
+        if str(getattr(row, "status", "issued") or "issued") != "issued":
+            _pdf_write(pdf, f"Status: {getattr(row, 'status', 'issued')}")
+        if body:
+            pdf.ln(6)
+            pdf.set_font("Helvetica", size=11)
+            _pdf_write(pdf, body, 8, align="L")
+        if token:
+            pdf.ln(6)
+            pdf.set_font("Helvetica", size=9)
+            _pdf_write(pdf, f"Verify: {_certificate_verify_path(token)}", 6, align="L")
+        from app.services.v1.school_logo_storage import resolve_stored_image
+
+        school = db.get(School, school_id)
+        logo_file = resolve_stored_image(school.logo if school else None)
+        if logo_file is not None:
+            try:
+                pdf.image(str(logo_file), x=90, y=12, w=28)
+            except Exception:
+                pass
+        settings = get_id_card_settings(db, school_id)
+        signature_url = None
+        raw_fields = settings.get("show_fields_json") or settings.get("show_fields")
+        if isinstance(raw_fields, str) and raw_fields.strip():
+            try:
+                parsed_fields = json.loads(raw_fields)
+            except (TypeError, ValueError):
+                parsed_fields = {}
+        elif isinstance(raw_fields, dict):
+            parsed_fields = raw_fields
+        else:
+            parsed_fields = {}
+        if isinstance(parsed_fields, dict):
+            signature_url = parsed_fields.get("signature")
+        signature_file = resolve_stored_image(str(signature_url) if signature_url else None)
+        if signature_file is not None:
+            try:
+                pdf.ln(10)
+                pdf.image(str(signature_file), x=140, w=40)
+                pdf.set_font("Helvetica", size=9)
+                _pdf_write(pdf, "Authorised signature", 6, align="R")
+            except Exception:
+                pass
+        payload = _pdf_bytes(pdf.output())
+        if payload.startswith(b"%PDF"):
+            return payload
+    except Exception:
+        pass
+    return _fallback_certificate_pdf([_pdf_text(line, 90) for line in lines])
 
 
 def verify_certificate_public(db: Session, token: str) -> dict:
@@ -3311,6 +3725,61 @@ def verify_certificate_public(db: Session, token: str) -> dict:
     }
 
 
+def _ensure_student_id_card_token(db: Session, school_id: int, student_id: int) -> str | None:
+    """Return an issued student certificate token, minting one on an older certificate or ID-card record."""
+    existing = (
+        db.query(CertificateIssue)
+        .filter(
+            CertificateIssue.school_id == school_id,
+            CertificateIssue.student_id == student_id,
+            CertificateIssue.deleted_at.is_(None),
+            CertificateIssue.status == "issued",
+        )
+        .order_by(CertificateIssue.id.desc())
+        .first()
+    )
+    if existing is not None:
+        return _ensure_certificate_verify_token(db, existing)
+    template = (
+        db.query(CertificateTemplate)
+        .filter(CertificateTemplate.school_id == school_id, CertificateTemplate.deleted_at.is_(None))
+        .order_by(CertificateTemplate.id.asc())
+        .first()
+    )
+    if template is None:
+        now = _now()
+        template = CertificateTemplate(
+            school_id=school_id,
+            name="Student ID card",
+            template_type="id_card",
+            body_text="Student ID card",
+            created_at=now,
+            updated_at=now,
+        )
+        db.add(template)
+        db.flush()
+    token = _new_verification_token()
+    now = _now()
+    student = _owned(db, Student, student_id, school_id)
+    row = CertificateIssue(
+        school_id=school_id,
+        branch_id=int(getattr(student, "branch_id", 0) or 0),
+        template_id=template.id,
+        student_id=student_id,
+        staff_id=None,
+        certificate_no=f"IDCARD-{school_id}-S{student_id}-{int(now.timestamp())}",
+        issued_at=now,
+        data_json=json.dumps({"purpose": "id_card"}),
+        verification_token=token,
+        status="issued",
+        created_at=now,
+        updated_at=now,
+    )
+    db.add(row)
+    _commit(db)
+    return token
+
+
 def _ensure_staff_id_card_token(db: Session, school_id: int, staff_id: int) -> str | None:
     """Return an existing issued staff certificate token, or mint a lightweight ID-card token cert."""
     existing = (
@@ -3335,11 +3804,23 @@ def _ensure_staff_id_card_token(db: Session, school_id: int, staff_id: int) -> s
         .first()
     )
     if template is None:
-        return None
+        now = _now()
+        template = CertificateTemplate(
+            school_id=school_id,
+            name="Staff ID card",
+            template_type="id_card",
+            body_text="Staff ID card",
+            created_at=now,
+            updated_at=now,
+        )
+        db.add(template)
+        db.flush()
     token = _new_verification_token()
     now = _now()
+    staff = _same_school(db, Staff, staff_id, school_id, "Staff")
     row = CertificateIssue(
         school_id=school_id,
+        branch_id=int(getattr(staff, "branch_id", 0) or 0),
         template_id=template.id,
         student_id=None,
         staff_id=staff_id,
@@ -3402,23 +3883,25 @@ def student_id_card_payload(db: Session, school_id: int, student_id: int) -> dic
     student = _owned(db, Student, student_id, school_id)
     user = db.get(User, student.user_id)
     settings = get_id_card_settings(db, school_id)
-    token_row = (
-        db.query(CertificateIssue)
-        .filter(
-            CertificateIssue.school_id == school_id,
-            CertificateIssue.student_id == student_id,
-            CertificateIssue.deleted_at.is_(None),
-            CertificateIssue.status == "issued",
-            CertificateIssue.verification_token.isnot(None),
-        )
-        .order_by(CertificateIssue.id.desc())
-        .first()
-    )
-    qr_url = (
-        _certificate_verify_path(token_row.verification_token)
-        if token_row and token_row.verification_token
-        else None
-    )
+    token = _ensure_student_id_card_token(db, school_id, student_id)
+    qr_url = _certificate_verify_path(token) if token else None
+    class_name = ""
+    section_name = ""
+    session_name = ""
+    guardian_name = ""
+    cs = db.get(ClassSection, student.class_section_id) if student.class_section_id else None
+    if cs is not None:
+        from app.models.tables import SchoolClass, Section
+
+        klass = db.get(SchoolClass, cs.class_id)
+        section = db.get(Section, cs.section_id)
+        class_name = str(getattr(klass, "name", "") or "")
+        section_name = str(getattr(section, "name", "") or "")
+    session = db.get(SessionYear, student.session_year_id) if student.session_year_id else None
+    session_name = str(getattr(session, "name", "") or "")
+    guardian = db.get(User, student.guardian_id) if student.guardian_id else None
+    if guardian is not None:
+        guardian_name = " ".join(part for part in [guardian.first_name, guardian.last_name] if part).strip()
     return {
         "type": "student",
         "student_id": student.id,
@@ -3426,6 +3909,10 @@ def student_id_card_payload(db: Session, school_id: int, student_id: int) -> dic
         "roll_number": student.roll_number,
         "class_section_id": student.class_section_id,
         "session_year_id": student.session_year_id,
+        "class_name": class_name,
+        "section_name": section_name,
+        "session_name": session_name,
+        "guardian_name": guardian_name,
         "first_name": user.first_name if user else "",
         "last_name": user.last_name if user else "",
         "image": user.image if user else None,
@@ -3734,6 +4221,8 @@ _AUDIENCE_VALUES = frozenset({"all", "students", "parents", "teachers", "staff"}
 def _normalize_audience(raw) -> list[str]:
     if raw is None:
         return ["all"]
+    if isinstance(raw, dict):
+        raw = raw.get("roles") or raw.get("audience") or ["all"]
     if isinstance(raw, str):
         raw = [raw]
     if not isinstance(raw, list) or not raw:
@@ -3746,6 +4235,29 @@ def _normalize_audience(raw) -> list[str]:
         if key not in out:
             out.append(key)
     return out
+
+
+def _target_user_ids(db: Session, school_id: int, body: dict) -> list[int] | None:
+    ids: set[int] = set()
+    targeted = False
+    for raw in body.get("user_ids") or []:
+        targeted = True
+        ids.add(int(raw))
+    student_id = body.get("student_id")
+    if student_id:
+        targeted = True
+        from app.services.v1.notification_delivery import _fee_reminder_user_ids
+
+        ids.update(_fee_reminder_user_ids(db, school_id, int(student_id)))
+    staff_id = body.get("staff_id")
+    if staff_id:
+        targeted = True
+        staff = db.get(Staff, int(staff_id))
+        if staff is None or staff.school_id != school_id:
+            raise AcademicError(404, "Staff member not found")
+        if staff.user_id:
+            ids.add(int(staff.user_id))
+    return sorted(ids) if targeted else None
 
 
 def _parse_audience_json(raw: str | None) -> list[str]:
@@ -3821,7 +4333,11 @@ def create_notification(db: Session, school_id: int, body: dict, *, created_by: 
     title = str(body.get("title") or "").strip()
     if not title:
         raise AcademicError(422, "title is required")
-    audience = _notification_audience(db, school_id, body)
+    merged = dict(body)
+    extra_ids = _target_user_ids(db, school_id, body)
+    if extra_ids is not None:
+        merged["user_ids"] = extra_ids
+    audience = _notification_audience(db, school_id, merged)
     row = Notification(
         title=title,
         body=body.get("body"),

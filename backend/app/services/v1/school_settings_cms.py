@@ -21,7 +21,12 @@ from app.models.tables import (
     SchoolEmailTemplate,
     SchoolFaq,
     SchoolFormField,
+    SchoolFormFieldValue,
+    SchoolEmailSend,
     SchoolIntegrationSecret,
+    Staff,
+    Student,
+    User,
     SchoolLeaveSetting,
     SchoolOnlineExamTerms,
     SupportTicket,
@@ -50,6 +55,8 @@ WEB_CONTENT_SLUG = "web_content"
 
 FORM_ENTITY_TYPES = frozenset({"student", "staff", "parent", "user"})
 FORM_FIELD_TYPES = frozenset({"text", "number", "date", "select", "boolean"})
+FORM_KEY_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
+EMAIL_KEY_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
 
 PROVIDER_WHATSAPP = "whatsapp_meta"
 PROVIDER_FEE_GATEWAY = "fee_payment_gateway"
@@ -160,7 +167,7 @@ def put_content(db: Session, school_id: int, slug: str, body: dict) -> dict:
         db.add(row)
     else:
         if "title" in data:
-            row.title = title or row.title
+            row.title = title
         if "body" in data or data.get("body") is not None:
             row.body = html
         row.updated_at = now
@@ -215,7 +222,7 @@ def put_web_content(db: Session, school_id: int, body: dict) -> dict:
         db.add(row)
     else:
         if "title" in data:
-            row.title = title or row.title
+            row.title = title
         if "body" in data or data.get("body") is not None:
             row.body = html
         row.updated_at = now
@@ -699,6 +706,19 @@ def create_email_template(db: Session, school_id: int, body: dict) -> dict:
     subject = str(data.get("subject") or "").strip()[:255]
     if not key or not subject:
         raise AcademicError(422, "key and subject are required")
+    if not EMAIL_KEY_RE.match(key):
+        raise AcademicError(422, "key must start with a letter and use only letters, numbers or underscores")
+    duplicate = (
+        db.query(SchoolEmailTemplate)
+        .filter(
+            SchoolEmailTemplate.school_id == school_id,
+            SchoolEmailTemplate.key == key,
+            SchoolEmailTemplate.deleted_at.is_(None),
+        )
+        .first()
+    )
+    if duplicate is not None:
+        raise AcademicError(409, "A template with this key already exists")
     now = _now()
     row = SchoolEmailTemplate(
         school_id=school_id,
@@ -727,6 +747,20 @@ def update_email_template(db: Session, school_id: int, row_id: int, body: dict) 
         key = str(data.get("key") or "").strip()[:64]
         if not key:
             raise AcademicError(422, "key is required")
+        if not EMAIL_KEY_RE.match(key):
+            raise AcademicError(422, "key must start with a letter and use only letters, numbers or underscores")
+        duplicate = (
+            db.query(SchoolEmailTemplate)
+            .filter(
+                SchoolEmailTemplate.school_id == school_id,
+                SchoolEmailTemplate.key == key,
+                SchoolEmailTemplate.id != row.id,
+                SchoolEmailTemplate.deleted_at.is_(None),
+            )
+            .first()
+        )
+        if duplicate is not None:
+            raise AcademicError(409, "A template with this key already exists")
         row.key = key
     if "subject" in data:
         subject = str(data.get("subject") or "").strip()[:255]
@@ -814,6 +848,54 @@ def _put_integration(db: Session, school_id: int, provider: str, body: dict) -> 
     _commit(db)
     db.refresh(row)
     return _integration_item(row, provider)
+
+
+def get_school_theme(db: Session, school_id: int) -> dict:
+    return _integration_item(_get_integration(db, school_id, "school_theme"), "school_theme")
+
+
+def put_school_theme(db: Session, school_id: int, body: dict) -> dict:
+    public = body.get("public_config") if isinstance(body.get("public_config"), dict) else body
+    return _put_integration(db, school_id, "school_theme", {"public_config": public or {}})
+
+
+def send_whatsapp_message(db: Session, school_id: int, *, to: str, message: str) -> dict:
+    import json
+    import urllib.error
+    import urllib.request
+
+    row = _get_integration(db, school_id, PROVIDER_WHATSAPP)
+    if row is None or not row.secret_ciphertext:
+        raise AcademicError(422, "WhatsApp is not configured for this school")
+    public = _parse_json(row.public_config_json) or {}
+    if public.get("enabled") not in (True, 1, "1", "true"):
+        raise AcademicError(422, "WhatsApp sending is turned off for this school")
+    phone_number_id = str(public.get("phone_number_id") or "").strip()
+    if not phone_number_id:
+        raise AcademicError(422, "WhatsApp phone number ID is missing")
+    token = secrets_crypto.decrypt_secret(row.secret_ciphertext)
+    payload = json.dumps(
+        {
+            "messaging_product": "whatsapp",
+            "to": "".join(ch for ch in to if ch.isdigit()),
+            "type": "text",
+            "text": {"body": message[:4000]},
+        }
+    ).encode("utf-8")
+    request = urllib.request.Request(
+        f"https://graph.facebook.com/v21.0/{phone_number_id}/messages",
+        data=payload,
+        headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=20) as response:
+            raw = json.loads(response.read().decode("utf-8") or "{}")
+    except urllib.error.HTTPError as exc:
+        raise AcademicError(502, "WhatsApp could not send this message") from exc
+    except OSError as exc:
+        raise AcademicError(502, "WhatsApp could not be reached") from exc
+    return {"ok": True, "provider_id": ((raw.get("messages") or [{}])[0] or {}).get("id")}
 
 
 def get_whatsapp_settings(db: Session, school_id: int) -> dict:
@@ -910,9 +992,29 @@ def create_form_field(db: Session, school_id: int, body: dict) -> dict:
         raise AcademicError(422, f"Invalid field_type: {field_type}")
     if not field_key or not label:
         raise AcademicError(422, "field_key and label are required")
+    if not FORM_KEY_RE.match(field_key):
+        raise AcademicError(422, "field_key must start with a letter and use only letters, numbers or underscores")
+    duplicate = (
+        db.query(SchoolFormField)
+        .filter(
+            SchoolFormField.school_id == school_id,
+            SchoolFormField.entity_type == entity_type,
+            SchoolFormField.field_key == field_key,
+            SchoolFormField.deleted_at.is_(None),
+        )
+        .first()
+    )
+    if duplicate is not None:
+        raise AcademicError(409, "A field with this key already exists for this group")
     options = data.get("options")
     if options is not None and not isinstance(options, (list, dict)):
         raise AcademicError(422, "options must be a list or object")
+    if field_type == "select":
+        choices = options if isinstance(options, list) else []
+        cleaned = [str(item).strip() for item in choices if str(item).strip()]
+        if not cleaned:
+            raise AcademicError(422, "Choice fields need at least one option")
+        options = cleaned
     now = _now()
     row = SchoolFormField(
         school_id=school_id,
@@ -949,7 +1051,22 @@ def update_form_field(db: Session, school_id: int, row_id: int, body: dict) -> d
         fk = str(data.get("field_key") or "").strip()[:64]
         if not fk:
             raise AcademicError(422, "field_key is required")
+        if not FORM_KEY_RE.match(fk):
+            raise AcademicError(422, "field_key must start with a letter and use only letters, numbers or underscores")
         row.field_key = fk
+    duplicate = (
+        db.query(SchoolFormField)
+        .filter(
+            SchoolFormField.school_id == school_id,
+            SchoolFormField.entity_type == row.entity_type,
+            SchoolFormField.field_key == row.field_key,
+            SchoolFormField.deleted_at.is_(None),
+            SchoolFormField.id != row.id,
+        )
+        .first()
+    )
+    if duplicate is not None:
+        raise AcademicError(409, "A field with this key already exists for this group")
     if "label" in data:
         label = str(data.get("label") or "").strip()[:255]
         if not label:
@@ -962,6 +1079,13 @@ def update_form_field(db: Session, school_id: int, row_id: int, body: dict) -> d
         if options is not None and not isinstance(options, (list, dict)):
             raise AcademicError(422, "options must be a list or object")
         row.options_json = json.dumps(options) if options is not None else None
+    if row.field_type == "select":
+        parsed = _parse_json(row.options_json)
+        choices = parsed if isinstance(parsed, list) else []
+        cleaned = [str(item).strip() for item in choices if str(item).strip()]
+        if not cleaned:
+            raise AcademicError(422, "Choice fields need at least one option")
+        row.options_json = json.dumps(cleaned)
     if "sort_order" in data and data["sort_order"] is not None:
         row.sort_order = int(data["sort_order"])
     row.updated_at = _now()
@@ -1234,3 +1358,353 @@ def add_support_ticket_message(
     _commit(db)
     db.refresh(row)
     return _message_item(row)
+
+
+def _form_value_item(field: SchoolFormField, value: str | None) -> dict:
+    item = _form_field_item(field)
+    item["value"] = value or ""
+    return item
+
+
+def list_form_values(db: Session, school_id: int, entity_type: str, entity_id: int) -> dict:
+    et = (entity_type or "").strip().lower()
+    if et not in FORM_ENTITY_TYPES:
+        raise AcademicError(422, f"Invalid entity_type: {entity_type}")
+    fields = (
+        db.query(SchoolFormField)
+        .filter(
+            SchoolFormField.school_id == school_id,
+            SchoolFormField.deleted_at.is_(None),
+            SchoolFormField.entity_type.in_([et, "user"] if et != "user" else ["user"]),
+        )
+        .order_by(SchoolFormField.sort_order.asc(), SchoolFormField.id.asc())
+        .all()
+    )
+    stored = {
+        row.field_id: row.value
+        for row in db.query(SchoolFormFieldValue)
+        .filter(
+            SchoolFormFieldValue.school_id == school_id,
+            SchoolFormFieldValue.entity_type == et,
+            SchoolFormFieldValue.entity_id == entity_id,
+        )
+        .all()
+    }
+    items = [_form_value_item(field, stored.get(field.id)) for field in fields]
+    return {"items": items, "entity_type": et, "entity_id": entity_id}
+
+
+def put_form_values(db: Session, school_id: int, entity_type: str, entity_id: int, body: dict) -> dict:
+    et = (entity_type or "").strip().lower()
+    if et not in FORM_ENTITY_TYPES:
+        raise AcademicError(422, f"Invalid entity_type: {entity_type}")
+    values = body.get("values") if isinstance(body, dict) else None
+    if not isinstance(values, dict):
+        raise AcademicError(422, "values must be an object of field_id to value")
+    fields = {
+        field.id: field
+        for field in db.query(SchoolFormField)
+        .filter(
+            SchoolFormField.school_id == school_id,
+            SchoolFormField.deleted_at.is_(None),
+            SchoolFormField.entity_type.in_([et, "user"] if et != "user" else ["user"]),
+        )
+        .all()
+    }
+    now = _now()
+    for raw_id, raw_value in values.items():
+        try:
+            field_id = int(raw_id)
+        except (TypeError, ValueError):
+            raise AcademicError(422, "Each value key must be a field id") from None
+        field = fields.get(field_id)
+        if field is None:
+            raise AcademicError(404, "Custom field not found")
+        text = "" if raw_value is None else str(raw_value).strip()
+        if field.required and not text:
+            raise AcademicError(422, f"{field.label} is required")
+        if field.field_type == "number" and text:
+            import math
+
+            try:
+                if not math.isfinite(float(text)):
+                    raise ValueError
+            except ValueError:
+                raise AcademicError(422, f"{field.label} must be a number") from None
+        if field.field_type == "date" and text:
+            from datetime import date as date_cls
+
+            try:
+                date_cls.fromisoformat(text)
+            except ValueError:
+                raise AcademicError(422, f"{field.label} must be a date") from None
+        if field.field_type == "boolean" and text and text.lower() not in {"yes", "no", "true", "false", "1", "0"}:
+            raise AcademicError(422, f"{field.label} must be yes or no")
+        if field.field_type == "select" and text:
+            options = _parse_json(field.options_json)
+            allowed = [str(item).strip() for item in options] if isinstance(options, list) else []
+            if allowed and text not in allowed:
+                raise AcademicError(422, f"{field.label} must be one of the listed choices")
+        row = (
+            db.query(SchoolFormFieldValue)
+            .filter(
+                SchoolFormFieldValue.school_id == school_id,
+                SchoolFormFieldValue.field_id == field_id,
+                SchoolFormFieldValue.entity_type == et,
+                SchoolFormFieldValue.entity_id == entity_id,
+            )
+            .first()
+        )
+        if row is None:
+            db.add(
+                SchoolFormFieldValue(
+                    school_id=school_id,
+                    field_id=field_id,
+                    entity_type=et,
+                    entity_id=entity_id,
+                    value=text,
+                    created_at=now,
+                    updated_at=now,
+                )
+            )
+        else:
+            row.value = text
+            row.updated_at = now
+    _commit(db)
+    return list_form_values(db, school_id, et, entity_id)
+
+
+def _fill_email(text: str, values: dict[str, str]) -> str:
+    def repl(match: re.Match[str]) -> str:
+        key = match.group(1).strip()
+        return values.get(key, match.group(0))
+
+    filled = re.sub(r"\{\{\s*([a-zA-Z0-9_]+)\s*\}\}", repl, text or "")
+    return re.sub(r"\{\s*([a-zA-Z0-9_]+)\s*\}", repl, filled)
+
+
+def _email_person(user: User | None) -> tuple[str, str]:
+    if user is None:
+        return "", ""
+    name = f"{user.first_name} {user.last_name}".strip()
+    return (user.email or "").strip(), name
+
+
+def resolve_email_recipients(db: Session, school_id: int, body: dict) -> list[dict]:
+    audience = str(body.get("audience") or "").strip().lower()
+    recipients: list[dict] = []
+
+    def add(email: str, name: str, extra: dict | None = None) -> None:
+        address = (email or "").strip()
+        if not address or "@" not in address:
+            return
+        if address.lower().endswith(".eschool.internal"):
+            return
+        if any(item["email"].lower() == address.lower() for item in recipients):
+            return
+        row = {"email": address, "name": name, "values": extra or {}}
+        recipients.append(row)
+
+    school = db.get(School, school_id)
+    school_name = school.name if school else ""
+
+    if audience in {"student", "parent"}:
+        student_id = int(body.get("student_id") or 0)
+        student = _owned(db, Student, student_id, school_id)
+        user = db.get(User, student.user_id)
+        guardian = db.get(User, student.guardian_id) if student.guardian_id else None
+        email, name = _email_person(guardian if audience == "parent" else user)
+        if audience == "parent" and not email:
+            email, name = _email_person(user)
+        add(
+            email,
+            name,
+            {
+                "student_name": _email_person(user)[1],
+                "parent_name": _email_person(guardian)[1],
+                "admission_no": student.admission_no or "",
+                "school_name": school_name,
+            },
+        )
+    elif audience in {"class", "class_parents"}:
+        from app.models.tables import ClassSection, SchoolClass
+
+        class_section_id = int(body.get("class_section_id") or 0)
+        class_id = int(body.get("class_id") or 0)
+        if class_section_id:
+            section = _owned(db, ClassSection, class_section_id, school_id)
+            if class_id and int(section.class_id) != class_id:
+                raise AcademicError(422, "The selected section does not belong to this class.")
+            section_ids = [class_section_id]
+        elif class_id:
+            _owned(db, SchoolClass, class_id, school_id)
+            section_ids = [
+                row.id
+                for row in db.query(ClassSection)
+                .filter(
+                    ClassSection.school_id == school_id,
+                    ClassSection.class_id == class_id,
+                    ClassSection.deleted_at.is_(None),
+                )
+                .all()
+            ]
+        else:
+            raise AcademicError(422, "Choose a class.")
+        students = (
+            db.query(Student)
+            .filter(
+                Student.school_id == school_id,
+                Student.class_section_id.in_(section_ids),
+                Student.deleted_at.is_(None),
+            )
+            .all()
+        )
+        for student in students:
+            user = db.get(User, student.user_id)
+            guardian = db.get(User, student.guardian_id) if student.guardian_id else None
+            target = guardian if audience == "class_parents" else user
+            email, name = _email_person(target)
+            if audience == "class_parents" and not email:
+                email, name = _email_person(user)
+            add(
+                email,
+                name,
+                {
+                    "student_name": _email_person(user)[1],
+                    "parent_name": _email_person(guardian)[1],
+                    "admission_no": student.admission_no or "",
+                    "school_name": school_name,
+                },
+            )
+    elif audience in {"staff", "teacher"}:
+        staff_id = int(body.get("staff_id") or 0)
+        staff = _owned(db, Staff, staff_id, school_id)
+        user = db.get(User, staff.user_id)
+        email, name = _email_person(user)
+        add(email, name, {"staff_name": name, "school_name": school_name, "employee_id": staff.employee_id or ""})
+    elif audience == "all_staff":
+        rows = (
+            db.query(Staff)
+            .join(User, User.id == Staff.user_id)
+            .filter(Staff.school_id == school_id, User.deleted_at.is_(None))
+            .all()
+        )
+        for staff in rows:
+            user = db.get(User, staff.user_id)
+            email, name = _email_person(user)
+            add(email, name, {"staff_name": name, "school_name": school_name, "employee_id": staff.employee_id or ""})
+    elif audience == "all_students":
+        students = db.query(Student).filter(Student.school_id == school_id, Student.deleted_at.is_(None)).all()
+        for student in students:
+            user = db.get(User, student.user_id)
+            guardian = db.get(User, student.guardian_id) if student.guardian_id else None
+            email, name = _email_person(guardian)
+            if not email:
+                email, name = _email_person(user)
+            add(
+                email,
+                name,
+                {
+                    "student_name": _email_person(user)[1],
+                    "parent_name": _email_person(guardian)[1],
+                    "admission_no": student.admission_no or "",
+                    "school_name": school_name,
+                },
+            )
+    elif audience == "custom":
+        add(str(body.get("email") or ""), str(body.get("name") or "Recipient"), {"school_name": school_name})
+    else:
+        raise AcademicError(422, "Choose who should receive this email")
+    if not recipients:
+        raise AcademicError(422, "No email address was found for the selected recipients")
+    return recipients
+
+
+def send_school_email(db: Session, school_id: int, body: dict) -> dict:
+    from app.services.v1.mailer import send_mail
+
+    template = None
+    template_id = body.get("template_id")
+    subject = str(body.get("subject") or "").strip()
+    text = str(body.get("body_text") or "")
+    html = body.get("body_html")
+    if template_id:
+        template = _owned(db, SchoolEmailTemplate, int(template_id), school_id)
+        subject = subject or template.subject
+        text = text or template.body_text
+        html = html if html is not None else template.body_html
+    if not subject:
+        raise AcademicError(422, "subject is required")
+    if "\r" in subject or "\n" in subject:
+        raise AcademicError(422, "Subject must be a single line.")
+    if str(body.get("audience") or "").strip().lower() == "custom":
+        address = str(body.get("email") or "").strip()
+        if not re.fullmatch(r"[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+", address):
+            raise AcademicError(422, "Enter a valid email address.")
+    recipients = resolve_email_recipients(db, school_id, body)
+    now = _now()
+    sent = failed = 0
+    items = []
+    audience = str(body.get("audience") or "")
+    for recipient in recipients:
+        import html as html_lib
+
+        values = {"name": recipient["name"], **recipient.get("values", {})}
+        filled_subject = re.sub(r"[\r\n]+", " ", _fill_email(subject, values))
+        filled_text = _fill_email(text, values)
+        filled_html = (
+            _fill_email(_strip_scripts(str(html)), {key: html_lib.escape(str(value), quote=True) for key, value in values.items()})
+            if html else None
+        )
+        ok = send_mail(recipient["email"], filled_subject, filled_text or filled_subject, filled_html)
+        status = "sent" if ok else "failed"
+        if ok:
+            sent += 1
+        else:
+            failed += 1
+        row = SchoolEmailSend(
+            school_id=school_id,
+            template_id=template.id if template else None,
+            audience=audience[:32],
+            recipient_email=recipient["email"][:255],
+            recipient_name=(recipient["name"] or "")[:255] or None,
+            subject=filled_subject[:255],
+            status=status,
+            error=None if ok else "Mail is not configured or delivery failed",
+            created_at=now,
+            updated_at=now,
+        )
+        db.add(row)
+        items.append(
+            {
+                "email": recipient["email"],
+                "name": recipient["name"],
+                "status": status,
+            }
+        )
+    _commit(db)
+    return {"sent": sent, "failed": failed, "pending": 0, "total": len(items), "items": items}
+
+
+def list_email_sends(db: Session, school_id: int, *, page: int = 1, page_size: int = 20) -> dict:
+    page, page_size = _page(page, page_size)
+    q = select(SchoolEmailSend).where(SchoolEmailSend.school_id == school_id)
+    total = db.scalar(select(func.count()).select_from(q.subquery())) or 0
+    rows = db.scalars(q.order_by(SchoolEmailSend.id.desc()).offset((page - 1) * page_size).limit(page_size)).all()
+    items = [
+        {
+            "id": row.id,
+            "template_id": row.template_id,
+            "audience": row.audience,
+            "recipient_email": row.recipient_email,
+            "recipient_name": row.recipient_name,
+            "subject": row.subject,
+            "status": row.status,
+            "error": row.error,
+            "created_at": _iso(row.created_at) if hasattr(row, "created_at") else None,
+        }
+        for row in rows
+    ]
+    sent = db.scalar(select(func.count()).where(SchoolEmailSend.school_id == school_id, SchoolEmailSend.status == "sent")) or 0
+    failed = db.scalar(select(func.count()).where(SchoolEmailSend.school_id == school_id, SchoolEmailSend.status == "failed")) or 0
+    return {**_envelope(items, total, page, page_size), "sent": sent, "failed": failed, "pending": 0}

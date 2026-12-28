@@ -175,6 +175,8 @@ class QuestionBankOut(_Out):
     topic: str | None = None
     question_type: str
     marks: float
+    difficulty: str | None = None
+    class_section_id: int | None = None
     deleted_at: str | None = None
     created_at: str | None = None
     updated_at: str | None = None

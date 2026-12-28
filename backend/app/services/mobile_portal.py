@@ -709,5 +709,22 @@ def student_forgot_password(db: Session, *, school_code: str, gr_no: str, dob: s
     if hasattr(user, "reset_request"):
         user.reset_request = 1
         db.commit()
-    # Schema has reset_request flag only — no reset-token table / SMTP wire-up here.
+    emailed = False
+    targets = []
+    if user.email:
+        targets.append(user.email)
+    if student.guardian_id:
+        guardian = db.get(User, student.guardian_id)
+        if guardian is not None and guardian.email:
+            targets.append(guardian.email)
+    if targets:
+        from app.services.v1.mailer import send_mail
+
+        body = (
+            f"A password reset was requested for admission number {student.admission_no} "
+            f"at {school.name}. Please contact the school office to complete the reset."
+        )
+        emailed = any(send_mail(addr, f"{school.name}: password reset request", body) for addr in dict.fromkeys(targets))
+    if emailed:
+        return ok("Request Send Successfully. Check the registered email, then contact the school if needed.")
     return ok("Request Send Successfully. Contact the school to complete password reset.")

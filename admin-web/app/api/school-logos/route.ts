@@ -40,6 +40,19 @@ export async function POST(request: NextRequest) {
   }
 
   const bytes = Buffer.from(await file.arrayBuffer());
+  const backend = (process.env.BACKEND_URL || process.env.NEXT_PUBLIC_BACKEND_URL || "").replace(/\/$/, "");
+  const auth = request.headers.get("authorization");
+  if (backend && auth) {
+    try {
+      const forwarded = new FormData();
+      forwarded.set("file", file);
+      const upstream = await fetch(`${backend}/api/v1/school-admin/logos`, { method: "POST", headers: { Authorization: auth }, body: forwarded });
+      const data = (await upstream.json().catch(() => ({}))) as { logo?: string; detail?: string };
+      if (upstream.ok && data.logo) return NextResponse.json({ logo: data.logo }, { status: 201 });
+    } catch {
+      // Fall back to local disk when the API host is unreachable.
+    }
+  }
   const saved = await saveLogo(bytes);
   if (!saved) {
     return NextResponse.json({ detail: "Logo must be a PNG, JPEG, WEBP, or GIF image." }, { status: 422 });

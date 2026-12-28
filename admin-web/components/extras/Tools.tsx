@@ -12,21 +12,23 @@ import { ExtrasPage, StudentSearch } from "@/components/extras/Frame";
 import { Chip, Stat, type ChipTone } from "@/components/ui/Badge";
 import { errorMessage } from "@/lib/academics";
 import { create, displayValue, getOne, listRows, replace, staffDirectory, update, type Raw, type StaffRef } from "@/lib/extras/api";
-import { CARD_PLACEHOLDERS, idCardBody, parseIdCardSettings, type CardKind, type IdCardSettings } from "@/lib/extras/idCards";
+import { CARD_PLACEHOLDERS, idCardBody, parseCertificateSignature, parseIdCardSettings, type CardKind, type IdCardSettings } from "@/lib/extras/idCards";
 import { IdCardView, useCardSchool, type CardData } from "@/components/extras/IdCard";
 import type { StudentRow } from "@/lib/people";
 import { num, optStr, str } from "@/lib/teaching/client";
 import { IconBook, IconFees, IconStaff } from "@/lib/icons";
 
 function today() {
-  return new Date().toISOString().slice(0, 10);
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
 }
 
 // ---------- Certificates ----------
 
 /** Fills {placeholders} in a certificate's text; unknown ones stay as they are. */
 export function fillTemplate(text: string, values: Record<string, string>): string {
-  return text.replace(/\{\s*(\w+)\s*\}/g, (match, key: string) => (key in values ? values[key] : match));
+  const filled = text.replace(/\{\{\s*(\w+)\s*\}\}/g, (match, key: string) => (key in values ? values[key] : match));
+  return filled.replace(/\{\s*(\w+)\s*\}/g, (match, key: string) => (key in values ? values[key] : match));
 }
 
 export function CertificateAssign() {
@@ -35,7 +37,7 @@ export function CertificateAssign() {
       title="Certificate assign"
       description="Issue a certificate to a student from a template, then print it."
       icon={<IconBook width={18} height={18} />}
-      note="Placeholders you can use in a template: {student_name}, {admission_no}, {class}, {section}, {roll_number}, {certificate_no}, {date}."
+      note="Placeholders you can use in a template: {name}, {admission_no}, {class}, {section}, {roll_number}, {guardian}, {session}, {certificate_no}, {date}."
     >
       <CertificateBody />
     </ExtrasPage>
@@ -139,7 +141,7 @@ export function cardOf(kind: CardKind, data: Raw, lines: [string, string][], pla
     image: optStr(data.image),
     front: text.front ? fillTemplate(text.front, values) : null,
     back: text.back ? fillTemplate(text.back, values) : null,
-    code: optStr(data.qr_code_url) ?? optStr(data.qr_code) ?? optStr(data.barcode_url) ?? null,
+    code: optStr(data.qr_code_url) ?? optStr(data.qr_verify_url) ?? optStr(data.qr_code) ?? optStr(data.barcode_url) ?? null,
   };
 }
 
@@ -175,7 +177,7 @@ function StudentCardBody() {
           ? getOne(`/students/${student.id}/id-card`).then((data) => [
               cardOf(
                 "student",
-                data,
+                { ...data, image: data.image || student.photo_url },
                 [
                   ["Class", `${student.class_name} ${student.section_name}`],
                   ["Roll no.", displayValue(data.roll_number)],
@@ -184,7 +186,8 @@ function StudentCardBody() {
                   ["Session", student.session_name],
                 ],
                 {
-                  class: `${student.class_name} ${student.section_name}`,
+                  class: student.class_name,
+                  section: student.section_name,
                   roll_number: data.roll_number === null || data.roll_number === undefined ? "" : String(data.roll_number),
                   admission_no: str(data.admission_no),
                   guardian: student.guardian_name ?? "",
@@ -517,7 +520,7 @@ const SAMPLE: Record<CardKind, { title: string; lines: [string, string][]; value
   student: {
     title: "Diya Patel",
     lines: [["Class", "5 A"], ["Roll no.", "12"], ["Admission no.", "ADM2026001"], ["Guardian", "Kiran Patel"], ["Session", "2026-27"]],
-    values: { name: "Diya Patel", class: "5 A", roll_number: "12", admission_no: "ADM2026001", guardian: "Kiran Patel", session: "2026-27" },
+    values: { name: "Diya Patel", class: "5", section: "A", roll_number: "12", admission_no: "ADM2026001", guardian: "Kiran Patel", session: "2026-27" },
   },
   staff: {
     title: "Ravi Kumar",
@@ -529,13 +532,17 @@ const SAMPLE: Record<CardKind, { title: string; lines: [string, string][]; value
 function IdCardSettingsBody() {
   const toast = useToast();
   const school = useCardSchool();
-  const state = useOptions(useCallback(() => getOne("/id-card-settings").then((row) => [parseIdCardSettings(row)]), []));
+  const state = useOptions(useCallback(() => getOne("/id-card-settings").then((row) => [{ cards: parseIdCardSettings(row), signature: parseCertificateSignature(row) }]), []));
   const [values, setValues] = useState<IdCardSettings | null>(null);
+  const [signature, setSignature] = useState("");
   const [kind, setKind] = useState<CardKind>("student");
   const [side, setSide] = useState<"front" | "back">("front");
   const [saving, setSaving] = useState(false);
   useEffect(() => {
-    if (state.options[0]) setValues(state.options[0]);
+    if (state.options[0]) {
+      setValues(state.options[0].cards);
+      setSignature(state.options[0].signature);
+    }
   }, [state.options]);
 
   if (state.error) return <ErrorAlert error={state.error} onRetry={() => void state.reload()} />;
@@ -550,6 +557,7 @@ function IdCardSettingsBody() {
     image: null,
     front: values[kind].front ? fillTemplate(values[kind].front, sample.values) : null,
     back: values[kind].back ? fillTemplate(values[kind].back, sample.values) : null,
+    code: typeof window !== "undefined" ? `${window.location.origin}/verify/certificate/sample-id-card` : "/verify/certificate/sample-id-card",
   };
 
   function insert(placeholder: string) {
@@ -570,7 +578,7 @@ function IdCardSettingsBody() {
         event.preventDefault();
         setSaving(true);
         try {
-          await replace("/id-card-settings", idCardBody(values));
+          await replace("/id-card-settings", idCardBody(values, signature));
           toast("success", "ID card settings saved for students and staff.");
           void state.reload();
         } catch (caught) {
@@ -596,6 +604,7 @@ function IdCardSettingsBody() {
           <div className="form-field">
             <label htmlFor="idc-front">Front side text</label>
             <textarea id="idc-front" rows={3} value={values[kind].front} placeholder={kind === "student" ? "Valid for the session {session}" : "Staff of the school"} onFocus={() => setSide("front")} onChange={(event) => set(event.target.value, "front")} />
+            <p className="field-hint">Name and the labelled details already appear on the card. Use this box for extra wording, such as the session validity.</p>
           </div>
           <div className="form-field">
             <label htmlFor="idc-back">Back side text</label>
@@ -617,7 +626,8 @@ function IdCardSettingsBody() {
           </button>
         </section>
         <section className="resource-card idc-preview" aria-label="Preview">
-          <p className="field-label">Preview with sample details</p>
+          <p className="field-label">Sample preview</p>
+          <p className="muted">The name, class and other labelled fields are sample data so you can see the layout. Your custom front and back text is filled with those sample values. Real cards use each person's photo and details.</p>
           <IdCardView card={preview} school={school} />
         </section>
       </div>

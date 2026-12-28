@@ -10,7 +10,10 @@ import { IdCardView, useCardSchool, type CardData } from "@/components/extras/Id
 import { cardOf, fillTemplate } from "@/components/extras/Tools";
 import { PlacementFilters, usePlacementFilter } from "@/components/teaching/Pickers";
 import { errorMessage, listAll } from "@/lib/academics";
-import { create, displayValue, getOne, listRows, staffDirectory, type Raw, type StaffRef } from "@/lib/extras/api";
+import { create, displayValue, getOne, listRows, replace, staffDirectory, type Raw, type StaffRef } from "@/lib/extras/api";
+import { idCardBody, parseCertificateSignature, parseIdCardSettings } from "@/lib/extras/idCards";
+import { safeImage } from "@/components/extras/IdCard";
+import { certificateVerifyHref } from "@/lib/certificateVerify";
 import { peopleService, type StudentRow } from "@/lib/people";
 import { num, optNum, optStr, settleLimited, str } from "@/lib/teaching/client";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
@@ -32,7 +35,8 @@ export const DOCUMENT_TABS = [
 ];
 
 function today() {
-  return new Date().toISOString().slice(0, 10);
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
 }
 
 /** Placeholder values for a student's certificate. */
@@ -55,9 +59,10 @@ export function staffValues(person: Pick<StaffRef, "name" | "designation" | "emp
   return { name: person.name, staff_name: person.name, designation: person.designation, employee_id: person.employee_code ?? "", department: person.department ?? "", date: today() };
 }
 
-type Issued = { key: string; title: string; text: string; number: string | null; person: string; id?: number; verifyUrl?: string | null };
+type Issued = { key: string; title: string; text: string; number: string | null; person: string; id?: number; verifyUrl?: string | null; issuedAt?: string | null };
 
-function CertificateSheet({ items, schoolName }: { items: Issued[]; schoolName: string }) {
+function CertificateSheet({ items, schoolName, signature }: { items: Issued[]; schoolName: string; signature?: string | null }) {
+  const sign = safeImage(signature);
   return (
     <div className="cert-sheet">
       {items.map((item) => (
@@ -66,14 +71,84 @@ function CertificateSheet({ items, schoolName }: { items: Issued[]; schoolName: 
           <h2>{item.title}</h2>
           {item.number ? <p className="muted">Certificate no. {item.number}</p> : null}
           <p className="cert-text">{item.text || "This template has no text."}</p>
-          {item.verifyUrl ? <p className="cert-verify muted">Check this certificate at {item.verifyUrl}</p> : null}
+          {item.verifyUrl ? <p className="cert-verify muted">Check this certificate at {certificateVerifyHref(item.verifyUrl)}</p> : null}
           <div className="cert-sign">
-            <span>Date: {today()}</span>
-            <span>Principal</span>
+            <span>Date: {item.issuedAt || today()}</span>
+            <span className="cert-sign-block">
+              {sign ? <img className="cert-signature" src={sign} alt="Authorised signature" /> : null}
+              Principal
+            </span>
           </div>
         </article>
       ))}
     </div>
+  );
+}
+
+function useCertificateSignature() {
+  const state = useOptions(useCallback(() => getOne("/id-card-settings").then((row) => [parseCertificateSignature(row)]), []));
+  return { signature: state.options[0] ?? "", reload: state.reload };
+}
+
+function SignatureSettings() {
+  const toast = useToast();
+  const settings = useOptions(useCallback(() => getOne("/id-card-settings").then((row) => [row]), []));
+  const [file, setFile] = useState<File | null>(null);
+  const [saving, setSaving] = useState(false);
+  const signature = parseCertificateSignature(settings.options[0]);
+  async function save(next: string) {
+    const raw = settings.options[0] ?? {};
+    const cards = parseIdCardSettings(raw);
+    setSaving(true);
+    try {
+      await replace("/id-card-settings", idCardBody(cards, next));
+      toast("success", next ? "Signature saved." : "Signature removed.");
+      void settings.reload();
+    } catch (caught) {
+      toast("error", errorMessage(caught, "Unable to save the signature."));
+    } finally {
+      setSaving(false);
+    }
+  }
+  return (
+    <section className="resource-card ops-no-print" aria-label="Certificate signature">
+      <p className="field-label">Authorised signature</p>
+      <p className="muted">Upload the principal's signature. It appears on the certificate preview and printout.</p>
+      {signature ? <img className="cert-signature" src={safeImage(signature) ?? ""} alt="Saved signature" /> : <p className="muted">No signature saved yet.</p>}
+      <div className="profile-upload">
+        <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" onChange={(event) => setFile(event.target.files?.[0] || null)} />
+        <button
+          className="btn-pill btn-pill-green-soft"
+          type="button"
+          disabled={!file || saving}
+          onClick={async () => {
+            if (!file) return;
+            setSaving(true);
+            const body = new FormData();
+            body.set("file", file);
+            const { getAccessToken } = await import("@/lib/api");
+            const token = getAccessToken();
+            const response = await fetch("/api/school-logos", { method: "POST", headers: token ? { Authorization: `Bearer ${token}` } : {}, body });
+            const data = (await response.json().catch(() => ({}))) as { logo?: string; detail?: string };
+            if (!response.ok || !data.logo) {
+              setSaving(false);
+              toast("error", typeof data.detail === "string" ? data.detail : "Unable to upload this signature.");
+              return;
+            }
+            await save(data.logo);
+            setFile(null);
+          }}
+        >
+          {saving ? "Saving…" : "Upload signature"}
+        </button>
+        {signature ? (
+          <button className="link-btn" type="button" disabled={saving} onClick={() => void save("")}>
+            Remove
+          </button>
+        ) : null}
+      </div>
+      <ErrorAlert error={settings.error} onRetry={() => void settings.reload()} />
+    </section>
   );
 }
 
@@ -88,6 +163,7 @@ export function CertificatesPage() {
       tabs={DOCUMENT_TABS}
       note="Placeholders: {name}, {admission_no}, {class}, {section}, {roll_number}, {guardian}, {session} for students; {name}, {designation}, {employee_id}, {department} for staff; {certificate_no} and {date} for both."
     >
+      <SignatureSettings />
       <CertificatesBody />
     </ExtrasPage>
   );
@@ -117,6 +193,7 @@ function TemplatePicker({ templates, loading, value, onChange }: { templates: Ra
 function OneCertificate({ templates, loading }: { templates: Raw[]; loading: boolean }) {
   const toast = useToast();
   const school = useCardSchool();
+  const { signature } = useCertificateSignature();
   const people = useOptions(useCallback(() => staffDirectory(), []));
   const [kind, setKind] = useState<"student" | "staff">("student");
   const [templateId, setTemplateId] = useState("");
@@ -128,7 +205,8 @@ function OneCertificate({ templates, loading }: { templates: Raw[]; loading: boo
   const template = templates.find((row) => str(row.id) === templateId);
   const person = people.options.find((row) => String(row.staff_id) === staffId);
   const values = kind === "student" ? (student ? studentValues(student) : null) : person ? staffValues(person) : null;
-  const preview = template && values ? fillTemplate(str(template.body_text), { ...values, certificate_no: number.trim() || "(given when issued)" }) : "";
+  const ready = Boolean(template && values);
+  const preview = ready ? fillTemplate(str(template?.body_text), { ...values, certificate_no: number.trim() || "(given when issued)" }) : "";
 
   async function issue() {
     if (!template || !values) return;
@@ -137,12 +215,12 @@ function OneCertificate({ templates, loading }: { templates: Raw[]; loading: boo
       if (kind === "student" && student) {
         const row = await create("/certificates/issue", { template_id: Number(templateId), student_id: student.id, certificate_no: number.trim() || null, data: values });
         const certificateNo = str(row.certificate_no);
-        setIssued({ key: certificateNo, id: num(row.id), verifyUrl: optStr(row.verify_url), title: str(template.name), number: certificateNo, person: student.name, text: fillTemplate(str(template.body_text), { ...values, certificate_no: certificateNo }) });
+        setIssued({ key: certificateNo, id: num(row.id), verifyUrl: optStr(row.verify_url), title: str(template.name), number: certificateNo, person: student.name, issuedAt: str(row.issued_at).slice(0, 10) || today(), text: fillTemplate(str(template.body_text), { ...values, certificate_no: certificateNo }) });
         toast("success", `Certificate ${certificateNo} issued to ${student.name}.`);
       } else if (person) {
         const row = await create("/certificates/issue-staff", { template_id: Number(templateId), staff_id: person.staff_id, certificate_no: number.trim() || null, data: values });
         const certificateNo = str(row.certificate_no);
-        setIssued({ key: certificateNo, id: num(row.id), verifyUrl: optStr(row.verify_url), title: str(template.name), number: certificateNo, person: person.name, text: fillTemplate(str(template.body_text), { ...values, certificate_no: certificateNo }) });
+        setIssued({ key: certificateNo, id: num(row.id), verifyUrl: optStr(row.verify_url), title: str(template.name), number: certificateNo, person: person.name, issuedAt: str(row.issued_at).slice(0, 10) || today(), text: fillTemplate(str(template.body_text), { ...values, certificate_no: certificateNo }) });
         toast("success", `Certificate ${certificateNo} issued to ${person.name}.`);
       }
     } catch (caught) {
@@ -173,11 +251,12 @@ function OneCertificate({ templates, loading }: { templates: Raw[]; loading: boo
       </section>
       <section className={`resource-card cert-preview${issued ? " extras-print" : ""}`} aria-label="Preview">
         {issued ? (
-          <CertificateSheet items={[issued]} schoolName={school.name} />
-        ) : preview ? (
+          <CertificateSheet items={[issued]} schoolName={school.name} signature={signature} />
+        ) : ready ? (
           <>
             <p className="field-label ops-no-print">Preview</p>
-            <CertificateSheet items={[{ key: "preview", title: str(template?.name), number: number.trim() || null, person: "", text: preview }]} schoolName={school.name} />
+            {!preview ? <div className="alert alert-info ops-no-print">This template has no certificate text yet. Add text with placeholders such as {"{name}"} under Certificate templates.</div> : null}
+            <CertificateSheet items={[{ key: "preview", title: str(template?.name), number: number.trim() || null, person: "", text: preview }]} schoolName={school.name} signature={signature} />
           </>
         ) : (
           <div className="empty-state">Choose a template and a person to see the certificate.</div>
@@ -190,6 +269,7 @@ function OneCertificate({ templates, loading }: { templates: Raw[]; loading: boo
 function BulkCertificates({ templates, loading }: { templates: Raw[]; loading: boolean }) {
   const toast = useToast();
   const school = useCardSchool();
+  const { signature } = useCertificateSignature();
   const [filter, setFilter] = usePlacementFilter();
   const [templateId, setTemplateId] = useState("");
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
@@ -217,7 +297,7 @@ function BulkCertificates({ templates, loading }: { templates: Raw[]; loading: b
       const values = studentValues(student);
       try {
         const row = await create("/certificates/issue", { template_id: Number(templateId), student_id: student.id, data: values });
-        done.push({ key: str(row.certificate_no) || `s-${student.id}`, title: str(template.name), number: str(row.certificate_no) || null, person: student.name, text: fillTemplate(str(template.body_text), { ...values, certificate_no: str(row.certificate_no) }) });
+        done.push({ key: str(row.certificate_no) || `s-${student.id}`, id: num(row.id), verifyUrl: optStr(row.verify_url) || optStr(row.qr_verify_url), title: str(template.name), number: str(row.certificate_no) || null, person: student.name, issuedAt: str(row.issued_at).slice(0, 10) || today(), text: fillTemplate(str(template.body_text), { ...values, certificate_no: str(row.certificate_no) }) });
       } catch (caught) {
         failed.push(`${student.name}: ${errorMessage(caught, "Couldn't be issued.")}`);
       }
@@ -255,7 +335,7 @@ function BulkCertificates({ templates, loading }: { templates: Raw[]; loading: b
       </div>
       {issued.length ? (
         <section className="resource-card bulk-print-sheet extras-print" aria-label="Issued certificates">
-          <CertificateSheet items={issued} schoolName={school.name} />
+          <CertificateSheet items={issued} schoolName={school.name} signature={signature} />
         </section>
       ) : null}
     </>

@@ -183,6 +183,12 @@ def _user_brief(user: User | None) -> dict | None:
     }
 
 
+def _leave_files(db: Session, row: Leave) -> list:
+    from app.services.v1.leave_attachments import mobile_files
+
+    return mobile_files(db, row)
+
+
 def _leave_item(db: Session, row: Leave) -> dict:
     user = db.get(User, row.user_id)
     if user is not None and user.school_id != row.school_id:
@@ -195,6 +201,7 @@ def _leave_item(db: Session, row: Leave) -> dict:
         "from_date": _dt(row.from_date),
         "to_date": _dt(row.to_date),
         "status": int(row.status or 0),
+        "remarks": getattr(row, "remarks", None) or "",
         "school_id": row.school_id,
         "leave_master_id": row.leave_type_id,
         "created_at": _dt(row.created_at),
@@ -204,7 +211,7 @@ def _leave_item(db: Session, row: Leave) -> dict:
         "half_leave": 0,
         "total": days,
         "leave_detail": [],
-        "file": [],
+        "file": _leave_files(db, row),
         "user": _user_brief(user),
     }
 
@@ -244,6 +251,10 @@ def decide_leave(db: Session, school: School, user: User, body: dict[str, Any]) 
     if row is None or row.school_id != school.id:
         return fail("Record not found", code=404)
     row.status = status
+    remarks = body.get("remarks") if body.get("remarks") is not None else body.get("reason")
+    if remarks is not None and hasattr(row, "remarks"):
+        text = str(remarks).strip()[:255]
+        row.remarks = text or None
     row.decided_by_user_id = user.id
     row.decided_at = _now()
     row.updated_at = _now()

@@ -87,7 +87,7 @@ function AssignmentsBody({ editing, setEditing }: { editing: TransportAssignment
       {routes.options.length ? (
         <div className="teach-summary">
           {routes.options.filter((route) => route.status === 1).map((route) => {
-            const left = seatsLeft(route.capacity, route.assigned_students);
+            const left = seatsLeft(route.capacity, route.vehicle_assigned_students ?? route.assigned_students);
             return (
               <Chip key={route.id} tone={left === null ? "grey" : left <= 0 ? "red" : left <= 3 ? "amber" : "green"}>
                 {route.name}: {left === null ? `${route.assigned_students} students, no vehicle` : `${left} seats left`}
@@ -105,11 +105,9 @@ function AssignmentsBody({ editing, setEditing }: { editing: TransportAssignment
           emptyText={list.error ? "Transport assignments couldn't be loaded." : search || routeId ? "No students match these filters." : "No students use school transport yet."}
           actions={(row) => (
             <>
-              {isOpsLive("transport") ? null : (
-                <button className="link-btn" type="button" onClick={() => setEditing(row)}>
-                  Change
-                </button>
-              )}
+              <button className="link-btn" type="button" onClick={() => setEditing(row)}>
+                Change
+              </button>
               <button className="link-btn danger" type="button" onClick={() => setRemoving(row)}>
                 Remove
               </button>
@@ -171,7 +169,7 @@ function AssignmentForm({ routes, assignment, onClose, onSaved }: { routes: Rout
   const route = routes.find((row) => String(row.id) === routeId);
   // Moving within the same route doesn't take another seat.
   const sameRoute = assignment && route && assignment.route_id === route.id && assignment.status === 1;
-  const warning = route && active && !sameRoute ? capacityProblem(route.capacity, route.assigned_students) : "";
+  const warning = route && active && !sameRoute ? capacityProblem(route.capacity, route.vehicle_assigned_students ?? route.assigned_students) : "";
   const activeRoutes = useMemo(() => routes.filter((row) => row.status === 1 || String(row.id) === routeId), [routes, routeId]);
 
   async function submit() {
@@ -216,7 +214,7 @@ function AssignmentForm({ routes, assignment, onClose, onSaved }: { routes: Rout
           setStopId("");
         }}
         options={activeRoutes.map((row) => {
-          const left = seatsLeft(row.capacity, row.assigned_students);
+          const left = seatsLeft(row.capacity, row.vehicle_assigned_students ?? row.assigned_students);
           return { value: String(row.id), label: `${row.name}${left === null ? "" : ` · ${left} seats left`}` };
         })}
         error={errors.fieldErrors.route_id}
@@ -232,6 +230,7 @@ function AssignmentForm({ routes, assignment, onClose, onSaved }: { routes: Rout
         onChange={setStopId}
         options={(route?.stops ?? []).map((stop) => ({ value: String(stop.id), label: `${stop.stop_order}. ${stop.name}${stop.pickup_time ? ` · pickup ${stop.pickup_time}` : ""}${stop.drop_time ? ` · drop ${stop.drop_time}` : ""}` }))}
         error={errors.fieldErrors.stop_id}
+        hint={route && !route.stops.length ? "Add stops on Routes & stops before assigning students." : undefined}
       />
       {isOpsLive("transport") ? null : (
         <>

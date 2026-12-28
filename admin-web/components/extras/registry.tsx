@@ -52,6 +52,7 @@ const CUSTOM: Record<string, ComponentType> = {
   announcement: lazy(() => import("@/components/operations/Notices").then((mod) => mod.AnnouncementsPage)),
   notification: lazy(() => import("@/components/operations/Notices").then((mod) => mod.NotificationsPage)),
   messages: lazy(() => import("@/components/operations/Messages").then((mod) => mod.MessagesPage)),
+  "send-email": lazy(() => import("@/components/extras/SendEmail").then((mod) => mod.SendEmailPage)),
 };
 
 const ICONS: Record<string, ReactNode> = {

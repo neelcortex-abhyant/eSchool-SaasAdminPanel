@@ -17,6 +17,12 @@ export type SchoolSite = {
   theme_primary: string | null;
   theme_secondary: string | null;
   about: string | null;
+  web_heading: string | null;
+  web_text: string | null;
+  about_heading: string | null;
+  about_text: string | null;
+  contact_heading: string | null;
+  contact_text: string | null;
   admissions_open: boolean;
   /** pending_approval until the platform approves the school; the site still shows. */
   status: "pending_approval" | "active" | "inactive";
@@ -24,6 +30,12 @@ export type SchoolSite = {
   setup_complete: boolean;
   custom_domain: string | null;
   domain_status: DomainStatus;
+  faqs?: { question: string; answer: string }[];
+  sliders?: { title: string; image_url?: string | null; link_url?: string | null }[];
+  gallery?: { title: string; image_url?: string | null }[];
+  privacy_policy?: { title?: string | null; body?: string | null } | null;
+  terms_condition?: { title?: string | null; body?: string | null } | null;
+  refund_cancellation?: { title?: string | null; body?: string | null } | null;
 };
 
 /** unchecked: the format is fine but nothing could check whether it's free (the server decides on submit). */

@@ -667,8 +667,11 @@ def send_message(
         raise AcademicError(404, "Conversation not found")
     _assert_access(db, school_id, conv, role=role, user_id=user_id)
     text = str(body.get("body") or "").strip()
-    if not text:
+    attachments_in = body.get("attachments")
+    if not text and not attachments_in:
         raise AcademicError(422, "body is required")
+    if not text:
+        text = "(attachment)"
     if len(text) > 2000:
         raise AcademicError(422, "body must be at most 2000 characters")
     attachments = _validate_attachments_meta(

@@ -14,6 +14,7 @@ def test_absent_zero_is_not_stored_as_present():
     assert parse_attendance_type("0") == 0
     assert parse_attendance_type(1) == 1
     assert parse_attendance_type(2) == 2
+    assert parse_attendance_type(3) == 3
     assert parse_attendance_type(None) == 1
     assert parse_attendance_type("") == 1
     with pytest.raises(AcademicError) as exc:

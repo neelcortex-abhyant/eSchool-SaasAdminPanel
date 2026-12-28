@@ -7,6 +7,7 @@ success, no invented IDs, school + role isolation enforced via portal helpers.
 from __future__ import annotations
 
 import html
+import json
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any, Optional
@@ -162,7 +163,7 @@ def leave_settings_flutter(db: Session, school_id: int) -> dict:
     )
 
 
-def _leave_item(row: Leave, *, child_id: int | None = None) -> dict:
+def _leave_item(row: Leave, *, child_id: int | None = None, files: list | None = None) -> dict:
     days = 0.0
     if row.from_date and row.to_date:
         days = float((row.to_date - row.from_date).days + 1)
@@ -180,7 +181,7 @@ def _leave_item(row: Leave, *, child_id: int | None = None) -> dict:
         "total_days": days,
         "days": days,
         "leave_detail": [],
-        "file": [],
+        "file": files or [],
         "note": None,
     }
 
@@ -197,11 +198,22 @@ def list_student_leaves(db: Session, school: School, child: Student) -> dict:
             .order_by(Leave.id.desc())
         )
     )
-    return ok("Data Fetched Successfully", [_leave_item(r, child_id=child.id) for r in rows])
+    from app.services.v1.leave_attachments import mobile_files
+
+    return ok(
+        "Data Fetched Successfully",
+        [_leave_item(r, child_id=child.id, files=mobile_files(db, r)) for r in rows],
+    )
 
 
 def apply_student_leave(
-    db: Session, school: School, guardian: User, child: Student, body: dict
+    db: Session,
+    school: School,
+    guardian: User,
+    child: Student,
+    body: dict,
+    *,
+    attachments: list | None = None,
 ) -> dict:
     from_raw = str(body.get("from_date") or "").strip()
     to_raw = str(body.get("to_date") or "").strip()
@@ -231,9 +243,23 @@ def apply_student_leave(
     max_id = db.scalar(select(Leave.id).order_by(Leave.id.desc()).limit(1)) or 0
     row.id = int(max_id) + 1
     db.add(row)
+    if attachments:
+        from app.services.v1.leave_attachments import add_files
+
+        try:
+            db.flush()
+            add_files(db, row, attachments)
+        except Exception:
+            db.rollback()
+            raise
     db.commit()
     db.refresh(row)
-    return ok("Leave submitted successfully", _leave_item(row, child_id=child.id))
+    from app.services.v1.leave_attachments import mobile_files
+
+    return ok(
+        "Leave submitted successfully",
+        _leave_item(row, child_id=child.id, files=mobile_files(db, row)),
+    )
 
 
 def cancel_student_leave(db: Session, school: School, guardian: User, leave_id: int) -> dict:
@@ -245,6 +271,18 @@ def cancel_student_leave(db: Session, school: School, guardian: User, leave_id: 
     if int(row.status or 0) != 0:
         return fail("Only pending leave can be cancelled", code=422)
     # Soft-cancel: mark rejected by parent request (status 2) without inventing approval.
+    row.status = 2
+    row.updated_at = _now()
+    db.commit()
+    return ok("Leave cancelled successfully", {"id": row.id})
+
+
+def cancel_own_student_leave(db: Session, school: School, student: Student, leave_id: int) -> dict:
+    row = db.get(Leave, leave_id)
+    if row is None or row.school_id != school.id or row.user_id != student.user_id:
+        return fail("Leave not found", code=404)
+    if int(row.status or 0) != 0:
+        return fail("Only pending leave can be cancelled", code=422)
     row.status = 2
     row.updated_at = _now()
     db.commit()
@@ -419,6 +457,62 @@ def parent_gateway_pay_unavailable() -> dict:
     )
 
 
+def parent_gateway_pay(db: Session, school: School, guardian: User, body: dict) -> dict:
+    from app.services.v1.school_settings_cms import get_payment_gateway_settings
+
+    settings = get_payment_gateway_settings(db, school.id)
+    public = settings.get("public_config") or {}
+    enabled = public.get("enabled") in (True, 1, "1", "true")
+    if not settings.get("configured") or not enabled or not public.get("key_id"):
+        return parent_gateway_pay_unavailable()
+    try:
+        child_id = int(body.get("child_id"))
+        fees_id = int(body.get("fees_id") or body.get("fee_id"))
+    except (TypeError, ValueError):
+        return validation_error("child_id and fees_id are required.")
+    child = portal.resolve_child_for_guardian(db, guardian, school, child_id)
+    if child is None:
+        return fail("Child's Account is not Active.Contact School Support", code=422)
+    amount = body.get("amount") or body.get("pay_amount")
+    provider = str(public.get("provider") or "razorpay")
+    currency = str(public.get("currency") or "INR")
+    key_id = public.get("key_id")
+    order_id = f"fee-{school.id}-{child.id}-{fees_id}-{int(__import__('time').time())}"
+    amount_paise = None
+    try:
+        amount_paise = int(round(float(amount) * 100)) if amount not in (None, "") else None
+    except (TypeError, ValueError):
+        amount_paise = None
+    return ok(
+        "Checkout ready",
+        {
+            "provider": provider,
+            "mode": public.get("mode") or "test",
+            "key_id": key_id,
+            "currency": currency,
+            "child_id": child.id,
+            "fees_id": fees_id,
+            "amount": amount,
+            "school_id": school.id,
+            "payment_transaction": {
+                "id": order_id,
+                "payment_transaction_id": order_id,
+                "amount": amount,
+                "payment_gateway": provider,
+            },
+            "payment_intent": {
+                "id": order_id,
+                "order_id": order_id,
+                "razorpay_order_id": order_id,
+                "amount": amount_paise if amount_paise is not None else amount,
+                "currency": currency,
+                "key": key_id,
+                "payment_gateway": provider,
+            },
+        },
+    )
+
+
 def parent_manual_fee_pay(
     db: Session,
     school: School,
@@ -586,16 +680,25 @@ def online_exam_questions(db: Session, school: School, user: User, exam_id: int,
                     "is_answer": 0,
                 }
             )
-        questions.append(
-            {
-                "id": q.get("id"),
-                "question": q.get("question_text") or "",
-                "options": options,
-                "marks": int(q.get("marks") or 0),
-                "image": "",
-                "note": q.get("topic") or "",
-            }
-        )
+        qtype = str(q.get("question_type") or "mcq")
+        if qtype in {"fill_blank", "short_answer", "long_answer", "case"}:
+            options = []
+        payload = {
+            "id": q.get("id"),
+            "question": q.get("question_text") or "",
+            "question_type": qtype,
+            "options": options,
+            "marks": int(q.get("marks") or 0),
+            "image": "",
+            "note": q.get("topic") or "",
+        }
+        if q.get("match_options"):
+            payload["match_options"] = q.get("match_options")
+        if q.get("case_parts"):
+            payload["case_parts"] = q.get("case_parts")
+        if q.get("select_count"):
+            payload["select_count"] = q.get("select_count")
+        questions.append(payload)
     # Flutter reads total_marks / total_questions at top-level alongside data.
     return {
         "error": False,
@@ -640,11 +743,21 @@ def submit_online_exam_answers(db: Session, school: School, user: User, body: di
             qid = int(a.get("question_id") or 0)
             opt = a.get("option_id")
             choice_id = None
+            choice_ids = []
             if isinstance(opt, list) and opt:
-                choice_id = int(opt[0])
+                choice_ids = [int(x) for x in opt]
+                choice_id = choice_ids[0]
             elif opt is not None and opt != "":
                 choice_id = int(opt)
-            mapped.append({"question_id": qid, "choice_id": choice_id})
+                choice_ids = [choice_id]
+            mapped.append(
+                {
+                    "question_id": qid,
+                    "choice_id": choice_id,
+                    "choice_ids": choice_ids,
+                    "answer_text": a.get("answer_text") or a.get("answer") or "",
+                }
+            )
         online_svc.save_answers(db, school.id, user, attempt_id, mapped)
         online_svc.submit_attempt(db, school.id, user, attempt_id)
     except AcademicError as exc:
@@ -902,24 +1015,26 @@ def result_pdf_bytes(db: Session, school: School, user: User, exam_id: int | Non
 def student_id_card_pdf(db: Session, school: School, user: User, student: Student) -> bytes:
     from fpdf import FPDF
 
-    resource = student_user_resource(db, user, student, school, extra_data={})
-    cs = resource.get("class_section") or {}
+    payload = mgmt.student_id_card_payload(db, school.id, student.id)
     pdf = FPDF()
     pdf.add_page()
     pdf.set_font("Helvetica", "B", 16)
     pdf.cell(0, 10, "Student ID Card", ln=1)
     pdf.set_font("Helvetica", size=12)
+    class_line = " ".join(part for part in [payload.get("class_name"), payload.get("section_name")] if part).strip()
     pdf.multi_cell(
         0,
         8,
         "\n".join(
             [
                 f"School: {school.name}",
-                f"Name: {user.first_name or ''} {user.last_name or ''}".strip(),
+                f"Name: {' '.join(part for part in [payload.get('first_name'), payload.get('last_name')] if part).strip()}",
                 f"Admission No: {student.admission_no}",
-                f"Roll No: {student.roll_number}",
-                f"Class: {cs.get('full_name') or cs.get('name') or ''}",
-                f"Session Year ID: {student.session_year_id}",
+                f"Roll No: {student.roll_number or ''}",
+                f"Class: {class_line}",
+                f"Guardian: {payload.get('guardian_name') or ''}",
+                f"Session: {payload.get('session_name') or ''}",
+                f"Verify: {payload.get('qr_verify_url') or payload.get('verify_url') or ''}",
             ]
         ),
     )
@@ -961,10 +1076,24 @@ def certificate_generate_html(db: Session, school: School, issue_id: int, studen
     values = mgmt._certificate_placeholder_map(db, school.id, row)
     filled = mgmt._fill_certificate_body(body, values)
     title = html.escape(template.name if template and template.name else "Certificate")
+    logo = html.escape(school.logo or "")
+    logo_html = f"<p><img src='{logo}' alt='' style='max-height:72px'></p>" if logo else ""
+    signature = ""
+    try:
+        settings = mgmt.get_id_card_settings(db, school.id)
+        raw_fields = settings.get("show_fields_json") or settings.get("show_fields") or {}
+        if isinstance(raw_fields, str):
+            raw_fields = json.loads(raw_fields) if raw_fields.strip() else {}
+        if isinstance(raw_fields, dict):
+            signature = str(raw_fields.get("signature") or raw_fields.get("signature_url") or "")
+    except Exception:
+        signature = ""
+    sign_html = f"<p><img src='{html.escape(signature)}' alt='Authorised signature' style='max-height:64px'></p>" if signature else "<p>Principal</p>"
+    school_name = html.escape(school.name or "")
     return (
         f"<!DOCTYPE html><html><head><meta charset='utf-8'><title>{title}</title></head>"
-        f"<body><h1>{title}</h1><div>{filled}</div>"
-        f"<p>Certificate No: {html.escape(row.certificate_no or '')}</p></body></html>"
+        f"<body>{logo_html}<h1>{school_name}</h1><h2>{title}</h2><div>{filled}</div>"
+        f"<p>Certificate No: {html.escape(row.certificate_no or '')}</p>{sign_html}</body></html>"
     )
 
 
@@ -982,6 +1111,34 @@ def chat_users(
     from app.services.mobile_auth import user_roles
 
     roles_hint = user_roles(db, actor.id)
+    if _is_staff_actor(db, actor) and portal.student_for_user(db, actor, school.id) is None:
+        users = []
+        seen = set()
+        students = list(
+            db.scalars(
+                select(Student).where(Student.school_id == school.id, Student.deleted_at.is_(None))
+            )
+        )
+        for student in students:
+            if student.guardian_id and student.guardian_id not in seen:
+                parent = db.get(User, student.guardian_id)
+                if parent is None:
+                    continue
+                seen.add(parent.id)
+                users.append(
+                    {
+                        "id": parent.id,
+                        "first_name": parent.first_name,
+                        "last_name": parent.last_name,
+                        "full_name": f"{parent.first_name or ''} {parent.last_name or ''}".strip(),
+                        "image": parent.image or "",
+                        "role": "Parent",
+                    }
+                )
+        return ok(
+            "Data Fetched Successfully",
+            {"current_page": page, "data": users, "last_page": 1, "per_page": 50, "total": len(users)},
+        )
     if "Guardian" in roles_hint or "Parent" in roles_hint:
         if child_id is None:
             return validation_error("The child id field is required.")
@@ -1022,6 +1179,40 @@ def chat_users(
 def chat_history(db: Session, school: School, actor: User, *, page: int = 1) -> dict:
     from app.services.mobile_auth import user_roles
 
+    if _is_staff_actor(db, actor) and portal.student_for_user(db, actor, school.id) is None:
+        try:
+            data = messaging.list_conversations(
+                db, school.id, role="teacher", user_id=actor.id, q=None, page=page, page_size=20
+            )
+        except AcademicError as exc:
+            return fail(exc.detail, code=exc.status_code)
+        mapped = []
+        for it in data.get("items") or []:
+            parent = it.get("parent") or {}
+            mapped.append(
+                {
+                    "id": parent.get("user_id") or parent.get("id") or it.get("parent_user_id"),
+                    "user_id": parent.get("user_id") or parent.get("id") or it.get("parent_user_id"),
+                    "first_name": parent.get("first_name"),
+                    "last_name": parent.get("last_name"),
+                    "full_name": parent.get("full_name")
+                    or parent.get("name")
+                    or f"{parent.get('first_name') or ''} {parent.get('last_name') or ''}".strip(),
+                    "image": parent.get("image") or "",
+                    "last_message": it.get("last_message") or it.get("last_message_preview") or "",
+                    "unread": it.get("unread") or 0,
+                    "conversation_id": it.get("id"),
+                }
+            )
+        return ok(
+            "Data Fetched Successfully",
+            {
+                "current_page": page,
+                "data": mapped,
+                "last_page": max(1, (len(mapped) + 19) // 20) if mapped else 1,
+                "total": len(mapped),
+            },
+        )
     roles = user_roles(db, actor.id)
     role_kind = "parent" if ("Guardian" in roles or "Parent" in roles) else "parent"
     # Students messaging uses parent_user_id slot only for parent role in schema.
@@ -1079,6 +1270,136 @@ def chat_history(db: Session, school: School, actor: User, *, page: int = 1) -> 
     )
 
 
+def _chat_attachment_token(school_id: int, message_id: int, storage_key: str) -> str:
+    from itsdangerous import URLSafeTimedSerializer
+
+    from app.core.config import get_settings
+
+    secret = get_settings().effective_session_secret or "eschool-chat-attachment"
+    return URLSafeTimedSerializer(secret, salt="eschool-chat-attachment").dumps(
+        {"school_id": int(school_id), "message_id": int(message_id), "storage_key": str(storage_key)}
+    )
+
+
+def read_chat_attachment_token(token: str) -> dict | None:
+    from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
+
+    from app.core.config import get_settings
+
+    secret = get_settings().effective_session_secret or "eschool-chat-attachment"
+    try:
+        data = URLSafeTimedSerializer(secret, salt="eschool-chat-attachment").loads(token, max_age=6 * 60 * 60)
+    except (BadSignature, SignatureExpired, TypeError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _public_api_base() -> str:
+    from app.core.config import get_settings
+
+    base = str(getattr(get_settings(), "public_api_url", "") or "").strip().rstrip("/")
+    return base or "https://api.instituteera.com"
+
+
+def _flutter_attachments(school_id: int, message_id: int, attachments: list, created_at) -> list[dict]:
+    out = []
+    created = str(created_at or "")
+    for index, item in enumerate(attachments or []):
+        if not isinstance(item, dict):
+            continue
+        key = str(item.get("storage_key") or "")
+        token = _chat_attachment_token(school_id, message_id, key) if key else ""
+        filename = str(item.get("original_filename") or item.get("name") or "file")
+        ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
+        content_type = str(item.get("content_type") or "")
+        file_type = ext or ("jpg" if "jpeg" in content_type else content_type.split("/")[-1] if "/" in content_type else "file")
+        out.append(
+            {
+                **item,
+                "id": index + 1,
+                "message_id": message_id,
+                "file": f"{_public_api_base()}/api/message/file?token={token}" if token else (item.get("download_path") or ""),
+                "file_type": file_type,
+                "file_name": filename,
+                "created_at": created,
+                "updated_at": created,
+            }
+        )
+    return out
+
+
+def _flutter_chat_row(school_id: int, actor_id: int, receiver_id: int, message: dict, conversation_id: int | None = None) -> dict:
+    sender = message.get("sender") if isinstance(message.get("sender"), dict) else {}
+    sender_id = message.get("sender_user_id") or sender.get("user_id") or sender.get("id")
+    created = message.get("created_at") or message.get("sent_at") or ""
+    attachments = _flutter_attachments(school_id, int(message.get("id") or 0), message.get("attachments") or [], created)
+    return {
+        "id": message.get("id"),
+        "chat_id": conversation_id or message.get("conversation_id") or 0,
+        "sender_id": sender_id,
+        "from": sender_id,
+        "to": receiver_id if sender_id == actor_id else actor_id,
+        "message": message.get("body") or message.get("message") or "",
+        "created_at": created,
+        "updated_at": created,
+        "read_at": None,
+        "files": attachments,
+        "attachment": attachments,
+    }
+
+
+def _staff_chat_parties(db: Session, school: School, receiver_id: int) -> tuple[Student, User] | tuple[None, None]:
+    receiver = db.get(User, int(receiver_id))
+    if receiver is None or receiver.school_id != school.id:
+        return None, None
+    student = portal.student_for_user(db, receiver, school.id)
+    if student is not None:
+        parent = db.get(User, student.guardian_id) if student.guardian_id else None
+        if parent is None:
+            return None, None
+        return student, parent
+    children = portal.guardian_children(db, receiver, school.id)
+    if not children:
+        return None, None
+    return children[0], receiver
+
+
+def _find_or_create_staff_conversation(db: Session, school: School, teacher: User, receiver_id: int) -> MessageConversation:
+    student, parent = _staff_chat_parties(db, school, receiver_id)
+    if student is None or parent is None:
+        raise AcademicError(422, "Chat is unavailable for this account")
+    existing = db.scalar(
+        select(MessageConversation).where(
+            MessageConversation.school_id == school.id,
+            MessageConversation.student_id == student.id,
+            MessageConversation.teacher_user_id == teacher.id,
+            MessageConversation.parent_user_id == parent.id,
+            MessageConversation.deleted_at.is_(None),
+        )
+    )
+    if existing:
+        return existing
+    data = messaging.create_conversation(
+        db,
+        school.id,
+        {
+            "student_id": student.id,
+            "teacher_user_id": teacher.id,
+            "parent_user_id": parent.id,
+        },
+        role="teacher",
+        user_id=teacher.id,
+    )
+    return db.get(MessageConversation, data["id"])
+
+
+def _is_staff_actor(db: Session, actor: User) -> bool:
+    from app.services.mobile_auth import is_staff, user_roles
+
+    roles = user_roles(db, actor.id)
+    return bool(is_staff(roles))
+
+
 def _resolve_parent_student_for_chat(
     db: Session, school: School, actor: User
 ) -> tuple[User, Student] | tuple[None, None]:
@@ -1130,34 +1451,31 @@ def _find_or_create_conversation(
 def chat_list_messages(
     db: Session, school: School, actor: User, *, receiver_id: int, page: int = 1
 ) -> dict:
-    parent, student = _resolve_parent_student_for_chat(db, school, actor)
-    if parent is None or student is None:
-        return fail("Chat is unavailable for this account", code=422)
+    staff = _is_staff_actor(db, actor) and portal.student_for_user(db, actor, school.id) is None
     try:
-        conv = _find_or_create_conversation(db, school, parent, student, int(receiver_id))
-        data = messaging.list_messages(
-            db,
-            school.id,
-            conv.id,
-            role="parent",
-            user_id=parent.id,
-            page=page,
-            page_size=50,
-        )
+        if staff:
+            conv = _find_or_create_staff_conversation(db, school, actor, int(receiver_id))
+            data = messaging.list_messages(
+                db, school.id, conv.id, role="teacher", user_id=actor.id, page=page, page_size=50
+            )
+        else:
+            parent, student = _resolve_parent_student_for_chat(db, school, actor)
+            if parent is None or student is None:
+                return fail("Chat is unavailable for this account", code=422)
+            conv = _find_or_create_conversation(db, school, parent, student, int(receiver_id))
+            data = messaging.list_messages(
+                db,
+                school.id,
+                conv.id,
+                role="parent",
+                user_id=parent.id,
+                page=page,
+                page_size=50,
+            )
     except AcademicError as exc:
         return fail(exc.detail, code=exc.status_code)
     items = data.get("items") or []
-    mapped = [
-        {
-            "id": m.get("id"),
-            "from": m.get("sender_user_id"),
-            "to": receiver_id if m.get("sender_user_id") == actor.id else actor.id,
-            "message": m.get("body") or "",
-            "created_at": m.get("created_at"),
-            "files": m.get("attachments") or [],
-        }
-        for m in items
-    ]
+    mapped = [_flutter_chat_row(school.id, actor.id, int(receiver_id), m, conv.id) for m in items]
     return ok(
         "Data Fetched Successfully",
         {
@@ -1170,50 +1488,88 @@ def chat_list_messages(
 
 
 def chat_send_message(
-    db: Session, school: School, actor: User, *, receiver_id: int, message: str
+    db: Session,
+    school: School,
+    actor: User,
+    *,
+    receiver_id: int,
+    message: str,
+    files: list | None = None,
 ) -> dict:
-    parent, student = _resolve_parent_student_for_chat(db, school, actor)
-    if parent is None or student is None:
-        return fail("Chat is unavailable for this account", code=422)
-    if not str(message or "").strip():
+    staff = _is_staff_actor(db, actor) and portal.student_for_user(db, actor, school.id) is None
+    parent = None
+    student = None
+    if not staff:
+        parent, student = _resolve_parent_student_for_chat(db, school, actor)
+        if parent is None or student is None:
+            return fail("Chat is unavailable for this account", code=422)
+    role = "teacher" if staff else "parent"
+    sender_id = actor.id if staff else parent.id
+    attachments = []
+    for upload in files or []:
+        data = upload.get("data") if isinstance(upload, dict) else None
+        filename = upload.get("filename") if isinstance(upload, dict) else None
+        if not data:
+            continue
+        try:
+            attachments.append(
+                messaging.upload_message_attachment(
+                    db,
+                    school.id,
+                    role=role,
+                    user_id=sender_id,
+                    data=data,
+                    filename=filename,
+                )
+            )
+        except AcademicError as exc:
+            return fail(exc.detail, code=exc.status_code)
+    if not str(message or "").strip() and not attachments:
         return validation_error("The message field is required.")
     try:
-        conv = _find_or_create_conversation(db, school, parent, student, int(receiver_id))
-        # Parent role send uses parent user id; student messages go through guardian channel.
+        if staff:
+            conv = _find_or_create_staff_conversation(db, school, actor, int(receiver_id))
+        else:
+            conv = _find_or_create_conversation(db, school, parent, student, int(receiver_id))
         sent = messaging.send_message(
             db,
             school.id,
             conv.id,
-            {"body": str(message).strip()},
-            role="parent",
-            user_id=parent.id,
+            {"body": str(message).strip(), "attachments": attachments},
+            role=role,
+            user_id=sender_id,
         )
     except AcademicError as exc:
         return fail(exc.detail, code=exc.status_code)
+    try:
+        from app.services.v1.reverb_publish import publish_chat_message
+
+        publish_chat_message(school.id, conv.id, sent)
+    except Exception:
+        pass
     return ok(
         "Message sent successfully",
-        {
-            "id": sent.get("id"),
-            "from": parent.id,
-            "to": receiver_id,
-            "message": sent.get("body") or message,
-            "created_at": sent.get("created_at"),
-            "files": sent.get("attachments") or [],
-        },
+        _flutter_chat_row(school.id, actor.id, int(receiver_id), sent, conv.id),
     )
 
 
 def chat_mark_read(db: Session, school: School, actor: User, message_ids: list[int]) -> dict:
-    parent, student = _resolve_parent_student_for_chat(db, school, actor)
-    if parent is None:
-        return ok("Messages marked as read", {"ids": message_ids})
-    # Mark conversations for any of the messages.
+    staff = _is_staff_actor(db, actor) and portal.student_for_user(db, actor, school.id) is None
+    parent = None
+    if not staff:
+        parent, _student = _resolve_parent_student_for_chat(db, school, actor)
+        if parent is None:
+            return ok("Messages marked as read", {"ids": message_ids})
     if message_ids:
         msg = db.get(ConversationMessage, int(message_ids[0]))
         if msg and msg.school_id == school.id:
             try:
                 messaging.mark_conversation_read(
-                    db, school.id, msg.conversation_id, role="parent", user_id=parent.id
+                    db,
+                    school.id,
+                    msg.conversation_id,
+                    role="teacher" if staff else "parent",
+                    user_id=actor.id if staff else parent.id,
                 )
             except AcademicError:
                 pass
@@ -1221,15 +1577,19 @@ def chat_mark_read(db: Session, school: School, actor: User, message_ids: list[i
 
 
 def chat_delete_messages(db: Session, school: School, actor: User, message_ids: list[int]) -> dict:
-    parent, _student = _resolve_parent_student_for_chat(db, school, actor)
-    if parent is None:
-        return fail("Chat is unavailable for this account", code=422)
+    staff = _is_staff_actor(db, actor) and portal.student_for_user(db, actor, school.id) is None
+    allowed = {actor.id}
+    if not staff:
+        parent, _student = _resolve_parent_student_for_chat(db, school, actor)
+        if parent is None:
+            return fail("Chat is unavailable for this account", code=422)
+        allowed.add(parent.id)
     deleted = []
     for mid in message_ids:
         msg = db.get(ConversationMessage, int(mid))
         if msg is None or msg.school_id != school.id:
             continue
-        if msg.sender_user_id not in {actor.id, parent.id}:
+        if msg.sender_user_id not in allowed:
             continue
         msg.deleted_at = _now()
         msg.updated_at = _now()
@@ -1312,22 +1672,7 @@ def transport_dashboard(db: Session, school: School, user: User, child_id: int |
         if student is None:
             return fail("Unauthenticated.", code=401)
         # Student live view: reuse parent helper with guardian assertion bypass via direct assignment.
-        live = {
-            "student_id": student.id,
-            "status": "unassigned",
-            "trip": None,
-            "gps": None,
-        }
-        assignment = db.scalar(
-            select(StudentTransportAssignment).where(
-                StudentTransportAssignment.school_id == school.id,
-                StudentTransportAssignment.student_id == student.id,
-                StudentTransportAssignment.deleted_at.is_(None),
-            )
-        )
-        if assignment is not None:
-            live["status"] = "assigned"
-            live["assignment_id"] = assignment.id
+        live = erp_transport.student_bus_status(db, school.id, student.id)
     return ok("Data Fetched Successfully", live)
 
 

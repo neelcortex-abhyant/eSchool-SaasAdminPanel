@@ -35,11 +35,12 @@ export const PORTAL_NAV: PortalNavItem[] = [
   { href: "/student/holidays", label: "Holidays", icon: "sun" },
   { href: "/student/guardian", label: "Guardian details", icon: "user", studentOnly: true },
   { href: "/student/notifications", label: "Notifications", icon: "bell" },
-  { href: "/student/more/chats", label: "Chats", icon: "chat", soon: true },
-  { href: "/student/more/diary", label: "Diary", icon: "notebook", soon: true },
-  { href: "/student/more/transport", label: "Transportation", icon: "bus", soon: true },
-  { href: "/student/more/gallery", label: "Gallery", icon: "image", soon: true },
-  { href: "/student/more/certificates", label: "Certificates", icon: "file", soon: true },
+  { href: "/student/more/leave", label: "Leave", icon: "calendar" },
+  { href: "/student/more/chats", label: "Chats", icon: "chat" },
+  { href: "/student/more/diary", label: "Diary", icon: "notebook" },
+  { href: "/student/more/transport", label: "Transportation", icon: "bus" },
+  { href: "/student/more/gallery", label: "Gallery", icon: "image" },
+  { href: "/student/more/certificates", label: "Certificates", icon: "file" },
 ];
 
 const SessionContext = createContext<PortalSession | null>(null);

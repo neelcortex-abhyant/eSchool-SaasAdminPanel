@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { ParentForm } from "@/components/people/ParentForm";
+import { saveCustomFieldValues } from "@/components/people/CustomFields";
 import { PeoplePage, flashMessage } from "@/components/people/PeoplePage";
 import { peopleService, type ParentCreateInput } from "@/lib/people";
 import { IconUsers } from "@/lib/icons";
@@ -21,8 +22,9 @@ export default function AddParentPage() {
       <ParentForm
         parent={null}
         cancelHref="/school/parents"
-        onSave={async (input) => {
+        onSave={async (input, customValues) => {
           const parent = await service.createParent(input as ParentCreateInput);
+          await saveCustomFieldValues("parent", parent.id, customValues ?? {}).catch(() => undefined);
           flashMessage(`${parent.name} was added${parent.children.length ? ` and linked to ${parent.children.map((c) => c.name).join(", ")}` : ""}.`);
           router.push(`/school/parents/${parent.id}`);
         }}

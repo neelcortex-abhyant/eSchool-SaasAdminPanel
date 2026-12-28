@@ -55,8 +55,14 @@ export function questionProblems(input: QuestionInput): Record<string, string> {
   if (!input.question_text.trim()) errors.question_text = "Enter the question.";
   if (!(input.marks > 0)) errors.marks = "Marks must be more than 0.";
   const choices = input.choices.filter((choice) => choice.choice_text.trim());
-  if (choices.length < 2 || choices.length > 8) errors.choices = "Add 2 to 8 answer choices.";
-  else if (choices.filter((choice) => choice.is_correct).length !== 1) errors.choices = "Mark exactly one choice as correct.";
+  const type = input.question_type || "mcq";
+  const typed = type === "fill_blank" || type === "short_answer" || type === "long_answer";
+  const minimum = typed ? 1 : 2;
+  if (choices.length < minimum || choices.length > 8) errors.choices = typed ? "Add the model answer." : "Add 2 to 8 answer choices.";
+  else if (type === "matching" && choices.some((choice) => !choice.choice_text.includes(" => "))) errors.choices = "Write each pair as left => right.";
+  else if (type === "case" && choices.some((choice) => !choice.choice_text.includes(" ||| "))) errors.choices = "Write each sub-question as question ||| answer.";
+  else if (type === "multiple_correct" && choices.filter((choice) => choice.is_correct).length < 1) errors.choices = "Mark at least one correct choice.";
+  else if ((type === "mcq" || type === "true_false" || type === "assertion_reason") && choices.filter((choice) => choice.is_correct).length !== 1) errors.choices = "Mark exactly one choice as correct.";
   return errors;
 }
 
@@ -92,6 +98,7 @@ function questionOf(row: Raw): Question {
     topic: optStr(row.topic),
     marks: num(row.marks),
     sort_order: num(row.sort_order),
+    question_type: (str(row.question_type) || "mcq") as Question["question_type"],
     choices: choices.map((choice) => ({ id: num(choice.id), choice_text: str(choice.choice_text), is_correct: Boolean(choice.is_correct) })),
   };
 }
@@ -133,6 +140,7 @@ function questionBody(input: QuestionInput) {
     marks: input.marks,
     topic: input.topic?.trim() || null,
     sort_order: input.sort_order,
+    question_type: input.question_type || "mcq",
     choices: input.choices.filter((choice) => choice.choice_text.trim()).map((choice) => ({ choice_text: choice.choice_text.trim(), is_correct: choice.is_correct })),
   };
 }
@@ -396,6 +404,9 @@ function bankOf(row: Raw, names: Map<number, string>): BankQuestion {
     topic: optStr(row.topic),
     marks: num(row.marks),
     sort_order: 0,
+    question_type: (str(row.question_type) || "mcq") as BankQuestion["question_type"],
+    difficulty: optStr(row.difficulty),
+    class_section_id: row.class_section_id == null ? null : num(row.class_section_id),
     subject_name: subjectId ? names.get(subjectId) ?? `Subject #${subjectId}` : null,
     choices: [...choices]
       .sort((a, b) => num(a.sort_order) - num(b.sort_order))
@@ -411,7 +422,7 @@ export async function bankQuestions(q = "", subject = ""): Promise<BankQuestion[
   return (db().bank as BankQuestion[]).filter((row) => matches(q, row.question_text, row.topic) && (!subject || row.subject_name === subject));
 }
 
-export async function saveBankQuestion(input: QuestionInput & { subject_name: string | null }, id?: number): Promise<BankQuestion> {
+export async function saveBankQuestion(input: QuestionInput & { subject_name: string | null; difficulty?: string | null; class_section_id?: number | null }, id?: number): Promise<BankQuestion> {
   const errors = questionProblems(input);
   if (Object.keys(errors).length) invalid(errors);
   if (isLive("exams")) {
@@ -421,6 +432,9 @@ export async function saveBankQuestion(input: QuestionInput & { subject_name: st
       question_text: input.question_text.trim(),
       topic: input.topic?.trim() || null,
       marks: input.marks,
+      question_type: input.question_type || "mcq",
+      difficulty: input.difficulty?.trim() || null,
+      class_section_id: input.class_section_id || null,
       choices: input.choices.filter((c) => c.choice_text.trim()).map((c) => ({ choice_text: c.choice_text.trim(), is_correct: c.is_correct })),
     };
     const row = id ? await send("PATCH", `/school-admin/question-bank/${id}`, body, "Unable to save the question.") : await send("POST", "/school-admin/question-bank", body, "Unable to add the question.");
@@ -458,7 +472,7 @@ export async function copyBankQuestionsToExam(examId: number, questions: BankQue
   const service = examService();
   const results = await settleLimited(
     questions.map((question, index) => () =>
-      service.addQuestion(examId, { question_text: question.question_text, topic: question.topic, marks: question.marks, sort_order: 1000 + index, choices: question.choices.map((c) => ({ choice_text: c.choice_text, is_correct: c.is_correct })) }),
+      service.addQuestion(examId, { question_text: question.question_text, topic: question.topic, marks: question.marks, sort_order: 1000 + index, question_type: question.question_type, choices: question.choices.map((c) => ({ choice_text: c.choice_text, is_correct: c.is_correct })) }),
     ),
     2,
   );

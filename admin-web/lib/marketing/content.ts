@@ -113,7 +113,7 @@ export const ROLES = [
 ] as const;
 
 export const STEPS = [
-  { step: "01", title: "Create your school", body: "Set up the institution profile and choose the modules you need." },
+  { step: "01", title: "Create your institute", body: "Set up the institution profile and choose the modules you need." },
   { step: "02", title: "Configure academics", body: "Add session years, classes, subjects, and staff roles." },
   { step: "03", title: "Invite your people", body: "Bring in teachers, students, and guardians with clear access." },
   { step: "04", title: "Run day-to-day ops", body: "Attendance, fees, exams, and communication — all in flow." },

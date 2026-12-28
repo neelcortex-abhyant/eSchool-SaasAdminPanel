@@ -67,7 +67,7 @@ export async function checkAvailability(slug: string, context: { name?: string; 
   // GET /schools/subdomain-availability (public): availability plus the full hostname the server
   // will provision and its base domain. Without the route, registration's unique check decides.
   const result = await api<Availability>(`/schools/subdomain-availability?${params}`);
-  if (result.status === 404 && domainsMode() === "pending") return { slug, available: true, problem: "", suggestions: [], unchecked: true };
+  if (result.status === 404) return { slug, available: true, problem: "", suggestions: [], unchecked: true };
   if (!result.ok) throw new Error(apiErrorMessage(result.data, "Unable to check the subdomain."));
   const base = typeof result.data.base_domain === "string" ? result.data.base_domain.trim().toLowerCase() : "";
   if (base) rememberBaseDomain(base);
@@ -112,6 +112,12 @@ export function saveSampleSite(input: { name: string; slug: string; tagline: str
     theme_primary: null,
     theme_secondary: null,
     about: null,
+    web_heading: null,
+    web_text: null,
+    about_heading: null,
+    about_text: null,
+    contact_heading: null,
+    contact_text: null,
     admissions_open: true,
     status: "pending_approval",
     setup_complete: false,
@@ -196,7 +202,20 @@ export async function domainSettings(): Promise<DomainSettings> {
   if (domainsMode() === "mock") return mockSettings();
   const result = await api<DomainSettings>("/school-admin/domain");
   if (!result.ok) throw Object.assign(new Error(apiErrorMessage(result.data, "Unable to load the school's domain.")), { status: result.status });
-  return result.data;
+  const settings = result.data;
+  if (!settings.slug || !settings.default_url) {
+    const fallback = await settingsFromSchool().catch(() => null);
+    if (fallback) {
+      if (!settings.slug) settings.slug = fallback.slug;
+      if (!settings.default_url) settings.default_url = fallback.default_url;
+    }
+  }
+  if (!settings.default_url && settings.slug) {
+    const root = displayRootDomain();
+    const here = typeof window === "undefined" ? undefined : { protocol: window.location.protocol, port: window.location.port };
+    if (root) settings.default_url = schoolSiteUrl(settings.slug, root, here);
+  }
+  return settings;
 }
 
 export async function setCustomDomain(domain: string | null): Promise<DomainSettings> {

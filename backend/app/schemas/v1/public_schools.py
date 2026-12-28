@@ -24,6 +24,15 @@ class PublicSchoolLookupOut(_Out):
     theme_primary: str | None = None
     theme_secondary: str | None = None
     about: str | None = None
+    web_content: dict | None = None
+    contact_us: dict | None = None
+    about_us: dict | None = None
+    faqs: list[dict] | None = None
+    sliders: list[dict] | None = None
+    gallery: list[dict] | None = None
+    privacy_policy: dict | None = None
+    terms_condition: dict | None = None
+    refund_cancellation: dict | None = None
     admissions_open: bool = True
     status: str | None = None
     setup_complete: bool = False

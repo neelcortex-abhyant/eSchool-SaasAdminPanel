@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date as Date
 from typing import Annotated
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 from sqlalchemy.orm import Session
 
@@ -37,6 +37,12 @@ from app.services.v1 import school_attendance as attendance
 # Mounted under school_admin.router (/school-admin) so URLs stay
 # /api/v1/school-admin/academics/... . Tag is applied by the parent include.
 router = APIRouter(prefix="/academics")
+
+
+class LeaveDecisionBody(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    remarks: str | None = Field(default=None, max_length=255)
 
 
 class WriteBody(BaseModel):
@@ -90,6 +96,8 @@ class WriteBody(BaseModel):
     leave_type_id: int | None = Field(default=None, ge=1)
     leave_type: str | None = Field(default=None, max_length=128)
     leave_type_code: str | None = Field(default=None, max_length=64)
+    leave_attachments: list[dict] | None = Field(default=None, max_length=5)
+    locked: int | None = Field(default=None, ge=0, le=1)
 
 
 def _school_id(auth: AuthContext) -> int:
@@ -195,6 +203,7 @@ def approve_leave(
     auth: Annotated[AuthContext, Depends(require_school_admin)],
     db: Annotated[Session, Depends(central_db)],
     background: BackgroundTasks,
+    body: LeaveDecisionBody = Body(default_factory=LeaveDecisionBody),
 ):
     assert_school_permission(auth, db, rbac.PERM_TEACHERS)
     result = _run(
@@ -204,6 +213,7 @@ def approve_leave(
             row_id,
             actor_user_id=None,
             actor_v1=str(auth.user.id),
+            remarks=body.remarks,
         )
     )
     nid = result.get("notification_id")
@@ -218,6 +228,7 @@ def reject_leave(
     auth: Annotated[AuthContext, Depends(require_school_admin)],
     db: Annotated[Session, Depends(central_db)],
     background: BackgroundTasks,
+    body: LeaveDecisionBody = Body(default_factory=LeaveDecisionBody),
 ):
     assert_school_permission(auth, db, rbac.PERM_TEACHERS)
     result = _run(
@@ -227,6 +238,7 @@ def reject_leave(
             row_id,
             actor_user_id=None,
             actor_v1=str(auth.user.id),
+            remarks=body.remarks,
         )
     )
     nid = result.get("notification_id")
@@ -253,6 +265,66 @@ def cancel_leave(
     )
 
 
+@router.get("/leaves/{row_id}/attachments/{attachment_id}")
+def download_leave_attachment(
+    row_id: int,
+    attachment_id: int,
+    auth: Annotated[AuthContext, Depends(require_school_admin)],
+    db: Annotated[Session, Depends(central_db)],
+    branch: Annotated[BranchContext, Depends(get_branch_context)],
+):
+    from app.services.v1 import leave_attachments
+
+    assert_school_permission(auth, db, rbac.PERM_TEACHERS)
+    school_id = _school_id(auth)
+
+    def download():
+        leave = academics._owned(db, Leave, row_id, school_id)
+        if not branch.is_full_school_admin and leave.branch_id not in branch.allowed_branch_ids:
+            raise academics.AcademicError(404, "Record not found")
+        return leave_attachments.file_response(
+            leave_attachments.get_attachment(db, school_id, row_id, attachment_id)
+        )
+
+    return _run(download)
+
+
+@router.get("/attendance-locks")
+def list_attendance_locks(
+    auth: Annotated[AuthContext, Depends(require_school_admin)],
+    db: Annotated[Session, Depends(central_db)],
+    class_section_id: int | None = Query(default=None, ge=1),
+):
+    assert_school_permission(auth, db, rbac.PERM_ATTENDANCE)
+    return _run(lambda: academics.list_attendance_locks(db, _school_id(auth), class_section_id))
+
+
+@router.post("/attendance-locks", responses=core_out.json_response(core_out.AcademicResourceOut))
+def set_attendance_lock(
+    body: WriteBody,
+    auth: Annotated[AuthContext, Depends(require_school_admin)],
+    db: Annotated[Session, Depends(central_db)],
+    branch: Annotated[BranchContext, Depends(get_branch_context)],
+):
+    assert_school_permission(auth, db, rbac.PERM_ATTENDANCE)
+    data = academics.sanitize_write_body(body.model_dump(exclude_unset=True))
+    return _run(
+        lambda: academics.set_attendance_lock(
+            db,
+            _school_id(auth),
+            {
+                "class_section_id": data.get("class_section_id"),
+                "session_year_id": data.get("session_year_id"),
+                "date": data.get("date"),
+                "locked": bool(data.get("locked", 1)),
+                "reason": data.get("reason") or data.get("remark"),
+            },
+            locked_by=str(auth.user.id),
+            branch_id=branch.branch_id,
+        )
+    )
+
+
 @router.get("/{resource}", responses=core_out.json_response(core_out.AcademicListOut))
 def index(
     resource: str,
@@ -272,6 +344,8 @@ def index(
     student_id: int | None = Query(default=None, ge=1),
     from_date: Date | None = Query(default=None, description="Attendance only"),
     to_date: Date | None = Query(default=None, description="Attendance only"),
+    date_from: Date | None = Query(default=None, description="Alias for from_date"),
+    date_to: Date | None = Query(default=None, description="Alias for to_date"),
 ):
     _allow(auth, db, resource, write=False)
     school_id = _school_id(auth)
@@ -331,8 +405,8 @@ def index(
                 class_id=class_id,
                 session_year_id=session_year_id if session_year_id is not None else session_id,
                 student_id=student_id,
-                from_date=from_date,
-                to_date=to_date,
+                from_date=from_date or date_from,
+                to_date=to_date or date_to,
             )
         if resource == "exams":
             return academics.list_named(
@@ -421,6 +495,9 @@ def create(
     _allow(auth, db, resource, write=True)
     school_id = _school_id(auth)
     data = academics.sanitize_write_body(body.model_dump(exclude_unset=True))
+    encoded_attachments = data.pop("leave_attachments", None)
+    if encoded_attachments is not None and resource != "leaves":
+        raise HTTPException(status_code=422, detail="Supporting documents apply only to leave applications.")
 
     def save():
         if resource == "students":
@@ -472,8 +549,14 @@ def create(
                 db, school_id, data, branch_id=branch.branch_id
             )
         if resource == "leaves":
+            from app.services.v1.leave_attachments import decode_files
+
             return academics.create_leave(
-                db, school_id, data, branch_id=branch.branch_id
+                db,
+                school_id,
+                data,
+                branch_id=branch.branch_id,
+                attachments=decode_files(encoded_attachments),
             )
         raise academics.AcademicError(404, "Unknown school record")
 
@@ -491,6 +574,9 @@ def update(
     _allow(auth, db, resource, write=True)
     school_id = _school_id(auth)
     data = academics.sanitize_write_body(body.model_dump(exclude_unset=True))
+    encoded_attachments = data.pop("leave_attachments", None)
+    if encoded_attachments is not None and resource != "leaves":
+        raise HTTPException(status_code=422, detail="Supporting documents apply only to leave applications.")
 
     def change():
         if resource == "students":
@@ -513,7 +599,13 @@ def update(
         if resource == "sessions":
             return academics.update_session(db, school_id, row_id, data)
         if resource == "leaves":
-            return academics.update_leave(db, school_id, row_id, data)
+            if encoded_attachments is None:
+                return academics.update_leave(db, school_id, row_id, data)
+            from app.services.v1.leave_attachments import decode_files
+
+            return academics.update_leave(
+                db, school_id, row_id, data, attachments=decode_files(encoded_attachments)
+            )
         if resource == "attendances":
             return attendance.correct_attendance(
                 db, school_id, row_id, body.model_dump(exclude_unset=True), actor=auth.user

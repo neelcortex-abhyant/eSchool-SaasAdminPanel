@@ -208,13 +208,37 @@ async function send<T>(path: string, options: ApiOptions): Promise<ApiResult<T>>
  * Fetches a file the API serves only to signed-in users (photos, document downloads) and
  * returns a blob: URL the browser can show or open. Revoke it when it's no longer needed.
  */
-export async function apiBlobUrl(path: string): Promise<string> {
+export async function apiBlobUrl(path: string, timeoutMs = DEFAULT_TIMEOUT_MS): Promise<string> {
   const headers = new Headers();
   const token = getAccessToken();
   if (token) headers.set("Authorization", `Bearer ${token}`);
-  const response = await fetch(apiUrl(path), { headers, credentials: "same-origin" });
-  if (!response.ok) throw new Error(`File request failed (${response.status})`);
-  return URL.createObjectURL(await response.blob());
+  const controller = new AbortController();
+  const timer = timeoutMs > 0 ? setTimeout(() => controller.abort(), timeoutMs) : undefined;
+  let response: Response;
+  try {
+    response = await fetch(apiUrl(path), { headers, credentials: "same-origin", signal: controller.signal });
+  } catch {
+    throw new Error(controller.signal.aborted ? TIMEOUT_ERROR : NETWORK_ERROR);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+  if (!response.ok) {
+    let detail = `File request failed (${response.status})`;
+    try {
+      const data = (await response.clone().json()) as { detail?: unknown; message?: unknown };
+      if (typeof data.detail === "string" && data.detail.trim()) detail = data.detail;
+      else if (typeof data.message === "string" && data.message.trim()) detail = data.message;
+    } catch {
+      // Keep the status message when the error body isn't JSON.
+    }
+    throw new Error(detail);
+  }
+  const blob = await response.blob();
+  const type = (response.headers.get("content-type") || blob.type || "").toLowerCase();
+  if (type.includes("json") || type.includes("text/html")) {
+    throw new Error("The server did not return a file.");
+  }
+  return URL.createObjectURL(blob);
 }
 
 let meRequest: { token: string | null; promise: Promise<ApiResult<unknown>> } | null = null;

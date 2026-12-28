@@ -176,18 +176,18 @@ class FeePaymentCancelBody(_ErpBase):
 
 
 class VehicleCreateBody(_ErpBase):
-    name: str = Field(..., min_length=1)
+    name: str | None = Field(default=None)
     registration_no: str = Field(..., min_length=1)
-    capacity: int | None = Field(default=None, ge=1)
+    capacity: int = Field(..., ge=1, le=100)
     status: int = 1
     driver_staff_id: int | None = Field(default=None, ge=1)
     helper_staff_id: int | None = Field(default=None, ge=1)
 
 
 class VehiclePatchBody(_ErpBase):
-    name: str | None = Field(default=None, min_length=1)
+    name: str | None = Field(default=None)
     registration_no: str | None = Field(default=None, min_length=1)
-    capacity: int | None = Field(default=None, ge=1)
+    capacity: int | None = Field(default=None, ge=1, le=100)
     status: int | None = None
     driver_staff_id: int | None = Field(default=None, ge=1)
     helper_staff_id: int | None = Field(default=None, ge=1)
@@ -242,6 +242,9 @@ class TransportTripCreateBody(_ErpBase):
     route_id: int = Field(..., ge=1)
     vehicle_id: int | None = Field(default=None, ge=1)
     driver_staff_id: int | None = Field(default=None, ge=1)
+    helper_staff_id: int | None = Field(default=None, ge=1)
+    scheduled_date: str | None = Field(default=None, max_length=10)
+    scheduled_start: str | None = Field(default=None, max_length=8)
 
 
 class TransportGpsBody(_ErpBase):

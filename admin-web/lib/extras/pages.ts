@@ -5,6 +5,7 @@
  */
 import type { Raw } from "@/lib/extras/api";
 import type { ExtraConfig, FieldDef, ResourceConfig, SettingsConfig } from "@/lib/extras/types";
+import { enrichLeaveRows } from "@/lib/operations/leave";
 
 const money = (value: unknown) => (value === null || value === undefined || value === "" ? "—" : `₹${Number(value).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`);
 
@@ -75,6 +76,7 @@ function whatsappPage(title: string, description: string): SettingsConfig {
       { key: "public_config.phone_number_id", label: "Phone number ID", type: "text", rawId: true, maxLength: 64 },
       { key: "public_config.business_account_id", label: "WhatsApp Business account ID", type: "text", rawId: true, maxLength: 64 },
       { key: "public_config.display_number", label: "Sender number", type: "tel", maxLength: 32 },
+      { key: "public_config.verify_token", label: "Webhook verify token", type: "text", maxLength: 128 },
       { key: "secret", label: "Access token", type: "password", span: true },
       { key: "clear_secret", label: "Remove the saved access token", type: "checkbox" },
     ],
@@ -93,10 +95,17 @@ const LEAVE_STATUS = [
 const pendingLeave = (row: Raw) => Number(row.status ?? 0) === 0;
 
 const leaveColumns = [
-  { key: "user_id", label: "Person", ref: "staff-user" as const, format: undefined },
-  { key: "name", label: "Reason" },
+  { key: "person_name", label: "Person" },
+  { key: "kind", label: "Type", format: (value: unknown) => ({ student: "Student", teacher: "Teacher", staff: "Staff" })[String(value)] ?? "—" },
+  { key: "employee_id", label: "ID", format: (_value: unknown, row: Raw) => String(row.admission_no || row.employee_id || "—") },
+  { key: "designation", label: "Class / role", format: (_value: unknown, row: Raw) => [row.class_name, row.section_name].filter(Boolean).join(" ") || [row.designation, row.department].filter(Boolean).join(" · ") || "—" },
+  { key: "leave_type", label: "Leave type", format: (value: unknown) => (value ? String(value) : "Not set") },
+  { key: "reason", label: "Reason" },
   { key: "from_date", label: "From" },
   { key: "to_date", label: "To" },
+  { key: "days", label: "Days", format: (value: unknown) => (value === null || value === undefined || value === "" ? "—" : String(value)) },
+  { key: "remarks", label: "Remarks" },
+  { key: "document_title", label: "Document", format: (value: unknown, row: Raw) => (row.document_url ? String(value || "Open document") : "None attached") },
   { key: "status", label: "Status", format: (value: unknown) => LEAVE_STATUS.find((item) => item.value === String(value))?.label ?? "—" },
 ];
 
@@ -213,16 +222,30 @@ export const EXTRA_PAGES: Record<string, ExtraConfig> = {
       sessionField,
     ],
     columns: [
-      { key: "student_id", label: "Student", ref: "student" },
+      { key: "person_name", label: "Student" },
+      { key: "admission_no", label: "Admission no." },
+      { key: "class_name", label: "Class", format: (_value, row) => [row.class_name, row.section_name].filter(Boolean).join(" ") || "—" },
       { key: "leave_type", label: "Type" },
       { key: "reason", label: "Reason" },
       { key: "from_date", label: "From" },
       { key: "to_date", label: "To" },
+      { key: "days", label: "Days" },
+      { key: "remarks", label: "Remarks" },
+      { key: "document_title", label: "Document", format: (value: unknown, row: Raw) => (row.document_url ? String(value || "Open document") : "None attached") },
       { key: "status", label: "Status", format: (value: unknown) => LEAVE_STATUS.find((item) => item.value === String(value))?.label ?? "—" },
+    ],
+    searchKeys: ["person_name", "admission_no", "class_name", "section_name", "leave_type", "reason"],
+    filters: [
+      { key: "status", label: "Status", options: LEAVE_STATUS },
+      { key: "leave_type", label: "Leave type" },
+      { key: "class_name", label: "Class" },
+      { key: "from_date", label: "From", type: "date", match: "from", field: "to_date" },
+      { key: "to_date", label: "To", type: "date", match: "to", field: "from_date" },
     ],
     canEdit: true,
     canDelete: true,
     sort: { key: "from_date", desc: true },
+    mapRows: enrichLeaveRows,
     rowFilter: (row) => row.student_id !== null && row.student_id !== undefined,
     // New leave is pending; the server decides it only through approve/reject/cancel, and
     // a decided leave can't be edited.
@@ -258,6 +281,15 @@ export const EXTRA_PAGES: Record<string, ExtraConfig> = {
     canEdit: false,
     canDelete: false,
     sort: { key: "from_date", desc: true },
+    mapRows: enrichLeaveRows,
+    searchKeys: ["person_name", "admission_no", "employee_id", "class_name", "designation", "leave_type", "reason"],
+    filters: [
+      { key: "kind", label: "Type", options: [{ value: "student", label: "Student" }, { value: "teacher", label: "Teacher" }, { value: "staff", label: "Staff" }] },
+      { key: "status", label: "Status", options: LEAVE_STATUS },
+      { key: "leave_type", label: "Leave type" },
+      { key: "from_date", label: "From", type: "date", match: "from", field: "to_date" },
+      { key: "to_date", label: "To", type: "date", match: "to", field: "from_date" },
+    ],
   },
 
   // ---------- Timetable, holidays, online classes ----------
@@ -439,6 +471,9 @@ export const EXTRA_PAGES: Record<string, ExtraConfig> = {
     fields: [
       { key: "enabled", label: "Staff can mark attendance with the QR code", type: "checkbox" },
       { key: "token", label: "QR code token", type: "text", maxLength: 128, hint: "Changing it makes old printed QR codes stop working." },
+      { key: "latitude", label: "School latitude", type: "text", maxLength: 32, hint: "Used with longitude and radius so staff must be on campus to punch." },
+      { key: "longitude", label: "School longitude", type: "text", maxLength: 32 },
+      { key: "radius", label: "Allowed radius (metres)", type: "text", maxLength: 16 },
     ],
   },
 
@@ -537,15 +572,16 @@ export const EXTRA_PAGES: Record<string, ExtraConfig> = {
     description: "Wording for certificates such as bonafide, character or leaving certificates.",
     path: "/certificate-templates",
     noun: "template",
-    note: "Write the certificate text. Placeholders such as {student_name} are filled in when a certificate is issued.",
+    note: "Write the certificate text. Placeholders such as {name}, {admission_no}, {class}, {section}, {roll_number}, {guardian}, {session}, {certificate_no} and {date} are filled in when a certificate is issued.",
     fields: [
       { key: "name", label: "Name", type: "text", required: true, maxLength: 255 },
       { key: "template_type", label: "Type", type: "text", maxLength: 64, initial: "general", hint: "For example bonafide, character or leaving." },
-      { key: "body_text", label: "Certificate text", type: "textarea" },
+      { key: "body_text", label: "Certificate text", type: "textarea", required: true, hint: "Required. Use placeholders so each certificate shows that person's details.", insert: ["{name}", "{admission_no}", "{class}", "{section}", "{roll_number}", "{guardian}", "{session}", "{certificate_no}", "{date}"] },
     ],
     columns: [
       { key: "name", label: "Name" },
       { key: "template_type", label: "Type" },
+      { key: "body_text", label: "Certificate text", format: (value) => (value ? String(value) : "No text yet") },
     ],
     canEdit: true,
     canDelete: true,
@@ -599,6 +635,17 @@ export const EXTRA_PAGES: Record<string, ExtraConfig> = {
   "online-exam-terms": contentPage("Online exam terms", "/online-exam-terms", "Rules students accept before starting an online exam."),
   whatsapp: whatsappPage("WhatsApp", "Send school messages on WhatsApp."),
   "meta-whatsapp-credentials": whatsappPage("Meta WhatsApp credentials", "The WhatsApp Business account the school sends messages from."),
+  "school-theme": {
+    kind: "settings",
+    title: "Website theme",
+    description: "City and colours shown on the public school website.",
+    path: "/school-theme",
+    fields: [
+      { key: "public_config.city", label: "City", type: "text", maxLength: 80 },
+      { key: "public_config.theme_primary", label: "Primary colour", type: "text", maxLength: 7, hint: "Use a hex colour such as #FBBF24." },
+      { key: "public_config.theme_secondary", label: "Secondary colour", type: "text", maxLength: 7 },
+    ],
+  },
   "payment-settings": {
     kind: "settings",
     title: "Payment settings",
@@ -623,10 +670,10 @@ export const EXTRA_PAGES: Record<string, ExtraConfig> = {
     path: "/email-templates",
     noun: "template",
     fields: [
-      { key: "key", label: "Template key", type: "text", required: true, maxLength: 64, hint: "A short name, e.g. fee_reminder." },
+      { key: "key", label: "Template key", type: "text", required: true, maxLength: 64, hint: "A short name, e.g. fee_reminder.", pattern: "^[A-Za-z][A-Za-z0-9_]*$", patternMessage: "Start with a letter and use only letters, numbers or underscores." },
       { key: "subject", label: "Subject", type: "text", required: true, maxLength: 255 },
-      { key: "locale", label: "Language", type: "select", options: [{ value: "en", label: "English" }, { value: "hi", label: "Hindi" }], initial: "en" },
-      { key: "body_text", label: "Email text", type: "textarea", rows: 8 },
+      { key: "locale", label: "Language", type: "select", options: [{ value: "none", label: "None" }, { value: "en", label: "English" }, { value: "hi", label: "Hindi" }], initial: "en" },
+      { key: "body_text", label: "Email text", type: "textarea", rows: 8, hint: "Placeholders: {name}, {student_name}, {parent_name}, {admission_no}, {staff_name}, {school_name}." },
       { key: "body_html", label: "Email HTML (optional)", type: "textarea", rows: 6 },
     ],
     columns: [
@@ -647,7 +694,7 @@ export const EXTRA_PAGES: Record<string, ExtraConfig> = {
     fields: [
       { key: "entity_type", label: "For", type: "select", required: true, options: [{ value: "student", label: "Students" }, { value: "staff", label: "Staff" }, { value: "parent", label: "Parents" }, { value: "user", label: "All users" }], initial: "student" },
       { key: "label", label: "Label", type: "text", required: true, maxLength: 255 },
-      { key: "field_key", label: "Field key", type: "text", required: true, maxLength: 64, hint: "A short name without spaces, e.g. blood_group." },
+      { key: "field_key", label: "Field key", type: "text", required: true, maxLength: 64, hint: "A short name without spaces, e.g. blood_group.", pattern: "^[A-Za-z][A-Za-z0-9_]*$", patternMessage: "Start with a letter and use only letters, numbers or underscores." },
       { key: "field_type", label: "Type", type: "select", required: true, options: [{ value: "text", label: "Text" }, { value: "number", label: "Number" }, { value: "date", label: "Date" }, { value: "select", label: "Choice from a list" }, { value: "boolean", label: "Yes / no" }], initial: "text" },
       { key: "options", label: "Choices (for a list)", type: "list" },
       { key: "sort_order", label: "Order", type: "number", initial: "0" },
@@ -664,6 +711,8 @@ export const EXTRA_PAGES: Record<string, ExtraConfig> = {
     canEdit: true,
     canDelete: true,
     sort: { key: "sort_order" },
+    deleteBody: "This field will be hidden from profiles. Values already saved for students, staff or parents stay on the server but will no longer be shown.",
+    editNote: "Values already saved stay attached to this field. Changing the type does not convert stored values.",
   },
   faqs: {
     kind: "resource",
@@ -717,8 +766,8 @@ export const EXTRA_PAGES: Record<string, ExtraConfig> = {
     noun: "leave type",
     fields: [
       { key: "name", label: "Name", type: "text", required: true, maxLength: 120 },
-      { key: "code", label: "Short code", type: "text", required: true, maxLength: 32, hint: "e.g. CL, SL." },
-      { key: "days_per_year", label: "Days per year", type: "number", hint: "Leave empty for no yearly limit." },
+      { key: "code", label: "Short code", type: "text", required: true, maxLength: 32, hint: "e.g. CL, SL.", pattern: "^[A-Za-z0-9_-]+$", patternMessage: "Use letters, numbers, hyphens or underscores." },
+      { key: "days_per_year", label: "Days per year", type: "number", min: 0, hint: "Leave empty for no yearly limit." },
       { key: "applies_to", label: "For", type: "select", required: true, options: [{ value: "staff", label: "Staff" }, { value: "teacher", label: "Teachers" }, { value: "student", label: "Students" }, { value: "all", label: "Everyone" }], initial: "staff" },
       { key: "is_paid", label: "Paid leave", type: "checkbox", initial: "1" },
       { key: "is_active", label: "In use", type: "checkbox", initial: "1" },

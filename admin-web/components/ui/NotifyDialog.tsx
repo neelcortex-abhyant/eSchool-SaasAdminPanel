@@ -3,10 +3,12 @@
 import { useState } from "react";
 import { FormModal } from "@/components/ui/FormModal";
 import { useToast } from "@/components/ui/Toasts";
+import { StudentSearch } from "@/components/extras/Frame";
 import { sendNotification } from "@/lib/operations/notices";
 import { AUDIENCES, type Audience } from "@/lib/operations/types";
+import type { StudentRow } from "@/lib/people";
 
-export type NotifyDraft = { title: string; body: string; audience?: Audience[] };
+export type NotifyDraft = { title: string; body: string; audience?: Audience[]; studentId?: number };
 
 /**
  * Sends an app notification about a record (holiday, exam, leave, online class…) through the
@@ -18,6 +20,7 @@ export function NotifyDialog({ draft, onClose }: { draft: NotifyDraft; onClose: 
   const [title, setTitle] = useState(draft.title.slice(0, 255));
   const [body, setBody] = useState(draft.body);
   const [audience, setAudience] = useState<Audience[]>(draft.audience?.length ? draft.audience : ["students", "parents"]);
+  const [student, setStudent] = useState<StudentRow | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
@@ -41,7 +44,7 @@ export function NotifyDialog({ draft, onClose }: { draft: NotifyDraft; onClose: 
         setError("");
         setSaving(true);
         try {
-          await sendNotification({ title, body, audience });
+          await sendNotification({ title, body, audience, student_id: student?.id ?? draft.studentId });
           toast("success", "Notification sent.");
           onClose();
         } catch (caught) {
@@ -67,6 +70,7 @@ export function NotifyDialog({ draft, onClose }: { draft: NotifyDraft; onClose: 
           </label>
         ))}
       </fieldset>
+      <StudentSearch id="notify-student" label="One student and family (optional)" value={student} onChange={setStudent} />
     </FormModal>
   );
 }

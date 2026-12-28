@@ -9,6 +9,7 @@ import { FormModal } from "@/components/ui/FormModal";
 import { useFormErrors, useOptions } from "@/components/ui/hooks";
 import { useToast } from "@/components/ui/Toasts";
 import { ExtrasPage } from "@/components/extras/Frame";
+import { LeaveAttachmentInput, LeaveDocument } from "@/components/operations/LeaveDocument";
 import { Chip, Stat, type ChipTone } from "@/components/ui/Badge";
 import { useCurrentSessionId } from "@/components/teaching/Pickers";
 import { errorMessage } from "@/lib/academics";
@@ -78,6 +79,7 @@ function LeaveBody({ adding, setAdding }: { adding: boolean; setAdding: (value: 
   const [filter, setFilter] = useState({ status: "0", userId: "", type: "", q: "", from: "", to: "" });
   const [page, setPage] = useState(1);
   const [deciding, setDeciding] = useState<{ row: LeaveRequest; decision: LeaveDecision } | null>(null);
+  const [remarks, setRemarks] = useState("");
   const [pending, setPending] = useState(false);
   const [history, setHistory] = useState<number | null>(null);
 
@@ -91,10 +93,11 @@ function LeaveBody({ adding, setAdding }: { adding: boolean; setAdding: (value: 
   };
 
   const columns: Column<LeaveRequest>[] = [
-    { key: "person", label: "Employee", render: (row) => <button className="link-btn" type="button" onClick={() => setHistory(row.user_id)}><strong>{row.person_name}</strong></button> },
+    { key: "person", label: "Employee", render: (row) => <div><button className="link-btn" type="button" onClick={() => setHistory(row.user_id)}><strong>{row.person_name}</strong></button><div className="muted">{row.employee_id || row.kind}{row.designation ? ` · ${row.designation}` : ""}{row.department ? ` · ${row.department}` : ""}</div></div> },
     { key: "type", label: "Leave type", render: (row) => row.leave_type ?? <span className="muted">Not set</span> },
     { key: "dates", label: "Dates", render: (row) => <div>{row.from_date}{row.to_date !== row.from_date ? ` → ${row.to_date}` : ""}<div className="muted">{row.days} day{row.days === 1 ? "" : "s"}</div></div> },
-    { key: "reason", label: "Reason", render: (row) => row.reason },
+    { key: "reason", label: "Reason", render: (row) => <div>{row.reason}{row.remarks ? <div className="muted">Decision: {row.remarks}</div> : null}</div> },
+    { key: "document", label: "Document", render: (row) => row.document_url ? <LeaveDocument url={row.document_url} title={row.document_title} documents={row.documents} /> : <span className="muted">None attached</span> },
     { key: "status", label: "Status", render: (row) => statusChip(row.status) },
   ];
 
@@ -136,9 +139,9 @@ function LeaveBody({ adding, setAdding }: { adding: boolean; setAdding: (value: 
             // The server decides pending leave only; a decision can't be changed afterwards.
             row.status === 0 ? (
               <>
-                <button className="link-btn" type="button" onClick={() => setDeciding({ row, decision: "approve" })}>Approve</button>
-                <button className="link-btn danger" type="button" onClick={() => setDeciding({ row, decision: "reject" })}>Reject</button>
-                <button className="link-btn" type="button" onClick={() => setDeciding({ row, decision: "cancel" })}>Cancel</button>
+                <button className="link-btn" type="button" onClick={() => { setRemarks(""); setDeciding({ row, decision: "approve" }); }}>Approve</button>
+                <button className="link-btn danger" type="button" onClick={() => { setRemarks(""); setDeciding({ row, decision: "reject" }); }}>Reject</button>
+                <button className="link-btn" type="button" onClick={() => { setRemarks(""); setDeciding({ row, decision: "cancel" }); }}>Cancel</button>
               </>
             ) : null
           }
@@ -148,7 +151,24 @@ function LeaveBody({ adding, setAdding }: { adding: boolean; setAdding: (value: 
       {deciding ? (
         <ConfirmDialog
           title={DECISION_COPY[deciding.decision].title}
-          body={`${deciding.row.person_name}: ${deciding.row.leave_type ?? "Leave"}, ${deciding.row.from_date}${deciding.row.to_date !== deciding.row.from_date ? ` to ${deciding.row.to_date}` : ""} (${deciding.row.days} day${deciding.row.days === 1 ? "" : "s"}).`}
+          body={
+            <>
+              <dl className="people-info">
+                <div><dt>Employee</dt><dd>{deciding.row.person_name}</dd></div>
+                <div><dt>Employee ID</dt><dd>{deciding.row.employee_id || "—"}</dd></div>
+                <div><dt>Role</dt><dd>{[deciding.row.designation, deciding.row.department].filter(Boolean).join(" · ") || deciding.row.kind}</dd></div>
+                <div><dt>Leave type</dt><dd>{deciding.row.leave_type ?? "Not set"}</dd></div>
+                <div><dt>Dates</dt><dd>{deciding.row.from_date}{deciding.row.to_date !== deciding.row.from_date ? ` to ${deciding.row.to_date}` : ""} ({deciding.row.days} day{deciding.row.days === 1 ? "" : "s"})</dd></div>
+                <div><dt>Reason</dt><dd>{deciding.row.reason || "—"}</dd></div>
+                <div><dt>Document</dt><dd>{deciding.row.document_url ? <LeaveDocument url={deciding.row.document_url} title={deciding.row.document_title} documents={deciding.row.documents} /> : "None attached"}</dd></div>
+                <div><dt>Status</dt><dd>{LEAVE_STATUS[deciding.row.status]}</dd></div>
+              </dl>
+              <label className="form-field" htmlFor="lv-remarks">
+                <span className="field-label">Remarks (optional)</span>
+                <textarea id="lv-remarks" rows={2} maxLength={255} value={remarks} onChange={(event) => setRemarks(event.target.value)} />
+              </label>
+            </>
+          }
           confirmLabel={DECISION_COPY[deciding.decision].label}
           tone={deciding.decision === "approve" ? "default" : "danger"}
           pending={pending}
@@ -157,7 +177,7 @@ function LeaveBody({ adding, setAdding }: { adding: boolean; setAdding: (value: 
             if (pending) return;
             setPending(true);
             try {
-              await decideLeave(deciding.row.id, deciding.decision);
+              await decideLeave(deciding.row.id, deciding.decision, remarks);
               toast("success", DECISION_COPY[deciding.decision].done);
               void leaves.reload();
             } catch (caught) {
@@ -193,13 +213,14 @@ function LeaveForm({ types, onClose, onSaved }: { types: LeaveType[]; onClose: (
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [reason, setReason] = useState("");
+  const [files, setFiles] = useState<File[]>([]);
   const [saving, setSaving] = useState(false);
   const errors = useFormErrors();
   async function submit() {
     errors.clear();
     setSaving(true);
     try {
-      await createLeave({ user_id: Number(userId), leave_type: type, leave_type_id: types.find((row) => row.name === type)?.id, reason, from_date: from, to_date: to, session_year_id: Number(session) });
+      await createLeave({ user_id: Number(userId), leave_type: type, leave_type_id: types.find((row) => row.name === type)?.id, reason, from_date: from, to_date: to, session_year_id: Number(session) }, files);
       onSaved();
     } catch (caught) {
       errors.fromError(caught, "Unable to add the leave.");
@@ -213,6 +234,7 @@ function LeaveForm({ types, onClose, onSaved }: { types: LeaveType[]; onClose: (
       <TextField id="lv-from" label="First day" type="date" required value={from} onChange={setFrom} error={errors.fieldErrors.from_date} />
       <TextField id="lv-to" label="Last day" type="date" required value={to} onChange={setTo} error={errors.fieldErrors.to_date} hint={from && to && to >= from ? `${leaveDays(from, to)} day(s)` : undefined} />
       <TextAreaField id="lv-reason" label="Reason" required value={reason} onChange={setReason} error={errors.fieldErrors.reason ?? errors.fieldErrors.session_year_id} span />
+      <LeaveAttachmentInput files={files} onChange={setFiles} />
     </FormModal>
   );
 }
@@ -242,7 +264,7 @@ function HistoryDialog({ userId, leaves, types, onClose }: { userId: number; lea
                   <td>{row.allowed}</td>
                   <td>{row.used}</td>
                   <td>{row.pending}</td>
-                  <td><strong>{row.allowed ? row.remaining : "—"}</strong></td>
+                  <td><strong>{row.remaining}</strong></td>
                 </tr>
               ))}
             </tbody>
@@ -253,7 +275,8 @@ function HistoryDialog({ userId, leaves, types, onClose }: { userId: number; lea
           <ul className="teach-list">
             {mine.map((row) => (
               <li key={row.id}>
-                {row.from_date}{row.to_date !== row.from_date ? ` → ${row.to_date}` : ""} · {row.leave_type ?? "Leave"} · {row.reason} · {statusChip(row.status)}
+                {row.from_date}{row.to_date !== row.from_date ? ` → ${row.to_date}` : ""} · {row.leave_type ?? "Leave"} · {row.reason}{row.remarks ? ` · ${row.remarks}` : ""} · {statusChip(row.status)}
+                {row.document_url ? <LeaveDocument url={row.document_url} title={row.document_title} documents={row.documents} /> : null}
               </li>
             ))}
           </ul>

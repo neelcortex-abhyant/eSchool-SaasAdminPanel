@@ -9,7 +9,6 @@ import { saveBankQuestion } from "@/lib/teaching/exams";
 import {
   ASSERTION_REASON_OPTIONS,
   BULK_TYPES,
-  UNAVAILABLE_TYPES,
   cardProblems,
   cardToInput,
   cardsFromCsv,
@@ -273,7 +272,7 @@ export function BulkQuestionBuilder({ subjects, defaultSubject, onClose, onSaved
         ) : null}
       </div>
       {summary ? <p className="bulk-summary" role="status">{summary}</p> : null}
-      <p className="muted bulk-note">Unsaved cards are kept in this browser as a draft until they’re saved. Not available yet on the school’s server: {UNAVAILABLE_TYPES.join(", ")}. Difficulty and class can’t be stored with a bank question yet either.</p>
+      <p className="muted bulk-note">Unsaved cards are kept in this browser as a draft until they’re saved. Matching pairs use left =&gt; right. Case sub-questions use question ||| answer.</p>
     </section>
   );
 }
@@ -377,6 +376,25 @@ function CardEditor({
         </label>
       )}
       {card.type === "true_false" ? <AnswerRadios name={id("correct")} options={["True", "False"]} correct={card.correct} onPick={(value) => onChange({ correct: value })} error={errors.correct} /> : null}
+      {card.type === "fill_blank" || card.type === "short_answer" || card.type === "long_answer" ? (
+        <label htmlFor={id("model")} className="bulk-wide">
+          <span className="field-label">Model answer</span>
+          <input id={id("model")} value={card.modelAnswer} aria-invalid={Boolean(errors.modelAnswer)} onChange={(event) => onChange({ modelAnswer: event.target.value })} />
+          {errors.modelAnswer ? <span className="field-error">{errors.modelAnswer}</span> : null}
+        </label>
+      ) : null}
+      {card.type === "matching" || card.type === "ordering" || card.type === "case" || card.type === "multiple_correct" ? (
+        <div className="bulk-wide bulk-choices" role="group" aria-label={`Choices for question ${index + 1}`}>
+          <span className="field-label">{card.type === "matching" ? "Pairs as left => right" : card.type === "case" ? "Sub-questions as question ||| answer" : card.type === "ordering" ? "Items in the correct order" : "Choices (select every correct one)"}</span>
+          {card.choices.map((choice, choiceIndex) => (
+            <div key={choiceIndex} className="bulk-choice">
+              {card.type === "multiple_correct" ? <input type="checkbox" aria-label={`Choice ${choiceIndex + 1} is correct`} checked={card.corrects.includes(choiceIndex)} onChange={() => onChange({ corrects: card.corrects.includes(choiceIndex) ? card.corrects.filter((item) => item !== choiceIndex) : [...card.corrects, choiceIndex] })} /> : null}
+              <input aria-label={`Choice ${choiceIndex + 1}`} value={choice} onChange={(event) => onChange({ choices: card.choices.map((item, i) => (i === choiceIndex ? event.target.value : item)) })} />
+            </div>
+          ))}
+          {errors.choices || errors.correct ? <span className="field-error">{errors.choices ?? errors.correct}</span> : null}
+        </div>
+      ) : null}
       {card.type === "mcq" ? (
         <div className="bulk-wide bulk-choices" role="group" aria-label={`Choices for question ${index + 1}`}>
           <span className="field-label">Choices (select the correct one)</span>

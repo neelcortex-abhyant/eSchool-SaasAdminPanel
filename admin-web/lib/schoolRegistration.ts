@@ -52,14 +52,14 @@ function phoneError(value: string): string {
 
 export function validateRegistration(values: SchoolRegistrationValues): RegistrationErrors {
   const errors: RegistrationErrors = {};
-  if (!values.name.trim()) errors.name = "Enter the school name.";
-  else if (values.name.trim().length > 255) errors.name = "School name must be 255 characters or fewer.";
+  if (!values.name.trim()) errors.name = "Enter the institute name.";
+  else if (values.name.trim().length > 255) errors.name = "Institute name must be 255 characters or fewer.";
 
-  if (!EMAIL.test(values.support_email.trim())) errors.support_email = "Enter a valid school email address.";
+  if (!EMAIL.test(values.support_email.trim())) errors.support_email = "Enter a valid institute email address.";
   const schoolPhone = phoneError(values.support_phone);
   if (schoolPhone) errors.support_phone = schoolPhone;
 
-  if (!values.address.trim()) errors.address = "Enter the school address.";
+  if (!values.address.trim()) errors.address = "Enter the institute address.";
   if (!values.city.trim()) errors.city = "Enter the city.";
   if (!values.state.trim()) errors.state = "Enter the state.";
   if (!values.country.trim()) errors.country = "Enter the country.";

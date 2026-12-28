@@ -467,6 +467,9 @@ class TransportTripOut(_Out):
     route_id: int
     vehicle_id: int
     driver_staff_id: int | None = None
+    helper_staff_id: int | None = None
+    scheduled_date: str | None = None
+    scheduled_start: str | None = None
     status: str
     started_at: str | None = None
     ended_at: str | None = None

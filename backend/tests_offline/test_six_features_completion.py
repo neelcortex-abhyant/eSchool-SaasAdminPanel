@@ -101,7 +101,7 @@ def test_certificate_verify_path_is_opaque():
     token = _new_verification_token()
     url = _certificate_verify_path(token)
     assert token in url
-    assert "/api/v1/public/certificates/verify/" in url
+    assert "/verify/certificate/" in url
     assert "student" not in url.lower()
     assert "staff" not in url.lower()
 
@@ -123,7 +123,7 @@ def test_alembic_single_head_follows_0045():
     cfg = Config("alembic.ini")
     script = ScriptDirectory.from_config(cfg)
     heads = script.get_heads()
-    assert heads == ["20261217_0050"]
+    assert heads == ["20261228_0055"]
     assert script.get_revision("20261217_0050").down_revision == "20261126_0049"
     assert script.get_revision("20261126_0049").down_revision == "20261106_0048"
     assert script.get_revision("20261106_0048").down_revision == "20261106_0047"

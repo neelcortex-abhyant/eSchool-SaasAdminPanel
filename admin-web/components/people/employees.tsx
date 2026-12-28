@@ -20,6 +20,7 @@ import { newPasswordProblems } from "@/components/ui/NewPassword";
 import { PeoplePage, flashMessage, routeId } from "@/components/people/PeoplePage";
 import { Avatar, FormSection, InfoCard, ProfileHeader, ProfileSkeleton, useRecord } from "@/components/people/Profile";
 import { StatusAction } from "@/components/people/StatusAction";
+import { CustomFieldsCard, CustomFieldsDraft, saveCustomFieldValues } from "@/components/people/CustomFields";
 import { academicsService, listAll } from "@/lib/academics";
 import {
   GENDERS,
@@ -273,7 +274,7 @@ function initialValues(employee: Employee | null): FormValues {
   };
 }
 
-export type EmployeeFormResult = { input: EmployeeInput; photo: File | null; documents: PendingDocument[] };
+export type EmployeeFormResult = { input: EmployeeInput; photo: File | null; documents: PendingDocument[]; customValues: Record<number, string> };
 
 export function EmployeeForm({
   kind,
@@ -294,6 +295,7 @@ export function EmployeeForm({
   const [values, setValues] = useState<FormValues>(() => initialValues(employee));
   const [photo, setPhoto] = useState<File | null>(null);
   const [documents, setDocuments] = useState<PendingDocument[]>([]);
+  const [customValues, setCustomValues] = useState<Record<number, string>>({});
   const [saving, setSaving] = useState(false);
   const [confirmDeactivate, setConfirmDeactivate] = useState(false);
   const errors = useFormErrors();
@@ -365,7 +367,7 @@ export function EmployeeForm({
       status: values.active ? 1 : 0,
     };
     try {
-      await onSave({ input, photo, documents });
+      await onSave({ input, photo, documents, customValues });
     } catch (caught) {
       errors.fromError(caught, `Unable to save the ${copy.singular}.`);
       setSaving(false);
@@ -485,6 +487,16 @@ export function EmployeeForm({
         ) : null}
       </FormSection>
 
+      {!employee ? (
+        <CustomFieldsDraft
+          entityType="staff"
+          values={customValues}
+          onChange={setCustomValues}
+          sectionTitle="Additional details"
+          sectionDescription="Optional extra fields defined for staff."
+        />
+      ) : null}
+
       {support.files ? (
         <FormSection title="Documents" description="Files upload after the record is saved.">
           {employee ? (
@@ -542,8 +554,9 @@ function EmployeeCreate({ kind }: { kind: EmployeeKind }) {
       kind={kind}
       employee={null}
       departments={departments.options}
-      onSave={async ({ input, photo, documents }) => {
+      onSave={async ({ input, photo, documents, customValues }) => {
         const saved = await service.createEmployee(kind, input);
+        await saveCustomFieldValues("staff", saved.id, customValues).catch(() => undefined);
         const failures = await uploadFiles(service, kind, saved.id, photo, documents);
         if (failures.length) flashMessage(`${saved.name} was added (${saved.employee_code}), but some files didn't upload. ${failures.join(" ")} Upload them again from Edit.`, "error");
         else flashMessage(saved.employee_code ? `${saved.name} was added with employee ID ${saved.employee_code}.` : `${saved.name} was added.`);
@@ -686,6 +699,7 @@ function EmployeeProfile({ kind, id }: { kind: EmployeeKind; id: number }) {
           ]}
         />
       </div>
+      <CustomFieldsCard entityType="staff" entityId={employee.id} />
       {kind === "teachers" ? <TeacherAssignments teacherId={employee.id} /> : null}
       {support.files ? (
         <InfoCard title="Documents" action={<Link className="link-btn" href={`${copy.base}/${employee.id}/edit`}>Upload</Link>}>

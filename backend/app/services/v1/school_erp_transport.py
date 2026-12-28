@@ -135,6 +135,31 @@ def list_vehicle_locations(db: Session, school_id: int) -> dict:
                 "freshness": freshness,
             }
         )
+    seen = {row["vehicle_id"] for row in items}
+    for vehicle in (
+        db.query(TransportVehicle)
+        .filter(TransportVehicle.school_id == school_id, TransportVehicle.deleted_at.is_(None))
+        .all()
+    ):
+        if vehicle.id in seen:
+            continue
+        items.append(
+            {
+                "vehicle_id": vehicle.id,
+                "registration_no": vehicle.registration_no,
+                "vehicle_name": vehicle.name,
+                "route_id": None,
+                "route_name": None,
+                "driver_staff_id": None,
+                "driver_name": None,
+                "trip_id": None,
+                "trip_status": None,
+                "latitude": None,
+                "longitude": None,
+                "recorded_at": None,
+                "freshness": "offline",
+            }
+        )
     items.sort(key=lambda row: row["vehicle_id"])
     return {
         "items": items,
@@ -227,12 +252,16 @@ def assert_route_vehicle_capacity(db: Session, school_id: int, route_id: int) ->
 
 
 def _trip_dict(row: TransportTrip) -> dict:
+    scheduled = getattr(row, "scheduled_date", None)
     return {
         "id": row.id,
         "school_id": row.school_id,
         "route_id": row.route_id,
         "vehicle_id": row.vehicle_id,
         "driver_staff_id": row.driver_staff_id,
+        "helper_staff_id": getattr(row, "helper_staff_id", None),
+        "scheduled_date": scheduled.isoformat() if scheduled else None,
+        "scheduled_start": getattr(row, "scheduled_start", None),
         "status": row.status,
         "started_at": row.started_at.isoformat() if row.started_at else None,
         "ended_at": row.ended_at.isoformat() if row.ended_at else None,
@@ -280,11 +309,32 @@ def create_trip(db: Session, school_id: int, body: dict) -> dict:
         driver_staff_id = vehicle.driver_staff_id
     if driver_staff_id is not None:
         _staff_same_school(db, school_id, int(driver_staff_id))
+    helper_staff_id = body.get("helper_staff_id")
+    if helper_staff_id is None:
+        helper_staff_id = vehicle.helper_staff_id
+    if helper_staff_id is not None:
+        _staff_same_school(db, school_id, int(helper_staff_id))
+        if driver_staff_id is not None and int(helper_staff_id) == int(driver_staff_id):
+            raise AcademicError(422, "The helper must be a different person from the driver")
+    scheduled_date = body.get("scheduled_date")
+    if scheduled_date:
+        try:
+            scheduled_date = datetime.strptime(str(scheduled_date)[:10], "%Y-%m-%d").date()
+        except ValueError as exc:
+            raise AcademicError(422, "scheduled_date must be YYYY-MM-DD") from exc
+    else:
+        scheduled_date = _now().date()
+    scheduled_start = str(body.get("scheduled_start") or "").strip()[:5] or None
+    if scheduled_start and (len(scheduled_start) != 5 or scheduled_start[2] != ":"):
+        raise AcademicError(422, "scheduled_start must be HH:MM")
     row = TransportTrip(
         school_id=school_id,
         route_id=route.id,
         vehicle_id=vehicle.id,
         driver_staff_id=int(driver_staff_id) if driver_staff_id is not None else None,
+        helper_staff_id=int(helper_staff_id) if helper_staff_id is not None else None,
+        scheduled_date=scheduled_date,
+        scheduled_start=scheduled_start,
         status="scheduled",
         created_at=_now(),
         updated_at=_now(),
@@ -334,6 +384,27 @@ def soft_delete_trip(db: Session, school_id: int, trip_id: int) -> dict:
     trip.updated_at = _now()
     _commit(db)
     return {"id": trip.id, "deleted": True}
+
+
+def purge_expired_gps_points(db: Session, *, now: datetime | None = None) -> int:
+    """Delete GPS breadcrumbs whose expires_at is in the past, or older than GPS_RETENTION_DAYS."""
+    ref = now or _now()
+    days = int(getattr(get_settings(), "gps_retention_days", 90) or 90)
+    cutoff = ref - timedelta(days=max(1, days))
+    rows = (
+        db.query(TransportGpsPoint)
+        .filter(
+            (TransportGpsPoint.expires_at.isnot(None) & (TransportGpsPoint.expires_at < ref))
+            | ((TransportGpsPoint.expires_at.is_(None)) & (TransportGpsPoint.recorded_at < cutoff))
+        )
+        .all()
+    )
+    count = len(rows)
+    for row in rows:
+        db.delete(row)
+    if count:
+        _commit(db)
+    return count
 
 
 def _gps_retention_expires(now: datetime) -> datetime | None:
@@ -586,10 +657,24 @@ def post_attendance_as_staff(
     )
 
 
+def student_bus_status(db: Session, school_id: int, student_id: int) -> dict:
+    payload = _bus_status_for_student(db, school_id, student_id)
+    assigned = payload.get("assignment") is not None
+    payload["status"] = "assigned" if assigned else "unassigned"
+    payload["assignment_id"] = (payload.get("assignment") or {}).get("id")
+    payload["trip"] = payload.get("active_trip")
+    payload["gps"] = payload.get("latest_gps")
+    return payload
+
+
 def parent_child_bus_status(db: Session, school_id: int, parent: User, student_id: int) -> dict:
     children = _guardian_children(db, parent, school_id)
     if student_id not in {c.id for c in children}:
         raise AcademicError(404, "Record not found")
+    return _bus_status_for_student(db, school_id, student_id)
+
+
+def _bus_status_for_student(db: Session, school_id: int, student_id: int) -> dict:
     assignment = (
         db.query(StudentTransportAssignment)
         .filter(

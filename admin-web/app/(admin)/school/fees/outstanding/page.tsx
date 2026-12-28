@@ -13,6 +13,7 @@ import { PlacementFilters, usePlacementFilter } from "@/components/teaching/Pick
 import { feeService } from "@/lib/ops/fees";
 import { paise } from "@/lib/ops/fees-math";
 import type { StudentDues } from "@/lib/ops/types";
+import { useToast } from "@/components/ui/Toasts";
 import { IconFees } from "@/lib/icons";
 
 const PAGE_SIZE = 20;
@@ -33,6 +34,7 @@ export default function OutstandingFeesPage() {
 }
 
 function OutstandingBody() {
+  const toast = useToast();
   const [filter, setFilter] = usePlacementFilter();
   const [searchInput, setSearchInput] = useState("");
   const search = useDebounced(searchInput.trim());
@@ -106,9 +108,26 @@ function OutstandingBody() {
           emptyText={state.error ? "Outstanding fees couldn't be loaded." : onlyOverdue ? "No overdue fees for these filters." : "No fees charged for these filters."}
           actions={(row) =>
             row.balance > 0 ? (
-              <Link className="link-btn" href={`/school/fees/collect?student=${row.student_id}`}>
-                Collect
-              </Link>
+              <>
+                <Link className="link-btn" href={`/school/fees/collect?student=${row.student_id}`}>
+                  Collect
+                </Link>
+                <button
+                  type="button"
+                  className="link-btn"
+                  onClick={async () => {
+                    const { create } = await import("@/lib/extras/api");
+                    try {
+                      await create(`/fees/send-reminders?student_id=${row.student_id}`, {});
+                      toast("success", `Reminder queued for ${row.student_name}.`);
+                    } catch (caught) {
+                      toast("error", caught instanceof Error ? caught.message : "Unable to send the reminder.");
+                    }
+                  }}
+                >
+                  Remind
+                </button>
+              </>
             ) : null
           }
         />

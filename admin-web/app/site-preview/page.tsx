@@ -5,7 +5,13 @@ import { useEffect, useState } from "react";
 import { SchoolLanding } from "@/components/domains/SchoolLanding";
 import { rootDomain, schoolHost } from "@/lib/domains/core";
 import { ownSchool, siteFromSchool, slugOf } from "@/lib/domains/school";
+import { getOne, type Raw } from "@/lib/extras/api";
 import type { SchoolSite } from "@/lib/domains/types";
+
+function pageText(row: Raw | null, key: "title" | "body"): string | null {
+  const value = row && typeof row[key] === "string" ? String(row[key]).trim() : "";
+  return value || null;
+}
 
 /**
  * The signed-in school admin's own website, built from their school's real record
@@ -17,10 +23,34 @@ export default function SitePreviewPage() {
 
   useEffect(() => {
     document.title = "Website preview";
-    ownSchool()
-      .then((school) => {
+    Promise.all([
+      ownSchool(),
+      getOne("/web-content").catch(() => null),
+      getOne("/content/about_us").catch(() => null),
+      getOne("/content/contact_us").catch(() => null),
+    ])
+      .then(([school, web, about, contact]) => {
         const slug = slugOf(school);
-        setState({ site: siteFromSchool(school), host: school.domain_type === "custom" && school.domain ? school.domain : slug ? schoolHost(slug, rootDomain()) : "" });
+        const site = siteFromSchool(school);
+        const webHeading = pageText(web, "title");
+        const webText = pageText(web, "body");
+        const aboutHeading = pageText(about, "title");
+        const aboutText = pageText(about, "body");
+        const contactHeading = pageText(contact, "title");
+        const contactText = pageText(contact, "body");
+        setState({
+          site: {
+            ...site,
+            web_heading: webHeading,
+            web_text: webText,
+            about_heading: aboutHeading,
+            about_text: aboutText,
+            about: aboutText || webText || site.about,
+            contact_heading: contactHeading,
+            contact_text: contactText,
+          },
+          host: school.domain_type === "custom" && school.domain ? school.domain : slug ? schoolHost(slug, rootDomain()) : "",
+        });
       })
       .catch((error: Error & { status?: number }) => setState({ error: error.message, status: error.status }));
   }, []);

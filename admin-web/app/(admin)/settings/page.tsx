@@ -48,6 +48,7 @@ export default function SettingsPage() {
   const [dob, setDob] = useState("");
   const [currentAddress, setCurrentAddress] = useState("");
   const [permanentAddress, setPermanentAddress] = useState("");
+  const [sameAddress, setSameAddress] = useState(false);
   const [image, setImage] = useState("");
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [twoFactor, setTwoFactor] = useState(false);
@@ -77,6 +78,7 @@ export default function SettingsPage() {
       setDob((result.data.dob || "").slice(0, 10));
       setCurrentAddress(result.data.current_address || "");
       setPermanentAddress(result.data.permanent_address || "");
+      setSameAddress(Boolean(result.data.current_address) && result.data.current_address === result.data.permanent_address);
       setImage(result.data.image || "");
       setTwoFactor(result.data.two_factor_enabled === 1);
       setLoading(false);
@@ -102,7 +104,8 @@ export default function SettingsPage() {
       setError("Enter a date of birth.");
       return;
     }
-    if (!currentAddress.trim() || !permanentAddress.trim()) {
+    const permanent = sameAddress ? currentAddress.trim() : permanentAddress.trim();
+    if (!currentAddress.trim() || !permanent) {
       setError("Enter the current and permanent address.");
       return;
     }
@@ -116,7 +119,7 @@ export default function SettingsPage() {
       gender,
       dob,
       current_address: currentAddress.trim(),
-      permanent_address: permanentAddress.trim(),
+      permanent_address: permanent,
       image: image || null,
       two_factor_enabled: twoFactor ? 1 : 0,
     };
@@ -129,6 +132,8 @@ export default function SettingsPage() {
           first_name: firstName.trim(),
           last_name: lastName.trim(),
           mobile: `${dialCode} ${mobile.trim()}`.trim().slice(0, 32) || null,
+          current_address: currentAddress.trim(),
+          permanent_address: permanent,
         }),
       });
       partial = result.ok;
@@ -151,7 +156,9 @@ export default function SettingsPage() {
     setError("");
     const body = new FormData();
     body.set("file", imageFile);
-    const response = await fetch("/api/school-logos", { method: "POST", body });
+    const { getAccessToken } = await import("@/lib/api");
+    const token = getAccessToken();
+    const response = await fetch("/api/school-logos", { method: "POST", headers: token ? { Authorization: `Bearer ${token}` } : {}, body });
     const data = (await response.json().catch(() => ({}))) as { logo?: string; detail?: string };
     setUploading(false);
     if (!response.ok || !data.logo) {
@@ -220,13 +227,33 @@ export default function SettingsPage() {
             </div>
             <div className="form-field">
               <label htmlFor="profile-current">Current address *</label>
-              <textarea id="profile-current" value={currentAddress} onChange={(event) => setCurrentAddress(event.target.value)} required maxLength={512} />
+              <textarea
+                id="profile-current"
+                value={currentAddress}
+                onChange={(event) => {
+                  setCurrentAddress(event.target.value);
+                  if (sameAddress) setPermanentAddress(event.target.value);
+                }}
+                required
+                maxLength={512}
+              />
             </div>
             <div className="form-field">
               <label htmlFor="profile-permanent">Permanent address *</label>
-              <textarea id="profile-permanent" value={permanentAddress} onChange={(event) => setPermanentAddress(event.target.value)} required maxLength={512} />
+              <textarea id="profile-permanent" value={sameAddress ? currentAddress : permanentAddress} onChange={(event) => setPermanentAddress(event.target.value)} required={!sameAddress} disabled={sameAddress} maxLength={512} />
             </div>
           </div>
+          <label className="profile-check">
+            <input
+              type="checkbox"
+              checked={sameAddress}
+              onChange={(event) => {
+                setSameAddress(event.target.checked);
+                if (event.target.checked) setPermanentAddress(currentAddress);
+              }}
+            />
+            Same as current address
+          </label>
           <label className="profile-check">
             <input type="checkbox" checked={twoFactor} onChange={(event) => setTwoFactor(event.target.checked)} />
             Two factor verification
