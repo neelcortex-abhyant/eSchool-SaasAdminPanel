@@ -121,7 +121,7 @@ const LABELS: Record<string, string> = {
 async function studentsReport(filter: ReportFilter): Promise<Report> {
   const { values, warnings } = await parts({
     students: () => listAll((page) => peopleService("students").listStudents({ page, pageSize: 50, sessionYearId: filter.sessionId, classId: filter.classId, classSectionId: filter.sectionId })),
-    attendance: () => attendanceService().records({ sessionYearId: filter.sessionId, classSectionId: filter.sectionId, from: filter.from, to: filter.to }),
+    attendance: () => attendanceService().records({ sessionYearId: filter.sessionId, classId: filter.classId, classSectionId: filter.sectionId, from: filter.from, to: filter.to }),
     enrollment: () => getOne("/reports/students"),
   });
   const students = values.students ?? [];
@@ -208,12 +208,14 @@ async function academicsReport(filter: ReportFilter): Promise<Report> {
     else warnings.push(`${shown[index].name}: ${errorMessage(result.error, "results couldn't be loaded.")}`);
   });
   const all = [...results.values()].flat();
-  const passed = all.filter((row) => row.passed).length;
+  const counted = all.filter((row) => row.result_status !== "withheld");
+  const withheld = all.length - counted.length;
+  const passed = counted.filter((row) => row.passed).length;
 
   const byClass = new Map<string, number[]>();
   for (const exam of shown) {
     const key = `${exam.class_name} ${exam.section_name}`.trim();
-    byClass.set(key, [...(byClass.get(key) ?? []), ...(results.get(exam.id) ?? []).map((row) => row.percentage)]);
+    byClass.set(key, [...(byClass.get(key) ?? []), ...(results.get(exam.id) ?? []).filter((row) => row.result_status !== "withheld").map((row) => row.percentage)]);
   }
   const bySubject = new Map<string, { obtained: number[]; percent: number[]; passed: number; papers: number }>();
   for (const row of all) {
@@ -236,9 +238,10 @@ async function academicsReport(filter: ReportFilter): Promise<Report> {
       { label: "Exams", value: formatValue(exams.length, "count") },
       { label: "Results processed", value: formatValue(all.length, "count") },
       { label: "Passed", value: formatValue(passed, "count"), tone: "success" },
-      { label: "Failed", value: formatValue(all.length - passed, "count"), tone: all.length - passed ? "danger" : undefined },
-      { label: "Pass rate", value: all.length ? `${pct(passed, all.length)}%` : "—" },
-      { label: "Average score", value: all.length ? `${avg(all.map((row) => row.percentage))}%` : "—" },
+      { label: "Failed", value: formatValue(counted.length - passed, "count"), tone: counted.length - passed ? "danger" : undefined },
+      { label: "Withheld", value: formatValue(withheld, "count") },
+      { label: "Pass rate", value: counted.length ? `${pct(passed, counted.length)}%` : "—" },
+      { label: "Average score", value: counted.length ? `${avg(counted.map((row) => row.percentage))}%` : "—" },
     ],
     charts: [
       { title: "Average score by class", kind: "bar", format: "percent", points: classRows.map(([label, values]) => ({ label, value: avg(values) })) },
@@ -247,11 +250,12 @@ async function academicsReport(filter: ReportFilter): Promise<Report> {
     tables: [
       {
         title: "Exam results",
-        columns: ["Exam", "Class", "Date", "Results", "Passed", "Failed", "Pass rate", "Average"],
+        columns: ["Exam", "Class", "Date", "Results", "Passed", "Failed", "Withheld", "Pass rate", "Average"],
         rows: shown.map((exam) => {
           const rows = results.get(exam.id) ?? [];
-          const ok = rows.filter((row) => row.passed).length;
-          return [exam.name, `${exam.class_name} ${exam.section_name}`.trim(), exam.exam_date ?? "—", rows.length, ok, rows.length - ok, rows.length ? `${pct(ok, rows.length)}%` : "—", rows.length ? `${avg(rows.map((row) => row.percentage))}%` : "—"];
+          const available = rows.filter((row) => row.result_status !== "withheld");
+          const ok = available.filter((row) => row.passed).length;
+          return [exam.name, `${exam.class_name} ${exam.section_name}`.trim(), exam.exam_date ?? "—", rows.length, ok, available.length - ok, rows.length - available.length, available.length ? `${pct(ok, available.length)}%` : "—", available.length ? `${avg(available.map((row) => row.percentage))}%` : "—"];
         }),
         empty: "No exams in this period for these filters.",
       },
@@ -352,12 +356,14 @@ async function staffReport(filter: ReportFilter): Promise<Report> {
   const { values, warnings } = await parts({
     staff: () => staffDirectory(),
     employment: () => getOne("/reports/staff"),
+    teachers: () => getOne("/reports/teachers").catch(() => null),
     staffAttendance: () => getOne("/staff-attendance/reports", { from_date: filter.from, to_date: filter.to }),
     leaves: async () => loadLeaves(await loadLeaveTypes().catch(() => [])),
     payroll: () => payrollService().summary(year),
   });
   const staff = values.staff ?? [];
-  const teachers = staff.filter((person) => person.kind === "teacher").length;
+  const serverTeachers = values.teachers?.total_teachers;
+  const teachers = typeof serverTeachers === "number" ? serverTeachers : staff.filter((person) => person.kind === "teacher").length;
   const records = Array.isArray(values.staffAttendance?.items) ? (values.staffAttendance.items as Raw[]) : [];
   const statuses = countBy(records, (record) => {
     const status = str(record.status);

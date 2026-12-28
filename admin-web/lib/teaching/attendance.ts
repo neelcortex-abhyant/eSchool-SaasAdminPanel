@@ -1,7 +1,7 @@
 /**
  * Student attendance.
  * Live: /school-admin/academics/attendances list, create, and PATCH corrections.
- * Types: 1 present, 0 absent, 2 late, 3 leave. Locks use /academics/attendance-locks.
+ * Types: 1 present, 0 absent, 2 late, 3 leave. Locks use /attendance-locks.
  */
 import { listAll } from "@/lib/academics";
 import { AcademicApiError } from "@/lib/academics/errors";
@@ -17,8 +17,8 @@ export interface AttendanceService {
   records(query?: AttendanceQuery): Promise<AttendanceRecord[]>;
   mark(sessionYearId: number, classSectionId: number, date: string, marks: AttendanceMark[]): Promise<MarkResult[]>;
   correct(id: number, status: AttendanceStatus, remark: string | null): Promise<AttendanceRecord>;
-  locks(classSectionId: number): Promise<AttendanceLock[]>;
-  setLock(classSectionId: number, date: string, locked: boolean): Promise<void>;
+  locks(classSectionId: number, date?: string): Promise<AttendanceLock[]>;
+  setLock(classSectionId: number, date: string, locked: boolean, sessionYearId?: number): Promise<void>;
 }
 
 export type AttendanceSupport = { leave: boolean; correction: boolean; locks: boolean };
@@ -28,6 +28,10 @@ export function attendanceSupport(): AttendanceSupport {
 }
 
 export const STATUS_LABEL: Record<AttendanceStatus, string> = { present: "Present", absent: "Absent", late: "Late", leave: "Leave" };
+
+function missingRoute(error: unknown): boolean {
+  return error instanceof AcademicApiError && (error.status === 404 || error.status === 405 || error.status === 501);
+}
 
 const LIVE_TYPE: Record<AttendanceStatus, number> = { present: 1, absent: 0, late: 2, leave: 3 };
 
@@ -51,10 +55,11 @@ export const liveAttendance: AttendanceService = {
         "/school-admin/academics/attendances",
         {
           class_section_id: query.classSectionId || undefined,
+          class_id: query.classId || undefined,
           session_year_id: query.sessionYearId || undefined,
           student_id: query.studentId || undefined,
-          date_from: query.from || undefined,
-          date_to: query.to || undefined,
+          from_date: query.from || undefined,
+          to_date: query.to || undefined,
         },
         "Unable to load attendance.",
       ),
@@ -64,14 +69,14 @@ export const liveAttendance: AttendanceService = {
     return rows
       .map((row): AttendanceRecord | null => {
         const student = byId.get(num(row.student_id));
-        if (!student) return null;
+        if (!student && !optStr(row.student_name)) return null;
         return {
           id: num(row.id),
-          student_id: student.id,
-          student_name: student.name,
-          admission_no: student.admission_no,
-          class_section_id: student.class_section_id,
-          session_year_id: student.session_year_id,
+          student_id: num(row.student_id),
+          student_name: optStr(row.student_name) ?? student?.name ?? "",
+          admission_no: optStr(row.admission_no) ?? student?.admission_no ?? "",
+          class_section_id: num(row.class_section_id) || student?.class_section_id || 0,
+          session_year_id: num(row.session_year_id) || student?.session_year_id || 0,
           date: str(row.date).slice(0, 10),
           status: statusFromType(row.type),
           remark: optStr(row.remark),
@@ -102,7 +107,7 @@ export const liveAttendance: AttendanceService = {
     const row = await send<Record<string, unknown>>(
       "PATCH",
       `/school-admin/academics/attendances/${id}`,
-      { type: String(LIVE_TYPE[status]), remark: remark?.trim() || null },
+      { type: LIVE_TYPE[status], remark: remark?.trim() || null },
       "Unable to correct attendance.",
     );
     return {
@@ -118,30 +123,76 @@ export const liveAttendance: AttendanceService = {
       history: [],
     };
   },
-  async locks(classSectionId) {
+  async locks(classSectionId, date) {
     try {
-      const data = await get<{ items?: Record<string, unknown>[] }>(
-        "/school-admin/academics/attendance-locks",
-        { class_section_id: classSectionId },
+      const rows = await allPages(
+        "/school-admin/attendance-locks",
+        { class_section_id: classSectionId, from_date: date, to_date: date },
         "Unable to load attendance locks.",
       );
-      return (data.items ?? []).map((row) => ({
-        class_section_id: num(row.class_section_id),
-        date: str(row.date).slice(0, 10),
-        locked: row.locked !== false,
-      }));
+      return rows
+        .filter((row) => row.locked !== false)
+        .map((row) => ({
+          id: num(row.id),
+          class_section_id: num(row.class_section_id),
+          date: str(row.date).slice(0, 10),
+          locked: true,
+        }));
     } catch (error) {
-      if (error instanceof AcademicApiError && (error.status === 404 || error.status === 501)) return [];
+      if (missingRoute(error)) {
+        try {
+          const data = await get<{ items?: Record<string, unknown>[] }>(
+            "/school-admin/academics/attendance-locks",
+            { class_section_id: classSectionId },
+            "Unable to load attendance locks.",
+          );
+          return (data.items ?? [])
+            .filter((row) => row.locked !== false && (!date || str(row.date).slice(0, 10) === date))
+            .map((row) => ({
+              id: num(row.id),
+              class_section_id: num(row.class_section_id),
+              date: str(row.date).slice(0, 10),
+              locked: true,
+            }));
+        } catch (legacy) {
+          if (missingRoute(legacy)) return [];
+          throw legacy;
+        }
+      }
       throw error;
     }
   },
-  async setLock(classSectionId, date, locked) {
-    await send(
-      "POST",
-      "/school-admin/academics/attendance-locks",
-      { class_section_id: classSectionId, date, locked: locked ? 1 : 0 },
-      "Unable to change the attendance lock.",
-    );
+  async setLock(classSectionId, date, locked, sessionYearId) {
+    const failure = "Unable to change the attendance lock.";
+    try {
+      if (locked) {
+        await send(
+          "POST",
+          "/school-admin/attendance-locks",
+          { class_section_id: classSectionId, date, ...(sessionYearId ? { session_year_id: sessionYearId } : {}) },
+          failure,
+        );
+        return;
+      }
+      const rows = await allPages(
+        "/school-admin/attendance-locks",
+        { class_section_id: classSectionId, from_date: date, to_date: date },
+        failure,
+      );
+      for (const row of rows) {
+        if (row.locked !== false && num(row.class_section_id) === classSectionId && str(row.date).slice(0, 10) === date) {
+          await send("DELETE", `/school-admin/attendance-locks/${num(row.id)}`, undefined, failure);
+        }
+      }
+    } catch (error) {
+      if (!missingRoute(error)) throw error;
+      await send(
+        "POST",
+        "/school-admin/academics/attendance-locks",
+        { class_section_id: classSectionId, date, locked: locked ? 1 : 0, ...(sessionYearId ? { session_year_id: sessionYearId } : {}) },
+        failure,
+      );
+    }
   },
 };
 

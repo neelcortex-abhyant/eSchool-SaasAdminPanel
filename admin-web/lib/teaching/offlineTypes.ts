@@ -110,6 +110,7 @@ export type OfflineResult = {
   total_obtained: number;
   percentage: number;
   passed: boolean;
+  result_status?: "pass" | "fail" | "absent" | "withheld";
   processed_at: string | null;
   subjects: ResultSubject[];
 };
@@ -121,6 +122,7 @@ export type ResultSummary = {
   pending_students: number;
   passed_count: number;
   failed_count: number;
+  withheld_count?: number;
 };
 
 export type ProcessOutcome = { processed_students: number; pending_students: number; enrolled_students: number };

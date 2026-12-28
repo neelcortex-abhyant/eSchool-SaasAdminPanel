@@ -121,6 +121,9 @@ function resultOf(row: Raw): OfflineResult {
     total_obtained: num(row.total_obtained),
     percentage: num(row.percentage),
     passed: Boolean(row.passed),
+    ...(row.result_status === "pass" || row.result_status === "fail" || row.result_status === "absent" || row.result_status === "withheld"
+      ? { result_status: row.result_status }
+      : {}),
     processed_at: optStr(row.processed_at),
     subjects: Array.isArray(row.subjects) ? (row.subjects as ResultSubject[]) : [],
   };
@@ -302,6 +305,7 @@ export const liveOffline: OfflineExamService = {
       pending_students: num(data.pending_students),
       passed_count: num(data.passed_count),
       failed_count: num(data.failed_count),
+      withheld_count: num(data.withheld_count),
     };
   },
 };

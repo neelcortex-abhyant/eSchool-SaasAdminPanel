@@ -71,7 +71,7 @@ function MarkBody() {
     const [roster, records, locks] = await Promise.all([
       attendanceRoster(sessionId, sectionId),
       attendanceService().records({ sessionYearId: sessionId, classSectionId: sectionId, from: date, to: date }),
-      attendanceService().locks(sectionId),
+      attendanceService().locks(sectionId, date),
     ]);
     return [{ roster: roster.filter((student) => student.status === 1), records, locked: locks.some((lock) => lock.date === date && lock.locked) }];
   }, [sessionId, sectionId, date]);
@@ -153,7 +153,7 @@ function MarkBody() {
   async function toggleLock() {
     setLockBusy(true);
     try {
-      await attendanceService().setLock(sectionId, date, !locked);
+      await attendanceService().setLock(sectionId, date, !locked, sessionId);
       toast("success", locked ? "Attendance unlocked for changes." : "Attendance locked for this date.");
       void state.reload();
     } catch (caught) {

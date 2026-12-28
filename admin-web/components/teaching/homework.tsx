@@ -14,7 +14,7 @@ import type { AssignmentStatus, Evaluation, Homework, HomeworkInput, Submission 
 
 export const MAX_ATTACHMENTS = 10;
 
-export const HOMEWORK_LIVE_NOTE = "Connected to the school's server. Attachment names are shown, but the server doesn't offer downloads for homework files yet.";
+export const HOMEWORK_LIVE_NOTE = "Connected to the school's server. Uploaded homework and submission files can be downloaded.";
 
 export const SUBMISSION_STATUS: Record<AssignmentStatus, { label: string; tone: ChipTone }> = {
   pending: { label: "Pending", tone: "grey" },

@@ -13,7 +13,8 @@ import { isOperationsLive } from "@/lib/operations/mode";
 import type { Announcement, AnnouncementInput, Audience, DeliveryStatus, NoticeStatus, NotificationRecord } from "@/lib/operations/types";
 import { peopleService } from "@/lib/people";
 import { invalid, missing } from "@/lib/ops/store";
-import { num, optStr, send, str, type Raw } from "@/lib/teaching/client";
+import { AcademicApiError } from "@/lib/academics/errors";
+import { get, num, optStr, send, str, type Raw } from "@/lib/teaching/client";
 
 const META_KEY = "operations-notices-v1";
 
@@ -196,6 +197,7 @@ function notificationOf(row: Raw, meta: ReturnType<typeof readMeta>): Notificati
     title: str(row.title),
     body: str(row.body),
     audience: live() ? audienceOf(row.audience) : extra?.audience ?? ["all"],
+    specific_recipients: live() && Array.isArray(row.audience) && row.audience.length === 1 && row.audience[0] === "users",
     created_at: optStr(row.created_at),
     delivery: live() && DELIVERY_STATUSES.includes(str(row.delivery) as DeliveryStatus) ? (str(row.delivery) as DeliveryStatus) : extra ? deliveryOf(recipients, delivered, failed) : num(row.status) === 1 ? "sent" : "queued",
     recipients,
@@ -213,9 +215,48 @@ export function notificationProblems(input: { title: string; body: string; audie
   return errors;
 }
 
-export async function sendNotification(input: { title: string; body: string; audience: Audience[]; student_id?: number; staff_id?: number }): Promise<void> {
+export async function sendNotification(input: { title: string; body: string; audience: Audience[]; student_id?: number; staff_id?: number; class_section_ids?: number[]; user_ids?: number[] }): Promise<void> {
   const problems = notificationProblems(input);
+  if (input.class_section_ids) {
+    if (!input.class_section_ids.length) problems.class_section_ids = "Choose at least one class section.";
+    else if (input.class_section_ids.length > 100) problems.class_section_ids = "Choose up to 100 class sections.";
+    else if (input.audience.some((item) => item === "teachers" || item === "staff")) problems.audience = "Class notifications can go to students and parents.";
+  }
+  if (input.user_ids) {
+    if (!input.user_ids.length) problems.user_ids = "Choose at least one recipient.";
+    else if (input.user_ids.length > 1000) problems.user_ids = "Choose up to 1,000 recipients.";
+  }
   if (Object.keys(problems).length) invalid(problems);
+  if (input.class_section_ids || input.user_ids) {
+    // Older servers ignore unknown targeting fields, which would send to a whole audience.
+    const failure = "Unable to check whether the server supports targeted notifications.";
+    let supported = false;
+    try {
+      const summary = await get<Raw>("/school-admin/academics/summary", {}, failure);
+      const today = summary.attendance_today as Raw | undefined;
+      supported = Boolean(today && today.late !== undefined);
+    } catch (error) {
+      if (!(error instanceof AcademicApiError && error.status === 403)) throw error;
+      try {
+        await get<Raw>("/school-admin/attendance-locks", { page_size: 1 }, failure);
+        supported = true;
+      } catch (probe) {
+        if (!(probe instanceof AcademicApiError && [404, 405, 501].includes(probe.status))) throw probe;
+      }
+    }
+    if (!supported) {
+      throw new Error("The server needs to be updated before it can send notifications to selected classes or people.");
+    }
+    const targeted: Raw = { title: input.title.trim(), body: input.body.trim(), status: 1 };
+    if (input.class_section_ids) {
+      targeted.class_section_ids = input.class_section_ids;
+      targeted.audience = input.audience;
+    } else {
+      targeted.user_ids = input.user_ids;
+    }
+    await send("POST", "/school-admin/notifications", targeted, "Unable to send the notification.");
+    return;
+  }
   const body: Raw = { title: input.title.trim(), body: input.body.trim(), status: 1 };
   if (input.student_id) body.student_id = input.student_id;
   if (input.staff_id) body.staff_id = input.staff_id;

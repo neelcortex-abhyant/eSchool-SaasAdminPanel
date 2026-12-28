@@ -148,6 +148,9 @@ function ReportBody({ config }: { config: ReportConfig }) {
       {config.paths.map((item, index) => {
         const data = state.options[index] ?? {};
         const figures = Object.entries(data).filter(([key, value]) => key !== "school_id" && (typeof value !== "object" || value === null));
+        if (item.path === "/reports/teachers") {
+          figures.sort(([a], [b]) => Number(b === "total_teachers") - Number(a === "total_teachers"));
+        }
         const groups = Object.entries(data).filter(([, value]) => value && typeof value === "object" && !Array.isArray(value)) as [string, Record<string, unknown>][];
         return (
           <section key={item.path} className="resource-card" aria-label={item.title}>

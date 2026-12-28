@@ -122,6 +122,7 @@ function fileProblem(caught: unknown): string {
   if (message.includes("(401)")) return "Your session has expired. Sign in again to open this file.";
   if (message.includes("(403)")) return "You don't have permission to open this file.";
   if (message.includes("(404)")) return "This file is no longer on the server.";
+  if (caught instanceof Error && message && !message.includes("File request failed")) return message;
   return "The file couldn't be opened. Try again.";
 }
 

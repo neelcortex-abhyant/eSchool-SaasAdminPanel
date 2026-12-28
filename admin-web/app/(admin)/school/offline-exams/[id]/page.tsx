@@ -299,12 +299,17 @@ function ResultsPanel({ exam, onProcessed }: { exam: OfflineExamDetail; onProces
   const data = state.options[0] ?? null;
   // School rule (IE-026): every subject's pass mark AND the overall pass % from the grading scale.
   const minPass = overallPassPercent(data?.scale);
-  const verdictOf = (row: OfflineResult) =>
-    passVerdict({ percentage: row.percentage, total_max: row.total_max_marks, subjectsPassed: row.passed, subjects: row.subjects }, minPass.percent);
+  const verdictOf = (row: OfflineResult): ReturnType<typeof passVerdict> => {
+    const verdict = passVerdict({ percentage: row.percentage, total_max: row.total_max_marks, subjectsPassed: row.passed, subjects: row.subjects }, minPass.percent);
+    if (row.result_status === "withheld") return { passed: null, outcome: "none", reasons: ["Every subject was withheld"], absent: [] };
+    if (row.result_status === "absent") return { ...verdict, passed: false, outcome: "absent", reasons: verdict.reasons.length ? verdict.reasons : ["Absent"] };
+    return verdict;
+  };
   const verdicts = (data?.results ?? []).map(verdictOf);
   const passedCount = verdicts.filter((verdict) => verdict.passed === true).length;
   const failedCount = verdicts.filter((verdict) => verdict.outcome === "fail").length;
   const absentCount = verdicts.filter((verdict) => verdict.outcome === "absent").length;
+  const withheldCount = Math.max(data?.summary.withheld_count ?? 0, verdicts.filter((verdict) => verdict.outcome === "none").length);
 
   async function process() {
     setBusy(true);
@@ -336,10 +341,10 @@ function ResultsPanel({ exam, onProcessed }: { exam: OfflineExamDetail; onProces
           const subject = row.subjects.find((item) => item.schedule_id === paper.id);
           return subject ? (subject.status === "present" ? subject.marks_obtained ?? "" : subject.status === "absent" ? "AB (0)" : subject.status) : "";
         }),
-        row.total_obtained,
-        row.total_max_marks,
-        row.percentage,
-        gradeFor(row.percentage, data.scale)?.grade ?? "",
+        row.result_status === "withheld" ? "" : row.total_obtained,
+        row.result_status === "withheld" ? "" : row.total_max_marks,
+        row.result_status === "withheld" ? "" : row.percentage,
+        row.result_status === "withheld" ? "" : gradeFor(row.percentage, data.scale)?.grade ?? "",
         (() => {
           const verdict = verdictOf(row);
           return verdict.outcome === "none" ? "No result (all withheld)" : verdict.passed ? "Pass" : `${outcomeText(verdict.outcome)} (${verdict.reasons.join("; ")})`;
@@ -374,16 +379,16 @@ function ResultsPanel({ exam, onProcessed }: { exam: OfflineExamDetail; onProces
           "—"
         ),
     },
-    { key: "total", label: "Total", render: (row) => `${row.total_obtained} / ${row.total_max_marks}` },
-    { key: "percent", label: "%", render: (row) => `${row.percentage}%` },
-    { key: "grade", label: "Grade", render: (row) => gradeFor(row.percentage, data?.scale)?.grade ?? "—" },
+    { key: "total", label: "Total", render: (row) => row.result_status === "withheld" ? "—" : `${row.total_obtained} / ${row.total_max_marks}` },
+    { key: "percent", label: "%", render: (row) => row.result_status === "withheld" ? "—" : `${row.percentage}%` },
+    { key: "grade", label: "Grade", render: (row) => row.result_status === "withheld" ? "—" : gradeFor(row.percentage, data?.scale)?.grade ?? "—" },
     {
       key: "result",
       label: "Result",
       render: (row) =>
         (() => {
           const verdict = verdictOf(row);
-          if (verdict.passed === null) return <Chip tone="grey">No result</Chip>;
+          if (verdict.passed === null) return <Chip tone="grey">Withheld</Chip>;
           return (
             <span>
               <Chip tone={verdict.passed ? "green" : verdict.outcome === "absent" ? "amber" : "red"}>{outcomeText(verdict.outcome)}</Chip>
@@ -429,6 +434,7 @@ function ResultsPanel({ exam, onProcessed }: { exam: OfflineExamDetail; onProces
           <Stat label="Passed" value={passedCount} tone="green" />
           <Stat label="Failed" value={failedCount} tone="red" />
           <Stat label="Absent" value={absentCount} tone={absentCount ? "amber" : "grey"} />
+          <Stat label="Withheld" value={withheldCount} tone="grey" />
         </div>
       ) : null}
       <DataTable

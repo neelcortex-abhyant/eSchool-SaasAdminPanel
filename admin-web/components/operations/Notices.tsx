@@ -9,6 +9,7 @@ import { FormModal } from "@/components/ui/FormModal";
 import { useFormErrors, useOptions } from "@/components/ui/hooks";
 import { useToast } from "@/components/ui/Toasts";
 import { ExtrasPage, StudentSearch } from "@/components/extras/Frame";
+import { NotificationRecipients } from "@/components/operations/NotificationRecipients";
 import { staffDirectory, type StaffRef } from "@/lib/extras/api";
 import type { StudentRow } from "@/lib/people";
 import { Chip, Stat, type ChipTone, StatusChip } from "@/components/ui/Badge";
@@ -50,7 +51,7 @@ export function audienceLabel(audience: Audience[]): string {
   return audience.map((item) => AUDIENCES.find((row) => row.value === item)?.label ?? item).join(", ");
 }
 
-function AudiencePicker({ value, onChange, error }: { value: Audience[]; onChange: (value: Audience[]) => void; error?: string }) {
+function AudiencePicker({ value, onChange, error, classesOnly = false }: { value: Audience[]; onChange: (value: Audience[]) => void; error?: string; classesOnly?: boolean }) {
   const toggle = (item: Audience, on: boolean) => {
     if (item === "all") return onChange(on ? ["all"] : []);
     const next = value.filter((row) => row !== "all" && row !== item);
@@ -60,10 +61,10 @@ function AudiencePicker({ value, onChange, error }: { value: Audience[]; onChang
     <fieldset className="form-field field-span">
       <legend>Who it's for *</legend>
       <div className="notice-audience">
-        {AUDIENCES.map((item) => (
+        {AUDIENCES.filter((item) => !classesOnly || ["all", "students", "parents"].includes(item.value)).map((item) => (
           <label key={item.value} className="acad-check">
             <input type="checkbox" checked={value.includes(item.value)} onChange={(event) => toggle(item.value, event.target.checked)} />
-            <span>{item.label}</span>
+            <span>{classesOnly && item.value === "all" ? "Students and parents" : item.label}</span>
           </label>
         ))}
       </div>
@@ -292,7 +293,7 @@ function NotificationsBody({ composing, setComposing }: { composing: boolean; se
   };
   const columns: Column<NotificationRecord>[] = [
     { key: "title", label: "Notification", render: (row) => <div><strong>{row.title}</strong><div className="muted notice-preview">{row.body}</div></div> },
-    { key: "audience", label: "To", render: (row) => audienceLabel(row.audience) },
+    { key: "audience", label: "To", render: (row) => (row.specific_recipients ? "Specific recipients" : audienceLabel(row.audience)) },
     { key: "sent", label: "Sent", render: (row) => displayValue(row.created_at) },
     { key: "delivery", label: "Delivery", render: (row) => <div><StatusChip map={DELIVERY} value={row.delivery} />{row.recipients ? <div className="muted">{row.delivered} of {row.recipients}</div> : null}</div> },
   ];
@@ -334,7 +335,7 @@ function NotificationsBody({ composing, setComposing }: { composing: boolean; se
             <h2 id="nt-title">{open.title}</h2>
             <p style={{ whiteSpace: "pre-wrap" }}>{open.body}</p>
             <dl className="teach-facts">
-              <div><dt>To</dt><dd>{audienceLabel(open.audience)}</dd></div>
+              <div><dt>To</dt><dd>{open.specific_recipients ? "Specific recipients" : audienceLabel(open.audience)}</dd></div>
               <div><dt>Sent</dt><dd>{displayValue(open.created_at)}</dd></div>
               <div><dt>Delivery</dt><dd><StatusChip map={DELIVERY} value={open.delivery} /></dd></div>
               {open.recipients ? <div><dt>Delivered</dt><dd>{open.delivered} of {open.recipients}{open.failed ? `, ${open.failed} failed` : ""}</dd></div> : null}
@@ -366,13 +367,15 @@ function NotificationForm({ onClose, onSent }: { onClose: () => void; onSent: ()
   const [audience, setAudience] = useState<Audience[]>(["parents"]);
   const [student, setStudent] = useState<StudentRow | null>(null);
   const [staffId, setStaffId] = useState("");
+  const [target, setTarget] = useState<"audience" | "classes" | "people">("audience");
+  const [selected, setSelected] = useState<number[]>([]);
   const staff = useOptions(useCallback(() => staffDirectory(), []));
   const submit = useSubmitOnce();
   const errors = useFormErrors();
   return (
     <FormModal
       title="Send notification"
-      description="Goes to the school's apps straight away. Choose a student or staff member to notify that person only."
+      description="Goes to the school's apps straight away. Choose an audience, class sections, or specific people."
       error={errors.formError}
       saving={submit.busy}
       submitLabel="Send"
@@ -380,7 +383,13 @@ function NotificationForm({ onClose, onSent }: { onClose: () => void; onSent: ()
         void submit.run(async () => {
           errors.clear();
           try {
-            await sendNotification({ title, body, audience, student_id: student?.id, staff_id: staffId ? Number(staffId) : undefined });
+            if (target === "classes") {
+              await sendNotification({ title, body, audience, class_section_ids: selected });
+            } else if (target === "people") {
+              await sendNotification({ title, body, audience: ["all"], user_ids: selected });
+            } else {
+              await sendNotification({ title, body, audience, student_id: student?.id, staff_id: staffId ? Number(staffId) : undefined });
+            }
             onSent();
           } catch (caught) {
             errors.fromError(caught, "Unable to send the notification.");
@@ -391,15 +400,44 @@ function NotificationForm({ onClose, onSent }: { onClose: () => void; onSent: ()
     >
       <TextField id="nt-title-input" label="Title" required maxLength={255} value={title} onChange={setTitle} error={errors.fieldErrors.title} span />
       <TextAreaField id="nt-body" label="Message" required rows={4} value={body} onChange={setBody} error={errors.fieldErrors.body} span />
-      <AudiencePicker value={audience} onChange={setAudience} error={errors.fieldErrors.audience} />
-      <StudentSearch id="nt-student" label="One student and family (optional)" value={student} onChange={setStudent} />
       <SelectField
-        id="nt-staff"
-        label="One employee (optional)"
-        value={staffId}
-        onChange={setStaffId}
-        options={[{ value: "", label: "Everyone in the audience above" }, ...staff.options.map((person: StaffRef) => ({ value: String(person.staff_id), label: person.name }))]}
+        id="nt-target"
+        label="Send to"
+        value={target}
+        onChange={(value) => {
+          const next = value as "audience" | "classes" | "people";
+          setTarget(next);
+          setSelected([]);
+          errors.clear();
+          if (next === "classes") {
+            setAudience((current) => {
+              const allowed = current.filter((item) => item === "all" || item === "students" || item === "parents");
+              return allowed.length ? allowed : ["students", "parents"];
+            });
+          }
+        }}
+        options={[
+          { value: "audience", label: "Audience, one student or one employee" },
+          { value: "classes", label: "Selected class sections" },
+          { value: "people", label: "Selected parents, teachers or staff" },
+        ]}
+        span
       />
+      {target !== "people" ? <AudiencePicker value={audience} onChange={setAudience} error={errors.fieldErrors.audience} classesOnly={target === "classes"} /> : null}
+      {target !== "audience" ? (
+        <NotificationRecipients key={target} kind={target} value={selected} onChange={setSelected} error={errors.fieldErrors.class_section_ids ?? errors.fieldErrors.user_ids} />
+      ) : (
+        <>
+          <StudentSearch id="nt-student" label="One student and family (optional)" value={student} onChange={setStudent} />
+          <SelectField
+            id="nt-staff"
+            label="One employee (optional)"
+            value={staffId}
+            onChange={setStaffId}
+            options={[{ value: "", label: "Everyone in the audience above" }, ...staff.options.map((person: StaffRef) => ({ value: String(person.staff_id), label: person.name }))]}
+          />
+        </>
+      )}
     </FormModal>
   );
 }

@@ -181,7 +181,7 @@ type Summary = {
   exams?: number;
   fees?: number;
   teachers?: number;
-  attendance_today?: { present?: number; absent?: number };
+  attendance_today?: { present?: number; absent?: number; late?: number };
   announcements?: number;
   leaves_today?: { count?: number; items?: { id: number; reason: string | null; user_id?: number | null }[] };
   finance_months?: { month: string; expenses: number; fee_charges: number }[];
@@ -202,7 +202,7 @@ type ActivityItem = {
  */
 function SchoolDashboard({ schoolId, reloadKey }: { schoolId: number; reloadKey: number }) {
   const [counts, setCounts] = useState<Record<string, number> | null>(null);
-  const [attendance, setAttendance] = useState<{ present: number; absent: number } | null>(null);
+  const [attendance, setAttendance] = useState<{ present: number; absent: number; late?: number } | null>(null);
   const [leaves, setLeaves] = useState<{ count: number; items: DashboardLeave[] } | null>(null);
   const [notices, setNotices] = useState<Announcement[] | null>(null);
   const [noticeError, setNoticeError] = useState("");
@@ -243,7 +243,11 @@ function SchoolDashboard({ schoolId, reloadKey }: { schoolId: number; reloadKey:
         exams: Number(data.exams ?? 0),
         fees: Number(data.fees ?? 0),
       });
-      setAttendance({ present: Number(data.attendance_today?.present ?? 0), absent: Number(data.attendance_today?.absent ?? 0) });
+      setAttendance({
+        present: Number(data.attendance_today?.present ?? 0),
+        absent: Number(data.attendance_today?.absent ?? 0),
+        late: data.attendance_today?.late === undefined ? undefined : Number(data.attendance_today.late),
+      });
       const leaveItems = data.leaves_today?.items ?? [];
       setLeaves({
         count: Number(data.leaves_today?.count ?? 0),
@@ -336,7 +340,7 @@ function SchoolDashboard({ schoolId, reloadKey }: { schoolId: number; reloadKey:
           href="/school/attendance"
           label="Today's attendance"
           value={attendance ? (attendancePct === null ? "—" : `${attendancePct}%`) : undefined}
-          hint={attendance ? (marked === 0 ? "Not marked yet" : `${attendance.present} present, ${attendance.absent} absent`) : "Loading"}
+          hint={attendance ? (marked === 0 ? "Not marked yet" : `${attendance.present} present${attendance.late ? ` (including ${attendance.late} late)` : ""}, ${attendance.absent} absent`) : "Loading"}
           icon={<IconCalendar width={18} height={18} />}
           tone="amber"
         />

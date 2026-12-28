@@ -1,7 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { errorMessage } from "@/lib/academics";
+import { isOpsLive } from "@/lib/ops/mode";
+import { send } from "@/lib/teaching/client";
 import { DataTable, Pagination, type Column } from "@/components/ui/DataTable";
 import { ErrorAlert } from "@/components/ui/ErrorAlert";
 import { useDebounced, useOptions } from "@/components/ui/hooks";
@@ -47,6 +51,38 @@ function OutstandingBody() {
       [filter.sessionId, filter.classId, filter.sectionId, search, dueBefore, onlyOverdue],
     ),
   );
+  const [reminder, setReminder] = useState<{ studentId?: number; name?: string } | null>(null);
+  const [reminding, setReminding] = useState(false);
+  const reminderBusy = useRef(false);
+
+  async function sendReminders() {
+    if (!reminder || reminderBusy.current) return;
+    reminderBusy.current = true;
+    setReminding(true);
+    try {
+      const path = reminder.studentId
+        ? `/school-admin/fees/send-reminders?student_id=${reminder.studentId}&limit=200`
+        : "/school-admin/fees/send-reminders?limit=200";
+      const result = await send("POST", path, {}, "Unable to send the reminder.");
+      const queued = Number(result.queued ?? 0);
+      const skipped = Number(result.skipped_duplicate ?? 0);
+      const target = reminder.name ? ` for ${reminder.name}` : "";
+      if (queued > 0) {
+        toast("success", `${queued} reminder${queued === 1 ? "" : "s"} created${target}.${skipped ? ` ${skipped} already reminded.` : ""}${queued >= 200 ? " Run again to remind any remaining fees." : ""}`);
+      } else if (skipped > 0) {
+        toast("error", `No new reminders${target}. These fees were already reminded.`);
+      } else {
+        toast("error", `No outstanding fees needed a reminder${target}.`);
+      }
+    } catch (caught) {
+      toast("error", errorMessage(caught, "Unable to send the reminder."));
+    } finally {
+      reminderBusy.current = false;
+      setReminding(false);
+      setReminder(null);
+    }
+  }
+
   const rows = state.options;
   const sums = useMemo(() => {
     const sum = (pick: (row: StudentDues) => number) => paise(rows.reduce((total, row) => total + pick(row), 0));
@@ -100,6 +136,13 @@ function OutstandingBody() {
         <Stat label="Outstanding" value={rupees(sums.balance)} tone="amber" />
         <Stat label={`Overdue · ${sums.overdueCount} students`} value={rupees(sums.overdue)} tone="red" />
       </div>
+      {isOpsLive("fees") ? (
+        <div className="teach-toolbar">
+          <button type="button" className="btn-pill btn-pill-green-soft" disabled={reminding} onClick={() => setReminder({})}>
+            Send reminders for all outstanding fees
+          </button>
+        </div>
+      ) : null}
       <div className="resource-card">
         <DataTable
           columns={columns}
@@ -112,27 +155,36 @@ function OutstandingBody() {
                 <Link className="link-btn" href={`/school/fees/collect?student=${row.student_id}`}>
                   Collect
                 </Link>
-                <button
-                  type="button"
-                  className="link-btn"
-                  onClick={async () => {
-                    const { create } = await import("@/lib/extras/api");
-                    try {
-                      await create(`/fees/send-reminders?student_id=${row.student_id}`, {});
-                      toast("success", `Reminder queued for ${row.student_name}.`);
-                    } catch (caught) {
-                      toast("error", caught instanceof Error ? caught.message : "Unable to send the reminder.");
-                    }
-                  }}
-                >
-                  Remind
-                </button>
+                {isOpsLive("fees") ? (
+                  <button
+                    type="button"
+                    className="link-btn"
+                    disabled={reminding}
+                    onClick={() => setReminder({ studentId: row.student_id, name: row.student_name })}
+                  >
+                    Remind
+                  </button>
+                ) : null}
               </>
             ) : null
           }
         />
         <Pagination page={page} pageSize={PAGE_SIZE} total={rows.length} onPage={setPage} />
       </div>
+      {reminder ? (
+        <ConfirmDialog
+          title="Send fee reminders?"
+          body={
+            reminder.studentId
+              ? `${reminder.name} and their guardians will receive a reminder for each outstanding fee that hasn't been reminded before.`
+              : "Up to 200 reminders will go to students and their guardians for outstanding fees across the school. The filters on this page don't limit these reminders. Fees that were already reminded are skipped."
+          }
+          confirmLabel="Send reminders"
+          pending={reminding}
+          onConfirm={() => void sendReminders()}
+          onCancel={() => setReminder(null)}
+        />
+      ) : null}
     </>
   );
 }

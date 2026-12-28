@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { MAX_LOGO_BYTES, saveLogo } from "@/lib/schoolLogoStore";
+import { MAX_LOGO_BYTES, saveLogo, sniffImage } from "@/lib/schoolLogoStore";
 
 const WINDOW_MS = 60 * 60 * 1000;
 const MAX_UPLOADS = 20;
@@ -40,17 +40,49 @@ export async function POST(request: NextRequest) {
   }
 
   const bytes = Buffer.from(await file.arrayBuffer());
+  if (!sniffImage(bytes)) {
+    return NextResponse.json({ detail: "Logo must be a PNG, JPEG, WEBP, or GIF image." }, { status: 422 });
+  }
   const backend = (process.env.BACKEND_URL || process.env.NEXT_PUBLIC_BACKEND_URL || "").replace(/\/$/, "");
   const auth = request.headers.get("authorization");
-  if (backend && auth) {
+  if (backend) {
     try {
       const forwarded = new FormData();
       forwarded.set("file", file);
-      const upstream = await fetch(`${backend}/api/v1/school-admin/logos`, { method: "POST", headers: { Authorization: auth }, body: forwarded });
-      const data = (await upstream.json().catch(() => ({}))) as { logo?: string; detail?: string };
+      const headers = new Headers();
+      const visitor = [request.headers.get("x-forwarded-for"), request.headers.get("x-nf-client-connection-ip")].filter(Boolean).join(", ");
+      if (visitor) headers.set("x-forwarded-for", visitor);
+      const upstream = await fetch(`${backend}/api/school-logos`, {
+        method: "POST",
+        headers,
+        body: forwarded,
+        cache: "no-store",
+        signal: AbortSignal.timeout(25_000),
+      });
+      const data = (await upstream.json().catch(() => ({}))) as { logo?: string; detail?: unknown };
       if (upstream.ok && data.logo) return NextResponse.json({ logo: data.logo }, { status: 201 });
+      if (upstream.status === 429) {
+        return NextResponse.json({ detail: "Too many logo uploads. Try again later." }, { status: 429 });
+      }
+      if (upstream.status === 413 || upstream.status === 422) {
+        return NextResponse.json(
+          { detail: typeof data.detail === "string" ? data.detail : "The logo couldn't be uploaded. Choose a PNG, JPEG, WEBP, or GIF image up to 2 MB." },
+          { status: upstream.status },
+        );
+      }
     } catch {
-      // Fall back to local disk when the API host is unreachable.
+      // Use the existing storage when the new backend route is unavailable.
+    }
+    if (auth) {
+      try {
+        const forwarded = new FormData();
+        forwarded.set("file", file);
+        const upstream = await fetch(`${backend}/api/v1/school-admin/logos`, { method: "POST", headers: { Authorization: auth }, body: forwarded });
+        const data = (await upstream.json().catch(() => ({}))) as { logo?: string; detail?: string };
+        if (upstream.ok && data.logo) return NextResponse.json({ logo: data.logo }, { status: 201 });
+      } catch {
+        // Fall back to local disk when the API host is unreachable.
+      }
     }
   }
   const saved = await saveLogo(bytes);

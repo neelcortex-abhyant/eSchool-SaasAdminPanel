@@ -3,8 +3,8 @@
  * Live: /school-admin/homework (list, create, get, PATCH, DELETE), /homework/{id}/attachments
  * (file upload), /homework/{id}/submissions, /homework/{id}/summary,
  * /homework-submissions/{id} and /homework-submissions/{id}/evaluation.
- * The live backend has no download route for homework or submission files, so those show by
- * name only. Its submissions list holds students who submitted; students with no submission
+ * Stored homework and submission files download through authenticated routes.
+ * Its submissions list holds students who submitted; students with no submission
  * are listed as pending from the section's student list.
  */
 import { listAll } from "@/lib/academics";
@@ -40,8 +40,13 @@ export interface HomeworkService {
 
 const BASE = "/school-admin";
 
-function fileOf(row: Raw): FileMeta {
-  return { original_filename: str(row.original_filename, "file"), content_type: str(row.content_type), size_bytes: num(row.size_bytes), url: null };
+function fileOf(row: Raw, path: string, index: number): FileMeta {
+  return {
+    original_filename: str(row.original_filename, "file"),
+    content_type: str(row.content_type),
+    size_bytes: num(row.size_bytes),
+    url: row.stored === true ? `auth:${path}/attachments/${index}` : null,
+  };
 }
 
 function homeworkOf(row: Raw, sections: Map<number, Placement>): Homework {
@@ -63,7 +68,7 @@ function homeworkOf(row: Raw, sections: Map<number, Placement>): Homework {
     deadline_at: str(row.deadline_at),
     max_marks: optNum(row.max_marks),
     allow_late: Boolean(row.allow_late),
-    attachments: Array.isArray(row.attachments) ? (row.attachments as Raw[]).map(fileOf) : [],
+    attachments: Array.isArray(row.attachments) ? (row.attachments as Raw[]).map((file, index) => fileOf(file, `${BASE}/homework/${num(row.id)}`, index)) : [],
   };
 }
 
@@ -86,7 +91,7 @@ function submissionOf(row: Raw): Submission {
     submitted_at: optStr(row.submitted_at),
     is_late: Boolean(row.is_late),
     text_response: optStr(row.text_response),
-    attachments: Array.isArray(row.attachments) ? (row.attachments as Raw[]).map(fileOf) : [],
+    attachments: Array.isArray(row.attachments) ? (row.attachments as Raw[]).map((file, index) => fileOf(file, `${BASE}/homework-submissions/${num(row.id)}`, index)) : [],
     marks: optNum(row.marks),
     grade: optStr(row.grade),
     feedback: optStr(row.feedback),

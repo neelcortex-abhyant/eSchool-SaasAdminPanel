@@ -202,6 +202,7 @@ export type NotificationRecord = {
   title: string;
   body: string;
   audience: Audience[];
+  specific_recipients?: boolean;
   created_at: string | null;
   delivery: DeliveryStatus;
   recipients: number;

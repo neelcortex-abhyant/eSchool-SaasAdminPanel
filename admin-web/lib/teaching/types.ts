@@ -308,10 +308,11 @@ export type AttendanceMark = { student_id: number; status: AttendanceStatus; rem
 
 export type AttendanceQuery = {
   sessionYearId?: number | "";
+  classId?: number | "";
   classSectionId?: number | "";
   studentId?: number | "";
   from?: string;
   to?: string;
 };
 
-export type AttendanceLock = { class_section_id: number; date: string; locked: boolean };
+export type AttendanceLock = { id?: number; class_section_id: number; date: string; locked: boolean };
