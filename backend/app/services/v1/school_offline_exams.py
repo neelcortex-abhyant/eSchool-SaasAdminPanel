@@ -284,6 +284,20 @@ def _mark_item(db: Session, row: OfflineExamMark) -> dict:
     }
 
 
+def _result_status(row: OfflineExamResult) -> str:
+    """pass | fail, or absent / withheld when that is true of every subject."""
+    try:
+        subjects = json.loads(row.subjects_json or "[]")
+    except json.JSONDecodeError:
+        subjects = []
+    statuses = {subject.get("status") for subject in subjects}
+    if statuses == {MARK_WITHHELD}:
+        return "withheld"
+    if statuses and statuses <= {MARK_ABSENT, MARK_WITHHELD}:
+        return "absent"
+    return "pass" if row.passed else "fail"
+
+
 def _result_item(db: Session, row: OfflineExamResult, *, include_subjects: bool = True) -> dict:
     student = db.get(Student, row.student_id)
     user = db.get(User, student.user_id) if student else None
@@ -297,6 +311,7 @@ def _result_item(db: Session, row: OfflineExamResult, *, include_subjects: bool 
         "total_obtained": row.total_obtained,
         "percentage": row.percentage,
         "passed": bool(row.passed),
+        "result_status": _result_status(row),
         "processed_at": _dt(row.processed_at),
     }
     if include_subjects and row.subjects_json:
@@ -1293,6 +1308,7 @@ def class_result_summary(
     )
     by_id = {r.student_id: r for r in results}
     passed = sum(1 for r in results if r.passed)
+    withheld = sum(1 for r in results if _result_status(r) == "withheld")
     return {
         "exam_id": exam_id,
         "publish": bool(exam.publish),
@@ -1300,7 +1316,9 @@ def class_result_summary(
         "processed_students": len(results),
         "pending_students": len(enrolled) - len([s for s in enrolled if s.id in by_id]),
         "passed_count": passed,
-        "failed_count": len(results) - passed,
+        # A fully withheld result is neither a pass nor a fail.
+        "failed_count": len(results) - passed - withheld,
+        "withheld_count": withheld,
         "denominator": "enrolled admitted|active students in exam class_section + session",
     }
 

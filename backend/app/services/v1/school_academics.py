@@ -16,6 +16,7 @@ from app.models.tables import (
     Attendance,
     ClassSection,
     ClassSubject,
+    ClassTimetableEntry,
     Exam,
     Expense,
     Fee,
@@ -268,8 +269,10 @@ def summary(
         attendance = attendance.filter(Attendance.session_year_id == session_year_id)
     if branch_id is not None and hasattr(Attendance, "branch_id"):
         attendance = attendance.filter(Attendance.branch_id == branch_id)
-    present = attendance.filter(Attendance.type == 1).count()
-    absent = attendance.filter(Attendance.type != 1).count()
+    # Late (2) means the student came to school.
+    present = attendance.filter(Attendance.type.in_((1, 2))).count()
+    late = attendance.filter(Attendance.type == 2).count()
+    absent = attendance.filter(Attendance.type == 0).count()
     leaves = db.query(Leave).filter(Leave.school_id == school_id, Leave.from_date <= today, Leave.to_date >= today)
     if session_year_id:
         leaves = leaves.filter(Leave.session_year_id == session_year_id)
@@ -286,7 +289,7 @@ def summary(
         "exams": active(Exam, "session_year_id"),
         "fees": active(Fee, "session_year_id"),
         "announcements": active(Announcement, "session_year_id"),
-        "attendance_today": {"present": int(present), "absent": int(absent)},
+        "attendance_today": {"present": int(present), "absent": int(absent), "late": int(late)},
         "leaves_today": {
             "count": leaves.count(),
             "items": [
@@ -1844,6 +1847,8 @@ def set_attendance_lock(
 def create_attendance(
     db: Session, school_id: int, body: dict, *, branch_id: int | None = None
 ) -> dict:
+    from app.services.v1.school_attendance import assert_not_locked, notify_absence
+
     cs = _same_school(db, ClassSection, int(body["class_section_id"]), school_id, "Class section")
     student = _same_school(db, Student, int(body["student_id"]), school_id, "Student")
     _same_school(db, SessionYear, int(body["session_year_id"]), school_id, "Session year")
@@ -1857,8 +1862,7 @@ def create_attendance(
         db, school_id, int(resolved_branch) if resolved_branch is not None else None
     )
     kind = parse_attendance_type(body.get("type"))
-    if _attendance_locked(db, school_id, int(body["class_section_id"]), body["date"]):
-        raise AcademicError(409, "Attendance for this section and date is locked")
+    assert_not_locked(db, school_id, cs.id, body["date"])
     row = Attendance(
         class_section_id=int(body["class_section_id"]),
         student_id=int(body["student_id"]),
@@ -1875,39 +1879,7 @@ def create_attendance(
     _commit(db)
     db.refresh(row)
     if kind == 0:
-        try:
-            from app.models.tables import AttendanceEvent
-            from app.services.v1 import notification_delivery as notif
-
-            now = _now()
-            db.add(
-                AttendanceEvent(
-                    school_id=school_id,
-                    branch_id=resolved_branch
-                    if resolved_branch is not None
-                    else _resolve_class_section_branch_id(db, school_id, branch_id),
-                    attendance_id=row.id,
-                    student_id=row.student_id,
-                    session_year_id=row.session_year_id,
-                    attendance_date=row.date,
-                    event_type="absence",
-                    status_type=0,
-                    metadata_json=None,
-                    created_at=now,
-                    processed_at=None,
-                )
-            )
-            _commit(db)
-            notif.enqueue_student_absence(
-                db,
-                school_id,
-                attendance_id=row.id,
-                student_id=row.student_id,
-                attendance_date=row.date,
-            )
-        except Exception:
-            logger = __import__("logging").getLogger(__name__)
-            logger.exception("absence_notification_enqueue_failed attendance_id=%s", row.id)
+        notify_absence(db, row)
     return {"id": row.id, "student_id": row.student_id, "class_section_id": row.class_section_id, "session_year_id": row.session_year_id, "type": row.type, "date": row.date.isoformat(), "remark": row.remark, "name": row.date.isoformat()}
 
 
@@ -2681,6 +2653,49 @@ def assert_academic_delete_allowed(db: Session, school_id: int, resource: str, r
         )
         if linked:
             raise AcademicError(409, "Students are still enrolled in this session.")
+        _refuse_if_used(
+            db,
+            school_id,
+            "session",
+            (
+                (TeacherAssignment, TeacherAssignment.session_year_id == row_id, "teacher assignments"),
+                (ClassTimetableEntry, ClassTimetableEntry.session_year_id == row_id, "timetable entries"),
+                (Exam, Exam.session_year_id == row_id, "exams"),
+                (Fee, Fee.session_year_id == row_id, "fees"),
+            ),
+        )
+    elif resource == "mediums":
+        _refuse_if_used(
+            db,
+            school_id,
+            "medium",
+            (
+                (SchoolClass, SchoolClass.medium_id == row_id, "classes"),
+                (Subject, Subject.medium_id == row_id, "subjects"),
+                (ClassSection, ClassSection.medium_id == row_id, "class sections"),
+            ),
+        )
+    elif resource == "subjects":
+        _refuse_if_used(
+            db,
+            school_id,
+            "subject",
+            (
+                (ClassSubject, ClassSubject.subject_id == row_id, "classes"),
+                (TeacherAssignment, TeacherAssignment.subject_id == row_id, "teacher assignments"),
+                (ClassTimetableEntry, ClassTimetableEntry.subject_id == row_id, "timetable entries"),
+            ),
+        )
+
+
+def _refuse_if_used(db: Session, school_id: int, label: str, uses) -> None:
+    """409 naming the first kind of active record that still points at this one."""
+    for model, condition, name in uses:
+        query = db.query(model.id).filter(model.school_id == school_id, condition)
+        if hasattr(model, "deleted_at"):
+            query = query.filter(model.deleted_at.is_(None))
+        if query.first() is not None:
+            raise AcademicError(409, f"This {label} is still used by {name}. Remove those first.")
 
 
 def soft_delete(db: Session, model, school_id: int, row_id: int) -> None:

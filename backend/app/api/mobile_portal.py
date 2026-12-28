@@ -171,6 +171,7 @@ async def student_online_exam_list(
 
 
 @router.get("/student/sliders")
+@router.get("/student/web-sliders")
 async def student_sliders(
     tenant: Tuple[Session, User, School] = Depends(require_student_user),
 ):
@@ -317,6 +318,15 @@ async def parent_sliders(
 ):
     db, _user, school = tenant
     return portal.list_sliders(db, school.id)
+
+
+@router.post("/class-section/teachers")
+async def class_section_teachers(
+    tenant: Tuple[Session, User, School] = Depends(require_student_user),
+):
+    """Teachers the student website can start a chat with: those of the student's own class."""
+    db, user, school = tenant
+    return portal.list_class_teachers(db, school, tenant_student(db, user, school))
 
 
 @router.get("/teachers")
@@ -1311,3 +1321,62 @@ async def diaries_list(
         page=page or 1,
         class_section_id=class_section_id,
     )
+
+
+@router.get("/get-image")
+async def get_image(
+    user_id: Optional[int] = Query(default=None),
+    id: Optional[int] = Query(default=None),
+    type: Optional[str] = Query(default="profile"),
+    tenant: Tuple[Session, User, School] = Depends(require_tenant_user),
+):
+    """Serve a same-school user's profile image for Staff/Driver Flutter callers.
+
+    Replaces the 501 contract stub. Query shape matches legacy
+    ``?user_id=&type=profile`` (see flutter_staff_paths / trip.dart notes).
+    """
+    del type  # only profile photos are stored today
+    db, _actor, school = tenant
+    target_id = user_id or id
+    if not target_id:
+        return fail("user_id is required", code=422)
+    target = db.get(User, int(target_id))
+    if target is None or target.deleted_at is not None or target.school_id != school.id:
+        return fail("User not found", code=404)
+
+    # Prefer private PersonDocument profile_photo when document_storage is on.
+    try:
+        from app.models.tables import PersonDocument
+        from app.services.v1.document_storage import get_storage, storage_configured
+
+        if storage_configured():
+            row = db.scalar(
+                select(PersonDocument)
+                .where(
+                    PersonDocument.school_id == school.id,
+                    PersonDocument.owner_user_id == target.id,
+                    PersonDocument.category == "profile_photo",
+                    PersonDocument.deleted_at.is_(None),
+                )
+                .order_by(PersonDocument.id.desc())
+            )
+            if row is not None:
+                data = get_storage().get(row.storage_key)
+                return Response(
+                    content=data,
+                    media_type=row.content_type or "application/octet-stream",
+                    headers={"Cache-Control": "private, max-age=300"},
+                )
+    except Exception:
+        pass
+
+    image = (target.image or "").strip()
+    if image.startswith("http://") or image.startswith("https://"):
+        return Response(status_code=302, headers={"Location": image})
+    if image.startswith("/api/"):
+        # Authenticated photo path stored by school-admin people APIs — client must
+        # call that route with a token; we only confirm the user exists here.
+        return ok("Image path", {"image": image, "user_id": target.id})
+    if image:
+        return ok("Image path", {"image": image, "user_id": target.id})
+    return fail("No image available", code=404)

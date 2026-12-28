@@ -258,6 +258,77 @@ def _dump_attachments(items: list[dict], *, keep_storage_key: bool = False) -> s
     return json.dumps(out, separators=(",", ":"))
 
 
+def _replace_attachments(current_raw: str | None, new_raw: Any) -> str | None:
+    """Replace the list, keeping the uploaded file of every entry the client sends back.
+
+    Clients never see storage keys, so an entry is matched by name, type and size.
+    """
+
+    def identity(item: dict) -> tuple:
+        return (item.get("original_filename"), item.get("content_type"), item.get("size_bytes"))
+
+    stored = [item for item in _load_attachments_raw(current_raw) if item.get("storage_key")]
+    items = _validate_attachments_meta(new_raw)
+    for item in items:
+        for index, old in enumerate(stored):
+            if identity(old) == identity(item):
+                item["storage_key"] = stored.pop(index)["storage_key"]
+                break
+    return _dump_attachments(items, keep_storage_key=True)
+
+
+def _attachment_file(raw: str | None, index: int) -> tuple[bytes, str, str | None]:
+    """(bytes, content type, filename) of the entry at this position in ``attachments``."""
+    items = _load_attachments_raw(raw)
+    if index < 0 or index >= len(items) or not items[index].get("storage_key"):
+        raise AcademicError(404, "Attachment file not found")
+    require_storage()
+    item = items[index]
+    data = get_storage().get(item["storage_key"])
+    return data, item.get("content_type") or "application/octet-stream", item.get("original_filename")
+
+
+def homework_attachment(
+    db: Session, school_id: int, homework_id: int, index: int, *, branch_id: int | None = None
+) -> tuple[bytes, str, str | None]:
+    row = _active_homework(db, school_id, homework_id, branch_id=branch_id)
+    return _attachment_file(row.attachments_json, index)
+
+
+def submission_attachment(
+    db: Session, school_id: int, submission_id: int, index: int, *, branch_id: int | None = None
+) -> tuple[bytes, str, str | None]:
+    row = _owned(db, HomeworkSubmission, submission_id, school_id)
+    _active_homework(db, school_id, row.homework_id, branch_id=branch_id)
+    return _attachment_file(row.attachments_json, index)
+
+
+def student_homework_attachment(
+    db: Session, school_id: int, user: User, homework_id: int, index: int
+) -> tuple[bytes, str, str | None]:
+    get_student_homework(db, school_id, user, homework_id)  # 404 unless it is this student's
+    return homework_attachment(db, school_id, homework_id, index)
+
+
+def my_submission_attachment(
+    db: Session, school_id: int, user: User, homework_id: int, index: int
+) -> tuple[bytes, str, str | None]:
+    student = _student_for_user(db, user, school_id)
+    row = (
+        db.query(HomeworkSubmission)
+        .filter(
+            HomeworkSubmission.school_id == school_id,
+            HomeworkSubmission.homework_id == homework_id,
+            HomeworkSubmission.student_id == student.id,
+            HomeworkSubmission.deleted_at.is_(None),
+        )
+        .first()
+    )
+    if row is None:
+        raise AcademicError(404, "Record not found")
+    return _attachment_file(row.attachments_json, index)
+
+
 def _load_attachments(raw: str | None) -> list[dict]:
     if not raw:
         return []
@@ -513,7 +584,7 @@ def create_homework(
             event_type="homework_created",
             title=f"New homework: {title[:80]}",
             body=f"Homework assigned (deadline {deadline_at.isoformat()}).",
-            audience=["students", "parents"],
+            audience=notif.section_audience(db, school_id, int(class_section_id)),
             idempotency_key=f"homework_created:{school_id}:{row.id}",
         )
     except Exception:
@@ -645,7 +716,7 @@ def update_homework(
         allow_late_raw = data["allow_late"]
         row.allow_late = 1 if allow_late_raw in (True, 1, "1", "true", "True") else 0
     if "attachments" in data:
-        row.attachments_json = _dump_attachments(_validate_attachments_meta(data["attachments"]))
+        row.attachments_json = _replace_attachments(row.attachments_json, data["attachments"])
 
     row.session_year_id = session_year_id
     row.class_section_id = class_section_id
@@ -1034,8 +1105,9 @@ def submit_homework(
         if text_response is not None:
             existing.text_response = text_response
         if attachments_provided:
-            # Metadata-only replace; does not carry storage_key (use binary upload).
-            existing.attachments_json = _dump_attachments(attachments or [])
+            existing.attachments_json = _replace_attachments(
+                existing.attachments_json, data.get("attachments")
+            )
         existing.submitted_at = now
         existing.is_late = is_late
         existing.status = SUBMISSION_STATUS_SUBMITTED

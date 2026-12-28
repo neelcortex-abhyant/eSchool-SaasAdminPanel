@@ -12,16 +12,23 @@ from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy.orm import Session
 
 from app.api.deps import require_staff_user, require_teacher_user, require_tenant_user
+from app.api.downloads import download_response
 from app.core.responses import fail, ok
 from app.models.tables import School, User
 from app.services import mobile_teacher_staff_compat as compat
 from app.services.mobile_auth import validation_error
+from app.services.v1.school_academics import AcademicError
 
 router = APIRouter(tags=["teacher-staff-flutter"])
 
 
 async def _body(request: Request) -> dict[str, Any]:
-    """Parse Flutter Dio FormData / JSON into a plain dict."""
+    """Parse Flutter Dio FormData / JSON into a plain dict.
+
+    Multipart files are kept under ``_uploads`` as
+    ``{field: [{"filename", "content_type", "data"}, ...]}`` so lesson /
+    assignment / profile adapters can store them via document_storage.
+    """
     ctype = (request.headers.get("content-type") or "").lower()
     if "application/json" in ctype:
         try:
@@ -34,22 +41,42 @@ async def _body(request: Request) -> dict[str, Any]:
     except Exception:
         return {}
     out: dict[str, Any] = {}
+    uploads: dict[str, list[dict[str, Any]]] = {}
     for key in form.keys():
         values = form.getlist(key)
-        if len(values) == 1:
-            val = values[0]
-            # Skip UploadFile objects; file upload handled by ERP when needed
+        scalars: list[Any] = []
+        for val in values:
             if hasattr(val, "filename") and hasattr(val, "read"):
-                continue
-            out[key] = val
-        else:
-            cleaned = []
-            for val in values:
-                if hasattr(val, "filename") and hasattr(val, "read"):
+                try:
+                    data = await val.read()
+                except Exception:
+                    data = b""
+                if not data:
                     continue
-                cleaned.append(val)
-            out[key] = cleaned
+                uploads.setdefault(key, []).append(
+                    {
+                        "filename": getattr(val, "filename", None),
+                        "content_type": getattr(val, "content_type", None),
+                        "data": data,
+                    }
+                )
+                continue
+            scalars.append(val)
+        if len(scalars) == 1:
+            out[key] = scalars[0]
+        elif len(scalars) > 1:
+            out[key] = scalars
+    if uploads:
+        out["_uploads"] = uploads
     return out
+
+
+def _pdf(render, filename: str):
+    """The PDF, or the app's usual error envelope."""
+    try:
+        return download_response(render(), "application/pdf", filename)
+    except AcademicError as exc:
+        return fail(str(exc.detail), code=exc.status_code)
 
 
 def _page(value: Any, default: int = 1) -> int:
@@ -491,8 +518,8 @@ async def update_profile(
     request: Request,
     tenant: Tuple[Session, User, School] = Depends(require_tenant_user),
 ):
-    db, user, _school = tenant
-    return compat.update_profile(db, user, await _body(request))
+    db, user, school = tenant
+    return compat.update_profile(db, school, user, await _body(request))
 
 
 # ---------------------------------------------------------------------------
@@ -524,7 +551,9 @@ async def payroll_slip(
     tenant: Tuple[Session, User, School] = Depends(require_staff_user),
 ):
     db, user, school = tenant
-    return compat.payroll_slip(db, school, user, slip_id=slip_id or id)
+    return _pdf(
+        lambda: compat.payroll_slip_pdf(db, school, user, slip_id=slip_id or id), "payslip.pdf"
+    )
 
 
 @router.get("/staff/payroll-staff-list")
@@ -703,12 +732,8 @@ async def staff_self_attendance(
     tenant: Tuple[Session, User, School] = Depends(require_staff_user),
 ):
     """Personal staff attendance history (empty when no rows)."""
-    del month, year
     db, user, school = tenant
-    from datetime import date as Date
-
-    today = Date.today().isoformat()
-    return compat.staff_attendance_list(db, school, user, date_str=today)
+    return compat.my_staff_attendance(db, school, user, month=month, year=year)
 
 
 # --- Student leave (staff review) ---
@@ -720,8 +745,8 @@ async def staff_student_leave(
     page: Optional[int] = Query(default=1),
     tenant: Tuple[Session, User, School] = Depends(require_staff_user),
 ):
-    db, _user, school = tenant
-    return compat.staff_student_leaves(db, school, status=status, page=_page(page))
+    db, user, school = tenant
+    return compat.staff_student_leaves(db, school, user, status=status, page=_page(page))
 
 
 @router.post("/staff/student-leave/update-status")
@@ -922,10 +947,15 @@ async def staff_student_offline_exam_result(
 
 @router.get("/staff/student-fees-receipt")
 async def staff_student_fees_receipt(
+    payment_id: Optional[str] = Query(default=None),
+    id: Optional[str] = Query(default=None),
     tenant: Tuple[Session, User, School] = Depends(require_staff_user),
 ):
-    del tenant
-    return fail("Student fee receipt PDF is not available for this deployment", code=422)
+    db, user, school = tenant
+    return _pdf(
+        lambda: compat.student_fee_receipt_pdf(db, school, user, payment_id=payment_id or id),
+        "fee-receipt.pdf",
+    )
 
 
 # ---------------------------------------------------------------------------

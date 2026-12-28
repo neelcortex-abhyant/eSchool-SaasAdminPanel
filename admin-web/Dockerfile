@@ -29,6 +29,9 @@ ENV NODE_ENV=production \
     HOSTNAME=0.0.0.0 \
     PORT=3000
 
+# Only node runs here. npm brings its own packages, whose security findings would block a release.
+RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
+
 RUN useradd --create-home --uid 10001 appuser
 
 COPY --from=build --chown=appuser:appuser /src/.next/standalone ./

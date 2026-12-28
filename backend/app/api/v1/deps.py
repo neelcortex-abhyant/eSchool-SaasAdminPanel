@@ -13,6 +13,7 @@ from app.models.v1.roles import ROLE_SCHOOL_ADMIN, ROLE_SUPER_ADMIN
 from app.models.v1.session import AuthSession
 from app.models.v1.user import User
 from app.services.v1 import auth_service, rbac
+from app.services.v1.branch_scope import bind_branch_scope
 from app.services.v1.school_branches import BranchContext, BranchError, resolve_branch_context
 
 bearer_scheme = HTTPBearer(auto_error=False)
@@ -51,6 +52,7 @@ def require_super_admin(auth: Annotated[AuthContext, Depends(get_current_auth)])
 def require_school_admin(
     auth: Annotated[AuthContext, Depends(get_current_auth)],
     db: Annotated[Session, Depends(central_db)],
+    x_branch_id: Annotated[int | None, Header(alias="X-Branch-Id")] = None,
 ) -> AuthContext:
     """Allow only an active school_admin bound to an active, installed school.
 
@@ -62,6 +64,7 @@ def require_school_admin(
     error = auth_service.school_admin_access_error(db, auth.user)
     if error is not None:
         raise HTTPException(status_code=error.status_code, detail=error.detail)
+    bind_branch_scope(db, auth.user, x_branch_id)
     return auth
 
 

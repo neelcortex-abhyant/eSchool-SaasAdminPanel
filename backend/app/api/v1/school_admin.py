@@ -13,6 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.deps import central_db
+from app.api.downloads import PRIVATE_FILE_HEADERS, download_response as _download_response
 from app.api.v1.deps import AuthContext, assert_school_scope, get_branch_context, require_school_permission
 from app.services.v1.school_branches import BranchContext
 from app.core.config import get_settings
@@ -489,22 +490,10 @@ async def _read_upload(file: UploadFile, *, too_large_status: int = 422) -> tupl
     return b"".join(chunks), file.filename
 
 
-_PRIVATE_FILE_HEADERS = {"X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store"}
-
-
-def _download_response(data: bytes, content_type: str, filename: str | None) -> Response:
-    """Private attachment response. Headers are latin-1, so the plain filename is ASCII-only."""
-    safe_name = (filename or "download").replace('"', "").replace("\r", "").replace("\n", "")
-    ascii_name = safe_name.encode("ascii", "replace").decode("ascii").replace("?", "_")
-    headers = {
-        "Content-Disposition": f'attachment; filename="{ascii_name}"; filename*=UTF-8\'\'{quote(safe_name)}',
-        **_PRIVATE_FILE_HEADERS,
-    }
-    return Response(content=data, media_type=content_type, headers=headers)
 
 
 def _private_image_response(data: bytes, content_type: str) -> Response:
-    return Response(content=data, media_type=content_type, headers=dict(_PRIVATE_FILE_HEADERS))
+    return Response(content=data, media_type=content_type, headers=dict(PRIVATE_FILE_HEADERS))
 
 
 @router.get("/me")
@@ -2151,6 +2140,50 @@ async def upload_homework_attachment(
             file_bytes=data,
             claimed_filename=filename or file.filename,
             branch_id=branch.branch_id,
+        )
+    )
+
+
+@router.get(
+    "/homework/{homework_id}/attachments/{index}",
+    responses=core_out.binary_file_response(),
+    response_class=Response,
+)
+def download_homework_attachment(
+    homework_id: int,
+    index: int,
+    auth: Annotated[AuthContext, Depends(require_teachers)],
+    db: Annotated[Session, Depends(central_db)],
+    branch: Annotated[BranchContext, Depends(get_branch_context)],
+) -> Response:
+    """Uploaded file at this position (from 0) in the homework's ``attachments`` list."""
+    return _download_response(
+        *_run(
+            lambda: homework_svc.homework_attachment(
+                db, _school_id(auth), homework_id, index, branch_id=branch.branch_id
+            )
+        )
+    )
+
+
+@router.get(
+    "/homework-submissions/{submission_id}/attachments/{index}",
+    responses=core_out.binary_file_response(),
+    response_class=Response,
+)
+def download_homework_submission_attachment(
+    submission_id: int,
+    index: int,
+    auth: Annotated[AuthContext, Depends(require_teachers)],
+    db: Annotated[Session, Depends(central_db)],
+    branch: Annotated[BranchContext, Depends(get_branch_context)],
+) -> Response:
+    """Uploaded file at this position (from 0) in the submission's ``attachments`` list."""
+    return _download_response(
+        *_run(
+            lambda: homework_svc.submission_attachment(
+                db, _school_id(auth), submission_id, index, branch_id=branch.branch_id
+            )
         )
     )
 

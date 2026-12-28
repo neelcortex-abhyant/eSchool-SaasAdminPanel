@@ -10,7 +10,7 @@ from fastapi import HTTPException
 from app.api import deps
 from app.models.tables import School, User
 from app.models.v1.roles import ROLE_SCHOOL_ADMIN, ROLE_SUPER_ADMIN
-from app.services.v1 import auth_service
+from app.services.v1 import auth_service, branch_scope
 
 ACTIVE = {"status": 1, "installed": 1, "deleted_at": None}
 SUSPENDED = {"status": 0, "installed": 1, "deleted_at": None}
@@ -42,6 +42,13 @@ def _request(*, bearer: str | None = None, cookie: str | None = None):
 def _bearer_user(monkeypatch, role: str, school_id: int | None):
     user = SimpleNamespace(role=role, school_id=school_id, status=1)
     monkeypatch.setattr(auth_service, "resolve_user_from_token", lambda _db, _token: (user, object()))
+    # Branch rights need real role rows (tests/v1/test_branch_isolation.py); here only that they are bound.
+    user.branch_scope_bound = False
+
+    def bind(_db, bound_user, _header):
+        bound_user.branch_scope_bound = True
+
+    monkeypatch.setattr(branch_scope, "bind_branch_scope", bind)
     return user
 
 
@@ -49,6 +56,7 @@ def test_active_school_admin_keeps_access(monkeypatch):
     user = _bearer_user(monkeypatch, ROLE_SCHOOL_ADMIN, 7)
     db = FakeDb(ACTIVE)
     assert deps.admin_context(_request(bearer="t"), db) == (db, user, 7)
+    assert user.branch_scope_bound
 
 
 @pytest.mark.parametrize(

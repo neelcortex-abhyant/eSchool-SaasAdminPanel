@@ -58,8 +58,13 @@ def record_audit(
     entity_id: str | int | UUID | None = None,
     school_id: int | None = None,
     metadata: dict[str, Any] | None = None,
+    commit: bool = True,
 ) -> AuditLog:
-    """Persist an audit row. Caller must commit (or we commit with the surrounding txn)."""
+    """Persist an audit row, committing the surrounding transaction with it.
+
+    Pass commit=False when the caller commits, so the audit row and the change it
+    describes are saved together or not at all.
+    """
     safe = sanitize_metadata(metadata)
     row = AuditLog(
         actor_id=str(actor.id) if actor is not None else None,
@@ -72,8 +77,9 @@ def record_audit(
         created_at=_utcnow(),
     )
     db.add(row)
-    db.commit()
-    db.refresh(row)
+    if commit:
+        db.commit()
+        db.refresh(row)
     return row
 
 

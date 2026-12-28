@@ -34,6 +34,7 @@ from app.services.v1.school_academics import (
     _user_name,
     list_teacher_assignments,
 )
+from app.services.v1.branch_scope import ALL_BRANCHES
 from app.services.v1.school_people import owner_documents
 
 TEACHER_ROLE_NAME = "Teacher"
@@ -115,7 +116,11 @@ def _assert_unique_employee_id(
 ) -> None:
     if employee_id is None:
         return
-    query = db.query(Staff).filter(Staff.school_id == school_id, Staff.employee_id == employee_id)
+    query = (
+        db.query(Staff)
+        .execution_options(**ALL_BRANCHES)
+        .filter(Staff.school_id == school_id, Staff.employee_id == employee_id)
+    )
     if exclude_staff_id is not None:
         query = query.filter(Staff.id != exclude_staff_id)
     existing = query.first()
@@ -247,6 +252,7 @@ def _next_employee_code(db: Session, school_id: int, prefix: str) -> str:
     like = f"{prefix}%"
     rows = (
         db.query(Staff.employee_id)
+        .execution_options(**ALL_BRANCHES)
         .filter(
             Staff.school_id == school_id,
             Staff.employee_id.isnot(None),

@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
 from app.api.deps import require_student_user
+from app.api.downloads import download_response
 from app.core.config import get_settings
 from app.models.tables import School, User
 from app.services.v1 import school_homework as homework_svc
@@ -134,6 +135,36 @@ async def student_upload_submission_attachment(
             homework_id,
             file_bytes=data,
             claimed_filename=filename or file.filename,
+        )
+    )
+
+
+@router.get("/student/homework/{homework_id}/attachments/{index}")
+def student_download_homework_attachment(
+    homework_id: int,
+    index: int,
+    tenant: Tuple[Session, User, School] = Depends(require_student_user),
+):
+    db, user, school = tenant
+    return download_response(
+        *_run(
+            lambda: homework_svc.student_homework_attachment(
+                db, school.id, user, homework_id, index
+            )
+        )
+    )
+
+
+@router.get("/student/homework/{homework_id}/my-submission/attachments/{index}")
+def student_download_submission_attachment(
+    homework_id: int,
+    index: int,
+    tenant: Tuple[Session, User, School] = Depends(require_student_user),
+):
+    db, user, school = tenant
+    return download_response(
+        *_run(
+            lambda: homework_svc.my_submission_attachment(db, school.id, user, homework_id, index)
         )
     )
 

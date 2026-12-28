@@ -337,46 +337,10 @@ def list_gallery(db: Session, school_id: int) -> dict:
     return ok("Data Fetched Successfully", data)
 
 
-def _notification_visible_to_user(row: Notification, user_id: int) -> bool:
-    """School-wide rows stay visible. Targeted staff sends store user_ids."""
-    raw = getattr(row, "audience_json", None)
-    if not raw:
-        return True
-    try:
-        import json
-
-        data = json.loads(raw)
-    except Exception:
-        return True
-    if not isinstance(data, dict):
-        return True
-    user_ids = data.get("user_ids")
-    if not user_ids:
-        return True
-    try:
-        allowed = {int(item) for item in user_ids}
-    except (TypeError, ValueError):
-        return False
-    if int(user_id) in allowed:
-        return True
-    return str(getattr(row, "created_by", "") or "") == str(user_id)
-
-
 def list_notifications(db: Session, school_id: int, user_id: int) -> dict:
-    rows = [
-        row
-        for row in db.scalars(
-            select(Notification)
-            .where(
-                Notification.school_id == school_id,
-                Notification.deleted_at.is_(None),
-                Notification.status == 1,
-            )
-            .order_by(Notification.id.desc())
-            .limit(100)
-        )
-        if _notification_visible_to_user(row, user_id)
-    ]
+    from app.services.v1.notification_delivery import visible_notifications
+
+    rows = visible_notifications(db, school_id, user_id)
     data = [
         {
             "id": r.id,
@@ -706,6 +670,19 @@ def list_teachers_for_child(db: Session, school: School, student: Student) -> di
         )
 
     return ok("Data Fetched Successfully", data)
+
+
+def list_class_teachers(db: Session, school: School, student: Student | None) -> dict:
+    """One row per teacher of the student's class, with the subjects they teach there."""
+    if student is None:
+        return ok("Data Fetched Successfully", [])
+    teachers: dict[int, dict] = {}
+    for row in list_teachers_for_child(db, school, student)["data"]:
+        entry = teachers.setdefault(row["teacher_id"], {**row["teacher"], "subject_teachers": []})
+        entry["subject_teachers"].append({key: value for key, value in row.items() if key != "teacher"})
+    for entry in teachers.values():
+        entry["role"] = ", ".join(item["subject_with_name"] for item in entry["subject_teachers"])
+    return ok("Data Fetched Successfully", list(teachers.values()))
 
 
 def student_forgot_password(db: Session, *, school_code: str, gr_no: str, dob: str) -> dict:

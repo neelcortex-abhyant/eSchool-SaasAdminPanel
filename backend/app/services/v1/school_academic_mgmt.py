@@ -9,7 +9,7 @@ from datetime import date, datetime, time
 from decimal import Decimal
 from typing import Any, Callable
 
-from sqlalchemy import func
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -1001,6 +1001,8 @@ def bulk_import_students(
             errors.append({"row": idx, "detail": exc.detail})
     if errors:
         raise AcademicError(422, json.dumps({"errors": errors}))
+    from app.services.v1.school_people import _link_guardian_row
+
     created = 0
     items: list[dict] = []
     try:
@@ -1040,6 +1042,16 @@ def bulk_import_students(
                 db.query(Student)
                 .filter(Student.school_id == school_id, Student.user_id == user.id)
                 .one()
+            )
+            # Same link normal admission makes. Without it a parent who has another linked
+            # child never sees this one in the app.
+            _link_guardian_row(
+                db,
+                school_id,
+                student,
+                db.get(User, item["guardian_id"]),
+                "Guardian",
+                make_primary=True,
             )
             items.append(
                 {
@@ -1792,6 +1804,15 @@ def fees_outstanding(
     branch_id: int | None = None,
 ) -> dict:
     page, page_size = _page(page, page_size)
+    items, summary = _outstanding_assignments(db, school_id, branch_id)
+    slice_items = items[(page - 1) * page_size : page * page_size]
+    return {**_envelope(slice_items, len(items), page, page_size), "summary": summary}
+
+
+def _outstanding_assignments(
+    db: Session, school_id: int, branch_id: int | None
+) -> tuple[list[dict], dict]:
+    """Every fee assignment that still has a balance, newest first, and their totals."""
     aq = db.query(FeeAssignment).filter(
         FeeAssignment.school_id == school_id, FeeAssignment.deleted_at.is_(None)
     )
@@ -1824,9 +1845,7 @@ def fees_outstanding(
         "collected": float(collected_sum),
         "outstanding": float(outstanding_sum),
     }
-    total_n = len(items)
-    slice_items = items[(page - 1) * page_size : page * page_size]
-    return {**_envelope(slice_items, total_n, page, page_size), "summary": summary}
+    return items, summary
 
 
 def send_fee_reminders(
@@ -1840,21 +1859,16 @@ def send_fee_reminders(
     """Enqueue fee-reminder notifications for outstanding assignments (deduped)."""
     from app.services.v1 import notification_delivery as notif
 
-    page_size = max(1, min(limit, 200))
-    payload = fees_outstanding(db, school_id, page=1, page_size=page_size, branch_id=branch_id)
-    queued = 0
-    skipped = 0
-    items = list(payload.get("items") or [])
+    limit = max(1, min(limit, 200))
+    queued = skipped = considered = 0
+    items, _summary = _outstanding_assignments(db, school_id, branch_id)
     if student_id:
-        page = 1
-        matched = [item for item in items if int(item.get("student_id") or 0) == int(student_id)]
-        total = int(payload.get("total") or 0)
-        while not matched and page * page_size < total:
-            page += 1
-            payload = fees_outstanding(db, school_id, page=page, page_size=page_size, branch_id=branch_id)
-            matched = [item for item in (payload.get("items") or []) if int(item.get("student_id") or 0) == int(student_id)]
-        items = matched
+        items = [item for item in items if int(item.get("student_id") or 0) == int(student_id)]
     for item in items:
+        # Assignments already reminded don't use up the limit, so later ones are still reached.
+        if queued >= limit:
+            break
+        considered += 1
         result = notif.enqueue_fee_reminder(
             db,
             school_id,
@@ -1871,7 +1885,7 @@ def send_fee_reminders(
                     notif.attempt_deliver_notification(db, int(result["id"]))
                 except Exception:
                     pass
-    return {"queued": queued, "skipped_duplicate": skipped, "considered": len(items)}
+    return {"queued": queued, "skipped_duplicate": skipped, "considered": considered}
 
 
 # ---------------------------------------------------------------------------
@@ -3974,14 +3988,27 @@ def report_teachers(
     branch_id: int | None = None,
     allowed_branch_ids: list[int] | None = None,
 ) -> dict:
-    # Teachers are staff with Spatie Teacher role — approximate via Staff rows used as teachers.
     q = db.query(func.count(Staff.id)).filter(Staff.school_id == school_id)
     bids = _branch_ids_filter(branch_id, allowed_branch_ids)
     if bids is not None and hasattr(Staff, "branch_id"):
         q = q.filter(Staff.branch_id.in_(bids))
     total = q.scalar() or 0
+    from app.models.tables import USER_MODEL, ModelHasRole, Role
+
+    # total_staff counts everybody; teachers are the staff who hold the Teacher role.
+    teacher_users = (
+        select(ModelHasRole.model_id)
+        .join(Role, Role.id == ModelHasRole.role_id)
+        .where(
+            ModelHasRole.model_type == USER_MODEL,
+            Role.school_id == school_id,
+            Role.name == "Teacher",
+        )
+    )
+    teachers = q.filter(Staff.user_id.in_(teacher_users)).scalar() or 0
     return {
         "total_staff": int(total),
+        "total_teachers": int(teachers),
         "branch_id": branch_id,
         "consolidated": branch_id in (None, 0) and allowed_branch_ids is not None,
     }
@@ -4234,18 +4261,9 @@ def _target_user_ids(db: Session, school_id: int, body: dict) -> list[int] | Non
 
 
 def _parse_audience_json(raw: str | None) -> list[str]:
-    if not raw:
-        return ["all"]
-    try:
-        data = json.loads(raw)
-    except (TypeError, ValueError):
-        return ["all"]
-    if isinstance(data, list):
-        return [str(x) for x in data]
-    if isinstance(data, dict):
-        roles = data.get("roles") or data.get("audience") or ["all"]
-        return [str(x) for x in roles] if isinstance(roles, list) else ["all"]
-    return ["all"]
+    from app.services.v1.notification_delivery import audience_names
+
+    return audience_names(raw)
 
 
 def _notification_item(row: Notification) -> dict:
@@ -4282,13 +4300,44 @@ def list_notifications(
     return _envelope([_notification_item(r) for r in rows], total, page, page_size)
 
 
+def _notification_audience(db: Session, school_id: int, body: dict) -> list[str] | dict:
+    """Whole groups, or only the named users and/or the people of the named class sections."""
+    from app.services.v1 import notification_delivery as notif
+
+    user_ids = {int(uid) for uid in body.get("user_ids") or []}
+    section_ids = {int(cid) for cid in body.get("class_section_ids") or []}
+    if not user_ids and not section_ids:
+        return _normalize_audience(body.get("audience"))
+    found = {
+        int(uid)
+        for (uid,) in db.query(User.id).filter(
+            User.id.in_(user_ids), User.school_id == school_id, User.deleted_at.is_(None)
+        )
+    }
+    if found != user_ids:
+        raise AcademicError(422, "user_ids must be active users of this school")
+    names: list[str] = []
+    if section_ids:
+        names = _normalize_audience(body.get("audience") or ["students", "parents"])
+        if set(names) - {"all", "students", "parents"}:
+            raise AcademicError(422, "A class can only be sent to students, parents or all")
+        for section_id in section_ids:
+            _same_school(db, ClassSection, section_id, school_id, "Class section")
+        user_ids |= notif.class_section_user_ids(db, school_id, section_ids, names)
+    if not user_ids:
+        raise AcademicError(422, "Nobody in the chosen classes can receive this notification")
+    return notif.targeted_audience(user_ids, audience=names)
+
+
 def create_notification(db: Session, school_id: int, body: dict, *, created_by: str | None = None) -> dict:
     title = str(body.get("title") or "").strip()
     if not title:
         raise AcademicError(422, "title is required")
-    roles = _normalize_audience(body.get("audience"))
-    user_ids = _target_user_ids(db, school_id, body)
-    audience: list[str] | dict = {"roles": roles, "user_ids": user_ids} if user_ids is not None else roles
+    merged = dict(body)
+    extra_ids = _target_user_ids(db, school_id, body)
+    if extra_ids is not None:
+        merged["user_ids"] = extra_ids
+    audience = _notification_audience(db, school_id, merged)
     row = Notification(
         title=title,
         body=body.get("body"),

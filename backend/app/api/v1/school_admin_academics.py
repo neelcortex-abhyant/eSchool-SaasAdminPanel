@@ -16,7 +16,6 @@ from app.core.database import session_factory
 from app.services.v1 import notification_delivery as notif_delivery
 from app.models.tables import (
     Announcement,
-    Attendance,
     ClassSection,
     ClassSubject,
     Exam,
@@ -33,6 +32,7 @@ from app.models.tables import (
 from app.schemas.v1 import school_admin_core_responses as core_out
 from app.services.v1 import rbac
 from app.services.v1 import school_academics as academics
+from app.services.v1 import school_attendance as attendance
 
 # Mounted under school_admin.router (/school-admin) so URLs stay
 # /api/v1/school-admin/academics/... . Tag is applied by the parent include.
@@ -342,8 +342,10 @@ def index(
     section_id: int | None = Query(default=None, ge=1),
     session_id: int | None = Query(default=None, ge=1),
     student_id: int | None = Query(default=None, ge=1),
-    date_from: Date | None = Query(default=None),
-    date_to: Date | None = Query(default=None),
+    from_date: Date | None = Query(default=None, description="Attendance only"),
+    to_date: Date | None = Query(default=None, description="Attendance only"),
+    date_from: Date | None = Query(default=None, description="Alias for from_date"),
+    date_to: Date | None = Query(default=None, description="Alias for to_date"),
 ):
     _allow(auth, db, resource, write=False)
     school_id = _school_id(auth)
@@ -394,16 +396,17 @@ def index(
                 session_year_id=session_year_id,
             )
         if resource == "attendances":
-            return academics.list_attendances(
+            return attendance.list_attendances(
                 db,
                 school_id,
                 page,
                 page_size,
                 class_section_id=class_section_id,
-                session_year_id=session_year_id,
+                class_id=class_id,
+                session_year_id=session_year_id if session_year_id is not None else session_id,
                 student_id=student_id,
-                date_from=date_from,
-                date_to=date_to,
+                from_date=from_date or date_from,
+                to_date=to_date or date_to,
             )
         if resource == "exams":
             return academics.list_named(
@@ -604,7 +607,9 @@ def update(
                 db, school_id, row_id, data, attachments=decode_files(encoded_attachments)
             )
         if resource == "attendances":
-            return academics.update_attendance(db, school_id, row_id, data)
+            return attendance.correct_attendance(
+                db, school_id, row_id, body.model_dump(exclude_unset=True), actor=auth.user
+            )
         models = {
             "mediums": Medium,
             "exams": Exam,

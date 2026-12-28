@@ -28,10 +28,6 @@ async def stub_post_api_certificate_assign(request: Request):
 async def stub_post_api_certificate_generate(request: Request):
     return _stub(request)
 
-@router.post('/class-section/teachers')
-async def stub_post_api_class_section_teachers(request: Request):
-    return _stub(request)
-
 @router.post('/create-transportation-expense')
 async def stub_post_api_create_transportation_expense(request: Request):
     return _stub(request)
@@ -551,10 +547,6 @@ async def stub_post_api_student_submit_online_exam_answers(request: Request):
 
 @router.get('/student/transportation/live-tracking')
 async def stub_get_api_student_transportation_live_tracking(request: Request):
-    return _stub(request)
-
-@router.get('/student/web-sliders')
-async def stub_get_api_student_web_sliders(request: Request):
     return _stub(request)
 
 @router.post('/subscription/webhook/razorpay')

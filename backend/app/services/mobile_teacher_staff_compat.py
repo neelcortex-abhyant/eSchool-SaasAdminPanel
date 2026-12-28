@@ -80,6 +80,20 @@ def _paginate(items: list, page: int = 1, per_page: int = 15) -> dict:
     }
 
 
+def _is_school_admin(db: Session, user: User) -> bool:
+    """Fees, payroll, staff attendance and other people's tasks belong to the School Admin
+    role only (``ROLE_FEATURES`` in student_reads)."""
+    from app.services.mobile_auth import user_roles
+
+    return "School Admin" in user_roles(db, user.id)
+
+
+def _may_decide_student_leave(db: Session, user: User) -> bool:
+    from app.services.mobile_auth import user_roles
+
+    return bool(user_roles(db, user.id) & {"Teacher", "School Admin"})
+
+
 def _staff_for_user(db: Session, school_id: int, user_id: int) -> Staff | None:
     return db.scalar(
         select(Staff).where(
@@ -384,6 +398,44 @@ def _first_int(value: Any) -> int:
         return 0
 
 
+def _first_upload(body: dict) -> Optional[dict]:
+    uploads = body.get("_uploads") if isinstance(body.get("_uploads"), dict) else {}
+    for key in ("file", "files", "image", "attachment", "attachments"):
+        items = uploads.get(key) or []
+        if items:
+            return items[0]
+    # Any remaining multipart field (Flutter sometimes nests oddly).
+    for items in uploads.values():
+        if items:
+            return items[0]
+    return None
+
+
+def _all_uploads(body: dict) -> list[dict]:
+    uploads = body.get("_uploads") if isinstance(body.get("_uploads"), dict) else {}
+    out: list[dict] = []
+    for key in ("file", "files", "attachment", "attachments", "image"):
+        for item in uploads.get(key) or []:
+            if item not in out:
+                out.append(item)
+    if not out:
+        for items in uploads.values():
+            out.extend(items)
+    return out
+
+
+def _lesson_placeholder_url(school) -> str:
+    """Public https placeholder when a lesson has no file (document_reference)."""
+    domain = (getattr(school, "domain", None) or "").strip()
+    if domain.startswith("https://"):
+        return domain
+    if domain.startswith("http://"):
+        return "https://" + domain[len("http://") :]
+    if domain and "." in domain:
+        return f"https://{domain}"
+    return "https://instituteera.in/"
+
+
 def create_lesson(db: Session, school, user: User, body: dict) -> dict:
     subject_id = _resolve_subject_id(db, school.id, body.get("class_subject_id"))
     cs_id = _first_int(body.get("class_section_id"))
@@ -393,22 +445,39 @@ def create_lesson(db: Session, school, user: User, body: dict) -> dict:
     sy_id = _session_id(db, school.id)
     if sy_id is None:
         return fail("Session year not configured", code=422)
+    upload = _first_upload(body)
+    payload = {
+        "title": name,
+        "description": body.get("description") or "",
+        "session_year_id": sy_id,
+        "class_section_id": cs_id,
+        "subject_id": subject_id,
+        "chapter": name,
+        "topic": "",
+    }
+    file_bytes = None
+    claimed = None
+    if upload and upload.get("data"):
+        from app.services.v1.document_storage import storage_configured
+
+        if storage_configured():
+            payload["resource_type"] = "file"
+            file_bytes = upload["data"]
+            claimed = upload.get("filename")
+        else:
+            payload["resource_type"] = "document_reference"
+            payload["external_url"] = _lesson_placeholder_url(school)
+    else:
+        payload["resource_type"] = "document_reference"
+        payload["external_url"] = _lesson_placeholder_url(school)
     try:
         item = teacher_svc.create_material(
             db,
             school.id,
             user,
-            {
-                "title": name,
-                "description": body.get("description") or "",
-                "session_year_id": sy_id,
-                "class_section_id": cs_id,
-                "subject_id": subject_id,
-                "resource_type": "document_reference",
-                "chapter": name,
-                "topic": "",
-                "external_url": "https://eschool.local/lesson",
-            },
+            payload,
+            file_bytes=file_bytes,
+            claimed_filename=claimed,
         )
     except AcademicError as exc:
         return _ae(exc)
@@ -667,6 +736,27 @@ def create_assignment(db: Session, school, user: User, body: dict) -> dict:
         )
     except AcademicError as exc:
         return _ae(exc)
+    # Attach multipart files when document_storage is configured.
+    hw_id = item.get("id") if isinstance(item, dict) else None
+    if hw_id:
+        from app.services.v1.document_storage import storage_configured
+
+        if storage_configured():
+            for upload in _all_uploads(body):
+                data = upload.get("data")
+                if not data:
+                    continue
+                try:
+                    item = homework_svc.append_stored_attachment_to_homework(
+                        db,
+                        school.id,
+                        int(hw_id),
+                        file_bytes=data,
+                        claimed_filename=upload.get("filename"),
+                    )
+                except AcademicError:
+                    # Keep the assignment even if one attachment fails validation.
+                    break
     return ok("Data Stored Successfully", item)
 
 
@@ -834,12 +924,19 @@ def _attendance_rows_from_body(body: dict) -> list[dict]:
 
 def submit_attendance(db: Session, school, user: User, body: dict) -> dict:
     from app.services.v1.school_academics import AcademicError, parse_attendance_type
+    from app.services.v1.school_attendance import assert_not_locked, teacher_may_mark
 
     try:
         cs_id = int(body.get("class_section_id") or 0)
         day = _lenient_iso_date(body.get("date"))
     except Exception:
         return fail("class_section_id and date are required.", code=VALIDATION_ERROR)
+    if not teacher_may_mark(db, school.id, user.id, cs_id):
+        return fail("You are not assigned to this class section.", code=403)
+    try:
+        assert_not_locked(db, school.id, cs_id, day)
+    except AcademicError as exc:
+        return _ae(exc)
     if str(body.get("holiday") or "0") in ("1", "true", "True"):
         return ok("Data Stored Successfully")
     sy_id = _session_id(db, school.id)
@@ -1114,8 +1211,10 @@ _PROFILE_ALLOW = {
 }
 
 
-def update_profile(db: Session, user: User, body: dict) -> dict:
+def update_profile(db: Session, school, user: User, body: dict) -> dict:
     for key, value in body.items():
+        if key.startswith("_"):
+            continue
         if key not in _PROFILE_ALLOW:
             continue
         if key == "email" and value:
@@ -1137,14 +1236,43 @@ def update_profile(db: Session, user: User, body: dict) -> dict:
             except Exception:
                 return validation_error("Invalid dob.")
         elif key == "image":
-            # multipart filename handling left to route; ignore raw file objects here
-            if isinstance(value, str):
-                user.image = value
+            # String URL/path from clients; binary handled via _uploads below.
+            if isinstance(value, str) and value.strip():
+                user.image = value.strip()
         else:
             setattr(user, key, value)
+
+    upload = _first_upload(body)
+    if upload and upload.get("data"):
+        from app.services.v1.document_storage import storage_configured
+        from app.services.v1 import person_documents as docs_svc
+
+        if storage_configured():
+            from app.services.mobile_auth import user_roles
+
+            staff = _staff_for_user(db, school.id, user.id)
+            kind = "teacher" if "Teacher" in user_roles(db, user.id) else "staff"
+            try:
+                if staff is not None:
+                    docs_svc.upload_photo(
+                        db,
+                        school.id,
+                        kind,
+                        staff.id,
+                        data=upload["data"],
+                        filename=upload.get("filename"),
+                    )
+                user.image = f"/api/get-image?user_id={user.id}&type=profile"
+            except AcademicError as exc:
+                return _ae(exc)
+            except Exception:
+                # Fall back: keep text fields even if photo storage fails.
+                pass
+
     user.updated_at = utcnow()
     db.commit()
     db.refresh(user)
+
     return ok(
         "Data Updated Successfully",
         {
@@ -1206,10 +1334,29 @@ def payroll_years(db: Session, school, user: User) -> dict:
     return ok("Data Fetched Successfully", years)
 
 
+def payroll_slip_pdf(db: Session, school, user: User, *, slip_id) -> bytes:
+    """The signed-in staff member's own payslip. Anybody else's is reported as missing."""
+    from app.services.v1.school_erp_payroll import render_payslip_pdf
+
+    staff = _staff_for_user(db, school.id, user.id)
+    try:
+        item = db.get(PayrollItem, int(slip_id))
+    except (TypeError, ValueError):
+        raise AcademicError(422, "slip_id is required.") from None
+    if (
+        staff is None
+        or item is None
+        or item.school_id != school.id
+        or item.staff_id != staff.id
+        or item.deleted_at is not None
+    ):
+        raise AcademicError(404, "Payslip not found")
+    return render_payslip_pdf(db, school.id, item.id)
+
+
 def payroll_slip(db: Session, school, user: User, *, slip_id) -> dict:
     import base64
 
-    from app.models.tables import PayrollItem
     from app.services.v1 import school_erp_payroll as payroll
 
     staff = _staff_for_user(db, school.id, user.id)
@@ -1230,6 +1377,9 @@ def payroll_slip(db: Session, school, user: User, *, slip_id) -> dict:
 
 
 def payroll_staff_list(db: Session, school, user: User, *, month, year) -> dict:
+    # Lists everybody's salary.
+    if not _is_school_admin(db, user):
+        return fail("Unauthorized Access")
     # Administrative listing — return staff rows with empty payroll amounts (no invention).
     staff_rows = list(
         db.scalars(select(Staff).where(Staff.school_id == school.id, Staff.employment_status == "active"))
@@ -1491,35 +1641,36 @@ def qr_punches(db: Session, school, user: User, *, date_str=None) -> dict:
 
 
 def list_tasks(db: Session, school, user: User, *, page=1, type=None, status=None, user_id=None) -> dict:
-    try:
-        envelope = mgmt.list_staff_tasks(db, school.id, page=max(1, int(page or 1)), page_size=20)
-    except AcademicError as exc:
-        return _ae(exc)
-    items = envelope.get("items") or envelope.get("data") or []
-    if isinstance(items, dict):
-        items = items.get("data") or []
-    mapped = []
-    for it in items if isinstance(items, list) else []:
-        if not isinstance(it, dict):
-            continue
-        if status and str(it.get("status")) != str(status):
-            continue
-        mapped.append(
-            {
-                "id": it.get("id"),
-                "title": it.get("title"),
-                "description": it.get("description"),
-                "due_date": it.get("due_date"),
-                "status": it.get("status"),
-                "user_id": it.get("assigned_to_staff_id"),
-                "type": type or "general",
-            }
-        )
+    """Every task for a School Admin; other staff see the tasks assigned to them."""
+    query = select(StaffTask).where(StaffTask.school_id == school.id, StaffTask.deleted_at.is_(None))
+    if not _is_school_admin(db, user):
+        staff = _staff_for_user(db, school.id, user.id)
+        query = query.where(StaffTask.assigned_to_staff_id == (staff.id if staff is not None else 0))
+    if status:
+        query = query.where(StaffTask.status == str(status))
+    mapped = [
+        {
+            "id": row.id,
+            "title": row.title,
+            "description": row.description,
+            "due_date": _dt(row.due_date),
+            "status": row.status,
+            "user_id": row.assigned_to_staff_id,
+            "type": type or "general",
+        }
+        for row in db.scalars(query.order_by(StaffTask.id.desc()))
+    ]
     return ok("Data Fetched Successfully", _paginate(mapped, page=max(1, int(page or 1))))
 
 
 def create_task(db: Session, school, user: User, body: dict) -> dict:
-    staff = _staff_for_user(db, school.id, int(body.get("user_id") or user.id))
+    try:
+        assignee_id = int(body.get("user_id") or user.id)
+    except (TypeError, ValueError):
+        return validation_error("Invalid user_id.")
+    if assignee_id != user.id and not _is_school_admin(db, user):
+        return fail("Only a school admin can assign tasks to other staff", code=403)
+    staff = _staff_for_user(db, school.id, assignee_id)
     try:
         item = mgmt.create_staff_task(
             db,
@@ -1542,6 +1693,13 @@ def update_task(db: Session, school, user: User, body: dict) -> dict:
         task_id = int(body.get("task_id") or 0)
     except (TypeError, ValueError):
         return validation_error("task_id is required.")
+    if not _is_school_admin(db, user):
+        if not _is_own_task(db, school, user, task_id):
+            return fail("Task not found", code=404)
+        # The person doing the task reports progress; only an admin rewrites it.
+        body = {key: value for key, value in body.items() if key == "status"}
+        if not body:
+            return fail("Only the status can be changed", code=403)
     try:
         item = mgmt.update_staff_task(db, school.id, task_id, body)
     except AcademicError as exc:
@@ -1549,7 +1707,21 @@ def update_task(db: Session, school, user: User, body: dict) -> dict:
     return ok("Data Updated Successfully", item)
 
 
+def _is_own_task(db: Session, school, user: User, task_id: int) -> bool:
+    staff = _staff_for_user(db, school.id, user.id)
+    task = db.get(StaffTask, task_id)
+    return (
+        staff is not None
+        and task is not None
+        and task.school_id == school.id
+        and task.deleted_at is None
+        and task.assigned_to_staff_id == staff.id
+    )
+
+
 def delete_task(db: Session, school, user: User, body: dict) -> dict:
+    if not _is_school_admin(db, user):
+        return fail("Unauthorized Access")
     try:
         task_id = int(body.get("task_id") or 0)
     except (TypeError, ValueError):
@@ -1645,7 +1817,40 @@ def leave_approve(db: Session, school, user: User, body: dict) -> dict:
         return _ae(exc)
 
 
+def my_staff_attendance(db: Session, school, user: User, *, month=None, year=None) -> dict:
+    """The signed-in staff member's own attendance, optionally for one month or year."""
+    staff = _staff_for_user(db, school.id, user.id)
+    query = select(StaffAttendanceRecord).where(
+        StaffAttendanceRecord.school_id == school.id,
+        StaffAttendanceRecord.staff_id == (staff.id if staff is not None else 0),
+        StaffAttendanceRecord.deleted_at.is_(None),
+    )
+    try:
+        if year not in (None, ""):
+            query = query.where(func.extract("year", StaffAttendanceRecord.attendance_date) == int(year))
+        if month not in (None, ""):
+            query = query.where(func.extract("month", StaffAttendanceRecord.attendance_date) == int(month))
+    except (TypeError, ValueError):
+        return validation_error("Invalid month or year.")
+    rows = [
+        {
+            "id": r.id,
+            "staff_id": r.staff_id,
+            "date": _dt(r.attendance_date),
+            "type": 1 if r.status == "present" else 0,
+            "status": r.status,
+            "reason": r.remark or "",
+            "name": f"{user.first_name or ''} {user.last_name or ''}".strip(),
+        }
+        for r in db.scalars(query.order_by(StaffAttendanceRecord.attendance_date.desc()))
+    ]
+    payload = {"total": len(rows), "rows": rows}
+    return {**ok("Data Fetched Successfully", payload), **payload}
+
+
 def staff_attendance_list(db: Session, school, user: User, *, date_str, class_section_id=None, search=None) -> dict:
+    if not _is_school_admin(db, user):
+        return fail("Unauthorized Access")
     try:
         day = date.fromisoformat(str(date_str)[:10])
     except Exception:
@@ -1681,6 +1886,8 @@ def staff_attendance_list(db: Session, school, user: User, *, date_str, class_se
 
 
 def staff_attendance_store(db: Session, school, user: User, body: dict) -> dict:
+    if not _is_school_admin(db, user):
+        return fail("Unauthorized Access")
     try:
         day = date.fromisoformat(str(body.get("date") or "")[:10])
     except Exception:
@@ -2193,8 +2400,11 @@ def delete_announcement(db: Session, school, user: User, body: dict) -> dict:
 # --- Staff student leave listing / status ---
 
 
-def staff_student_leaves(db: Session, school, *, status=None, page: int = 1) -> dict:
+def staff_student_leaves(db: Session, school, user: User, *, status=None, page: int = 1) -> dict:
     from app.services.v1 import school_academics as academics
+
+    if not _may_decide_student_leave(db, user):
+        return fail("Unauthorized Access")
 
     q = select(Leave).where(Leave.school_id == school.id)
     if status is not None and str(status) != "":
@@ -2226,6 +2436,9 @@ def staff_student_leaves(db: Session, school, *, status=None, page: int = 1) -> 
 
 def staff_update_student_leave_status(db: Session, school, user: User, body: dict) -> dict:
     from app.services.v1 import school_academics as academics
+
+    if not _may_decide_student_leave(db, user):
+        return fail("Unauthorized Access")
 
     try:
         leave_id = int(body.get("leave_id") or body.get("id") or 0)
@@ -2351,9 +2564,23 @@ def staff_get_fees(db: Session, school, user: User) -> dict:
     return ok("Data Fetched Successfully", data)
 
 
+def student_fee_receipt_pdf(db: Session, school, user: User, *, payment_id) -> bytes:
+    from app.services.v1.school_erp_fees import render_fee_receipt_pdf
+
+    if not _is_school_admin(db, user):
+        raise AcademicError(403, "Unauthorized Access")
+    try:
+        number = int(payment_id)
+    except (TypeError, ValueError):
+        raise AcademicError(422, "payment_id is required.") from None
+    return render_fee_receipt_pdf(db, school.id, number)
+
+
 def staff_fees_paid_list(db: Session, school, user: User, *, fees_id=None, class_section_id=None) -> dict:
     """Paid status listing — empty when no FeePayment rows; never invents paid status."""
-    del user, fees_id
+    if not _is_school_admin(db, user):
+        return fail("Unauthorized Access")
+    del fees_id
     from app.models.tables import FeePayment
 
     q = select(FeePayment).where(FeePayment.school_id == school.id, FeePayment.deleted_at.is_(None))
@@ -2452,9 +2679,41 @@ def _staff_student_attendance_impl(
 
 
 def staff_id_card(db: Session, school, user: User) -> dict:
+    """Staff Flutter expects ``data.pdf`` as base64-encoded PDF bytes."""
+    import base64
+
+    from fpdf import FPDF
+
     staff = _staff_for_user(db, school.id, user.id)
     if staff is None:
         return fail("Staff profile not found", code=404)
+
+    full_name = f"{user.first_name or ''} {user.last_name or ''}".strip() or user.email or "Staff"
+    school_name = getattr(school, "name", None) or "School"
+    employee_id = staff.employee_id or str(staff.id)
+    designation = staff.designation or ""
+
+    pdf = FPDF(orientation="P", unit="mm", format=(86, 54))
+    pdf.set_auto_page_break(False)
+    pdf.add_page()
+    pdf.set_font("Helvetica", "B", 11)
+    pdf.cell(0, 6, str(school_name)[:40], ln=1, align="C")
+    pdf.set_font("Helvetica", "", 9)
+    pdf.cell(0, 5, "Staff ID Card", ln=1, align="C")
+    pdf.ln(2)
+    pdf.set_font("Helvetica", "B", 10)
+    pdf.cell(0, 5, full_name[:42], ln=1)
+    pdf.set_font("Helvetica", "", 8)
+    if designation:
+        pdf.cell(0, 4, f"Designation: {str(designation)[:36]}", ln=1)
+    pdf.cell(0, 4, f"Employee ID: {str(employee_id)[:28]}", ln=1)
+    pdf.cell(0, 4, f"User ID: {user.id}", ln=1)
+    raw = pdf.output()
+    if isinstance(raw, (bytes, bytearray)):
+        pdf_bytes = bytes(raw)
+    else:
+        pdf_bytes = str(raw).encode("latin-1", errors="ignore")
+
     return ok(
         "Data Fetched Successfully",
         {
@@ -2464,10 +2723,10 @@ def staff_id_card(db: Session, school, user: User) -> dict:
             "last_name": user.last_name,
             "employee_id": staff.employee_id,
             "designation": staff.designation,
-            "school_name": school.name if hasattr(school, "name") else None,
+            "school_name": school_name,
             "image": user.image or "",
-            "pdf_available": False,
-            "message": "ID card PDF generation is not configured for this deployment",
+            "pdf_available": True,
+            "pdf": base64.b64encode(pdf_bytes).decode("ascii"),
         },
     )
 

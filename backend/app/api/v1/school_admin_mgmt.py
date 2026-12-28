@@ -50,6 +50,7 @@ from app.schemas.v1.school_admin_erp_responses import (
 )
 from app.services.v1 import rbac
 from app.services.v1 import school_academic_mgmt as mgmt
+from app.services.v1 import school_attendance as student_attendance
 from app.services.v1 import school_erp_payroll as erp_payroll
 from app.services.v1.school_academics import AcademicError
 
@@ -977,6 +978,61 @@ def import_staff(
 ):
     rows = body.row_list()
     return _run(lambda: mgmt.bulk_import_staff(db, _school_id(auth), rows))
+
+
+# ---- Student attendance locks ----
+
+
+@router.get("/attendance-locks", responses=mgmt_out.json_response(mgmt_out.AttendanceLockListOut))
+def list_attendance_locks(
+    auth: Annotated[AuthContext, Depends(require_attendance)],
+    db: Annotated[Session, Depends(central_db)],
+    class_section_id: int | None = Query(None, ge=1),
+    from_date: date | None = Query(None),
+    to_date: date | None = Query(None),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(50, ge=1, le=50),
+):
+    """Class/date registers that are locked now."""
+    return _run(
+        lambda: student_attendance.list_locks(
+            db,
+            _school_id(auth),
+            page,
+            page_size,
+            class_section_id=class_section_id,
+            from_date=from_date,
+            to_date=to_date,
+        )
+    )
+
+
+@router.post(
+    "/attendance-locks",
+    status_code=status.HTTP_201_CREATED,
+    responses=mgmt_out.json_response(mgmt_out.AttendanceLockOut, status_code=201),
+)
+def lock_attendance(
+    body: mgmt_schemas.AttendanceLockBody,
+    auth: Annotated[AuthContext, Depends(require_attendance)],
+    db: Annotated[Session, Depends(central_db)],
+):
+    return _run(
+        lambda: student_attendance.lock(db, _school_id(auth), body.model_dump(), actor=auth.user)
+    )
+
+
+@router.delete(
+    "/attendance-locks/{lock_id}", responses=mgmt_out.json_response(mgmt_out.AttendanceLockOut)
+)
+def unlock_attendance(
+    lock_id: int,
+    auth: Annotated[AuthContext, Depends(require_attendance)],
+    db: Annotated[Session, Depends(central_db)],
+):
+    return _run(
+        lambda: student_attendance.unlock(db, _school_id(auth), lock_id, actor=auth.user)
+    )
 
 
 # ---- Staff attendance / QR / tasks ----
