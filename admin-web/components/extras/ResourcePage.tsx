@@ -11,7 +11,8 @@ import { FamilyMessage } from "@/components/ui/FamilyMessage";
 import { NotifyDialog, type NotifyDraft } from "@/components/ui/NotifyDialog";
 import { useToast } from "@/components/ui/Toasts";
 import { ExtrasPage, FieldInput, type Tab } from "@/components/extras/Frame";
-import { LeaveDocument } from "@/components/operations/LeaveDocument";
+import { LeaveAttachmentInput, LeaveDocument } from "@/components/operations/LeaveDocument";
+import { encodeLeaveAttachments } from "@/lib/operations/leave";
 import { errorMessage } from "@/lib/academics";
 import { create, displayValue, listRows, remove, update, type Raw } from "@/lib/extras/api";
 import { initialValues, problems, toBody, type Values } from "@/lib/extras/form";
@@ -139,7 +140,7 @@ function ResourceBody({
     label: column.label,
     render: (row) =>
       column.key === "document_title" && typeof row.document_url === "string" && row.document_url ? (
-        <LeaveDocument url={row.document_url} title={typeof row.document_title === "string" ? row.document_title : null} />
+        <LeaveDocument url={row.document_url} title={typeof row.document_title === "string" ? row.document_title : null} documents={row.documents} />
       ) : (
         cell(row, column.key, column.ref, column.format)
       ),
@@ -267,7 +268,7 @@ function ResourceBody({
                   <div><dt>Leave type</dt><dd>{cell(acting.row, "leave_type")}</dd></div>
                   <div><dt>Dates</dt><dd>{cell(acting.row, "from_date")} to {cell(acting.row, "to_date")} ({cell(acting.row, "days")} day{String(acting.row.days) === "1" ? "" : "s"})</dd></div>
                   <div><dt>Reason</dt><dd>{cell(acting.row, "reason")}</dd></div>
-                  <div><dt>Document</dt><dd>{typeof acting.row.document_url === "string" && acting.row.document_url ? <LeaveDocument url={acting.row.document_url} title={typeof acting.row.document_title === "string" ? acting.row.document_title : null} /> : "None attached"}</dd></div>
+                  <div><dt>Document</dt><dd>{typeof acting.row.document_url === "string" && acting.row.document_url ? <LeaveDocument url={acting.row.document_url} title={typeof acting.row.document_title === "string" ? acting.row.document_title : null} documents={acting.row.documents} /> : "None attached"}</dd></div>
                   <div><dt>Status</dt><dd>{cell(acting.row, "status", undefined, config.columns.find((column) => column.key === "status")?.format)}</dd></div>
                 </dl>
                 <p>The server records who made the change.</p>
@@ -335,8 +336,10 @@ export function RecordForm({ config, row, onClose, onSaved }: { config: Resource
   const [values, setValues] = useState<Values>(() => initialValues(config.fields, row));
   const [students, setStudents] = useState<Record<string, StudentRow | null>>({});
   const [saving, setSaving] = useState(false);
+  const [files, setFiles] = useState<File[]>([]);
   const errors = useFormErrors();
   const editing = Boolean(row);
+  const supportsAttachments = config.path === "/academics/leaves";
 
   async function submit() {
     const invalid = problems(config.fields, values, editing);
@@ -352,6 +355,7 @@ export function RecordForm({ config, row, onClose, onSaved }: { config: Resource
     setSaving(true);
     try {
       const body = toBody(config.fields, values, editing);
+      if (supportsAttachments && files.length) body.leave_attachments = await encodeLeaveAttachments(files);
       if (row) await update(`${config.path}/${row.id}`, body);
       else await create(config.path, body);
       onSaved(!row);
@@ -375,6 +379,17 @@ export function RecordForm({ config, row, onClose, onSaved }: { config: Resource
           onStudent={(student) => setStudents((current) => ({ ...current, [field.key]: student }))}
         />
       ))}
+      {supportsAttachments ? (
+        <>
+          {row && typeof row.document_url === "string" && row.document_url ? (
+            <div className="form-field">
+              <span className="field-label">Current documents</span>
+              <LeaveDocument url={row.document_url} title={typeof row.document_title === "string" ? row.document_title : null} documents={row.documents} />
+            </div>
+          ) : null}
+          <LeaveAttachmentInput files={files} onChange={setFiles} editing={editing} />
+        </>
+      ) : null}
     </FormModal>
   );
 }

@@ -2,7 +2,8 @@ import { fillTemplate } from "@/components/extras/Tools";
 import { ownSchool } from "@/lib/domains/school";
 import { getOne, listRows, staffDirectory, type Raw } from "@/lib/extras/api";
 import { certificateVerifyHref } from "@/lib/certificateVerify";
-import { simplePdf } from "@/lib/simplePdf";
+import { loadPdfSignature, simplePdf } from "@/lib/simplePdf";
+import { parseCertificateSignature } from "@/lib/extras/idCards";
 import { get, optNum, optStr, str } from "@/lib/teaching/client";
 
 function extraValues(raw: unknown): Record<string, string> {
@@ -107,8 +108,10 @@ export async function certificatePdfFallback(path: string): Promise<string | nul
   if (body) lines.push("", ...body.split(/\n/));
   const verify = certificateVerifyHref(optStr(row.verify_url) || optStr(row.qr_verify_url) || optStr(row.verification_token));
   if (verify) lines.push("", `Verify: ${verify}`);
-  lines.push("", "Authorised signature", "Principal");
-  const bytes = simplePdf(lines);
+  const settings = await getOne("/id-card-settings").catch(() => null);
+  const signature = settings ? await loadPdfSignature(parseCertificateSignature(settings)) : null;
+  if (!signature) lines.push("", "Authorised signature", "Principal");
+  const bytes = simplePdf(lines, signature);
   const copy = new Uint8Array(bytes.byteLength);
   copy.set(bytes);
   return URL.createObjectURL(new Blob([copy], { type: "application/pdf" }));

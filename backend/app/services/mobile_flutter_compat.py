@@ -163,7 +163,7 @@ def leave_settings_flutter(db: Session, school_id: int) -> dict:
     )
 
 
-def _leave_item(row: Leave, *, child_id: int | None = None) -> dict:
+def _leave_item(row: Leave, *, child_id: int | None = None, files: list | None = None) -> dict:
     days = 0.0
     if row.from_date and row.to_date:
         days = float((row.to_date - row.from_date).days + 1)
@@ -181,7 +181,7 @@ def _leave_item(row: Leave, *, child_id: int | None = None) -> dict:
         "total_days": days,
         "days": days,
         "leave_detail": [],
-        "file": [],
+        "file": files or [],
         "note": None,
     }
 
@@ -198,11 +198,22 @@ def list_student_leaves(db: Session, school: School, child: Student) -> dict:
             .order_by(Leave.id.desc())
         )
     )
-    return ok("Data Fetched Successfully", [_leave_item(r, child_id=child.id) for r in rows])
+    from app.services.v1.leave_attachments import mobile_files
+
+    return ok(
+        "Data Fetched Successfully",
+        [_leave_item(r, child_id=child.id, files=mobile_files(db, r)) for r in rows],
+    )
 
 
 def apply_student_leave(
-    db: Session, school: School, guardian: User, child: Student, body: dict
+    db: Session,
+    school: School,
+    guardian: User,
+    child: Student,
+    body: dict,
+    *,
+    attachments: list | None = None,
 ) -> dict:
     from_raw = str(body.get("from_date") or "").strip()
     to_raw = str(body.get("to_date") or "").strip()
@@ -232,9 +243,23 @@ def apply_student_leave(
     max_id = db.scalar(select(Leave.id).order_by(Leave.id.desc()).limit(1)) or 0
     row.id = int(max_id) + 1
     db.add(row)
+    if attachments:
+        from app.services.v1.leave_attachments import add_files
+
+        try:
+            db.flush()
+            add_files(db, row, attachments)
+        except Exception:
+            db.rollback()
+            raise
     db.commit()
     db.refresh(row)
-    return ok("Leave submitted successfully", _leave_item(row, child_id=child.id))
+    from app.services.v1.leave_attachments import mobile_files
+
+    return ok(
+        "Leave submitted successfully",
+        _leave_item(row, child_id=child.id, files=mobile_files(db, row)),
+    )
 
 
 def cancel_student_leave(db: Session, school: School, guardian: User, leave_id: int) -> dict:

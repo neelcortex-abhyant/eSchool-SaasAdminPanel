@@ -1611,7 +1611,12 @@ def leave_requests(db: Session, school, user: User) -> dict:
             ).order_by(Leave.id.desc())
         )
     )
-    data = [academics._leave_dict(db, school.id, r) for r in rows]
+    from app.services.v1.leave_attachments import mobile_files
+
+    data = [
+        {**academics._leave_dict(db, school.id, r), "file": mobile_files(db, r)}
+        for r in rows
+    ]
     return ok("Leave requests fetched successfully", data)
 
 
@@ -2210,8 +2215,11 @@ def staff_student_leaves(db: Session, school, *, status=None, page: int = 1) -> 
         )
         if student is None:
             continue
+        from app.services.v1.leave_attachments import mobile_files
+
         item = academics._leave_dict(db, school.id, r)
         item["student_id"] = student.id
+        item["file"] = mobile_files(db, r)
         items.append(item)
     return ok("Data Fetched Successfully", _paginate(items, page=max(1, int(page or 1))))
 

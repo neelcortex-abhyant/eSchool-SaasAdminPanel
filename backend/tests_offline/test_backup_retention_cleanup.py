@@ -21,7 +21,11 @@ pytestmark = pytest.mark.skipif(BASH is None, reason="bash not available")
 
 def _make(path: Path, days_old: int) -> None:
     path.write_text("x", encoding="utf-8")
-    subprocess.run([BASH, "-c", f'touch -d "{days_old} days ago" "$1"', "_", str(path)], check=True)
+    import os
+    import time
+
+    timestamp = time.time() - days_old * 86400
+    os.utime(path, (timestamp, timestamp))
 
 
 def _prune(tmp_path: Path, target: Path, pattern: str, days: int = 14) -> str:

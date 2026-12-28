@@ -183,6 +183,12 @@ def _user_brief(user: User | None) -> dict | None:
     }
 
 
+def _leave_files(db: Session, row: Leave) -> list:
+    from app.services.v1.leave_attachments import mobile_files
+
+    return mobile_files(db, row)
+
+
 def _leave_item(db: Session, row: Leave) -> dict:
     user = db.get(User, row.user_id)
     if user is not None and user.school_id != row.school_id:
@@ -205,7 +211,7 @@ def _leave_item(db: Session, row: Leave) -> dict:
         "half_leave": 0,
         "total": days,
         "leave_detail": [],
-        "file": [],
+        "file": _leave_files(db, row),
         "user": _user_brief(user),
     }
 

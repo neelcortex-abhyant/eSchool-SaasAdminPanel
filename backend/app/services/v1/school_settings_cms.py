@@ -1424,8 +1424,11 @@ def put_form_values(db: Session, school_id: int, entity_type: str, entity_id: in
         if field.required and not text:
             raise AcademicError(422, f"{field.label} is required")
         if field.field_type == "number" and text:
+            import math
+
             try:
-                float(text)
+                if not math.isfinite(float(text)):
+                    raise ValueError
             except ValueError:
                 raise AcademicError(422, f"{field.label} must be a number") from None
         if field.field_type == "date" and text:
@@ -1524,12 +1527,34 @@ def resolve_email_recipients(db: Session, school_id: int, body: dict) -> list[di
             },
         )
     elif audience in {"class", "class_parents"}:
+        from app.models.tables import ClassSection, SchoolClass
+
         class_section_id = int(body.get("class_section_id") or 0)
+        class_id = int(body.get("class_id") or 0)
+        if class_section_id:
+            section = _owned(db, ClassSection, class_section_id, school_id)
+            if class_id and int(section.class_id) != class_id:
+                raise AcademicError(422, "The selected section does not belong to this class.")
+            section_ids = [class_section_id]
+        elif class_id:
+            _owned(db, SchoolClass, class_id, school_id)
+            section_ids = [
+                row.id
+                for row in db.query(ClassSection)
+                .filter(
+                    ClassSection.school_id == school_id,
+                    ClassSection.class_id == class_id,
+                    ClassSection.deleted_at.is_(None),
+                )
+                .all()
+            ]
+        else:
+            raise AcademicError(422, "Choose a class.")
         students = (
             db.query(Student)
             .filter(
                 Student.school_id == school_id,
-                Student.class_section_id == class_section_id,
+                Student.class_section_id.in_(section_ids),
                 Student.deleted_at.is_(None),
             )
             .all()
@@ -1558,7 +1583,12 @@ def resolve_email_recipients(db: Session, school_id: int, body: dict) -> list[di
         email, name = _email_person(user)
         add(email, name, {"staff_name": name, "school_name": school_name, "employee_id": staff.employee_id or ""})
     elif audience == "all_staff":
-        rows = db.query(Staff).filter(Staff.school_id == school_id, Staff.deleted_at.is_(None)).all()
+        rows = (
+            db.query(Staff)
+            .join(User, User.id == Staff.user_id)
+            .filter(Staff.school_id == school_id, User.deleted_at.is_(None))
+            .all()
+        )
         for staff in rows:
             user = db.get(User, staff.user_id)
             email, name = _email_person(user)
@@ -1605,16 +1635,27 @@ def send_school_email(db: Session, school_id: int, body: dict) -> dict:
         html = html if html is not None else template.body_html
     if not subject:
         raise AcademicError(422, "subject is required")
+    if "\r" in subject or "\n" in subject:
+        raise AcademicError(422, "Subject must be a single line.")
+    if str(body.get("audience") or "").strip().lower() == "custom":
+        address = str(body.get("email") or "").strip()
+        if not re.fullmatch(r"[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+", address):
+            raise AcademicError(422, "Enter a valid email address.")
     recipients = resolve_email_recipients(db, school_id, body)
     now = _now()
     sent = failed = 0
     items = []
     audience = str(body.get("audience") or "")
     for recipient in recipients:
+        import html as html_lib
+
         values = {"name": recipient["name"], **recipient.get("values", {})}
-        filled_subject = _fill_email(subject, values)
+        filled_subject = re.sub(r"[\r\n]+", " ", _fill_email(subject, values))
         filled_text = _fill_email(text, values)
-        filled_html = _fill_email(str(html), values) if html else None
+        filled_html = (
+            _fill_email(_strip_scripts(str(html)), {key: html_lib.escape(str(value), quote=True) for key, value in values.items()})
+            if html else None
+        )
         ok = send_mail(recipient["email"], filled_subject, filled_text or filled_subject, filled_html)
         status = "sent" if ok else "failed"
         if ok:

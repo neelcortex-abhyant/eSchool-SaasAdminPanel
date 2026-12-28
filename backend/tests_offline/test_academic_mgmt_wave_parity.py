@@ -27,7 +27,7 @@ def test_migration_0039_revises_0038():
     rev = script.get_revision("20261027_0039")
     assert rev is not None
     assert rev.down_revision == "20261025_0038"
-    assert script.get_heads() == ["20261224_0054"]
+    assert script.get_heads() == ["20261228_0055"]
     assert script.get_revision("20261217_0050").down_revision == "20261126_0049"
     assert script.get_revision("20261126_0049").down_revision == "20261106_0048"
     assert script.get_revision("20261106_0048").down_revision == "20261106_0047"

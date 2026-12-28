@@ -42,6 +42,7 @@ export type Trip = {
   ended_at: string | null;
   boarded: number;
   expected: number;
+  latest_gps?: { latitude: number; longitude: number; recorded_at: string } | null;
 };
 
 export type TripQuery = { page?: number; pageSize?: number; status?: TripStatus | ""; routeId?: number | ""; vehicleId?: number | ""; from?: string; to?: string };
@@ -98,6 +99,7 @@ export type LeaveRequest = {
   department?: string | null;
   document_title?: string | null;
   document_url?: string | null;
+  documents?: { id: number; url: string; title: string }[];
 };
 
 // ---------- Payroll ----------

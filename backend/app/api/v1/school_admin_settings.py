@@ -655,6 +655,7 @@ class EmailSendBody(BaseModel):
     student_id: int | None = Field(default=None, ge=1)
     staff_id: int | None = Field(default=None, ge=1)
     class_section_id: int | None = Field(default=None, ge=1)
+    class_id: int | None = Field(default=None, ge=1)
     email: str | None = Field(default=None, max_length=255)
     name: str | None = Field(default=None, max_length=255)
     subject: str | None = Field(default=None, max_length=255)
@@ -681,6 +682,21 @@ def put_form_values(
     entity_id: int = Query(..., ge=1),
 ):
     return _run(lambda: cms.put_form_values(db, _school_id(auth), entity_type, entity_id, body.model_dump()))
+
+
+@router.post("/emails/preview", responses=settings_out.json_response(settings_out.SettingsWriteOut))
+def preview_school_email(
+    body: EmailSendBody,
+    auth: Annotated[AuthContext, Depends(require_settings)],
+    db: Annotated[Session, Depends(central_db)],
+):
+    def preview():
+        recipients = cms.resolve_email_recipients(
+            db, _school_id(auth), body.model_dump(exclude_unset=True)
+        )
+        return {"count": len(recipients)}
+
+    return _run(preview)
 
 
 @router.post("/emails/send", responses=settings_out.json_response(settings_out.SettingsWriteOut))

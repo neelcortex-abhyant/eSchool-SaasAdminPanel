@@ -250,9 +250,66 @@ async def staff_teachers(
 
 @router.get("/leaves")
 async def list_leaves(
+    type: Optional[int] = Query(default=None),
     tenant: Tuple[Session, User, School] = Depends(require_tenant_user),
 ):
+    from datetime import timedelta
+
+    from app.models.tables import Staff
+
     db, user, school = tenant
+    if type is not None:
+        if type not in (0, 1, 2):
+            return validation_error("Invalid leave day filter.")
+        today = date.today()
+        query = select(Leave).where(Leave.school_id == school.id, Leave.status == 1)
+        if is_staff(user_roles(db, user.id)):
+            staff_users = select(User.id).where(
+                User.id.in_(select(Staff.user_id).where(Staff.school_id == school.id)),
+                User.school_id == school.id,
+                User.deleted_at.is_(None),
+            )
+            query = query.where(Leave.user_id.in_(staff_users))
+        else:
+            query = query.where(Leave.user_id == user.id)
+        if type == 2:
+            query = query.where(Leave.from_date > today + timedelta(days=1))
+        else:
+            day = today + timedelta(days=type)
+            query = query.where(Leave.from_date <= day, Leave.to_date >= day)
+        details = []
+        for row in db.scalars(query.order_by(Leave.from_date, Leave.id)):
+            person = db.get(User, row.user_id)
+            if person is None or person.school_id != school.id:
+                continue
+            day = row.from_date if type == 2 else today + timedelta(days=type)
+            half = _half_day(row.reason)
+            details.append(
+                {
+                    "id": row.id,
+                    "leave_id": row.id,
+                    "date": day.isoformat(),
+                    "leave_date": day.isoformat(),
+                    "type": half or "Full",
+                    "school_id": school.id,
+                    "leave": {
+                        "id": row.id,
+                        "user_id": person.id,
+                        "user": {
+                            "id": person.id,
+                            "first_name": person.first_name,
+                            "last_name": person.last_name,
+                            "full_name": f"{person.first_name or ''} {person.last_name or ''}".strip(),
+                            "image": person.image,
+                            "roles": [
+                                {"name": role}
+                                for role in sorted(user_roles(db, person.id))
+                            ],
+                        },
+                    },
+                }
+            )
+        return ok("Data Fetched Successfully", details)
     rows = list(
         db.scalars(
             select(Leave).where(
@@ -261,7 +318,19 @@ async def list_leaves(
             )
         )
     )
-    return ok("Data Fetched Successfully", [_leave_payload(r) for r in rows])
+    from app.services.v1.leave_attachments import mobile_files
+
+    return ok(
+        "Data Fetched Successfully",
+        [{**_leave_payload(r), "file": mobile_files(db, r)} for r in rows],
+    )
+
+
+def _half_day(reason: Optional[str]) -> Optional[str]:
+    for value in ("First Half", "Second Half"):
+        if (reason or "").endswith(f" ({value})"):
+            return value
+    return None
 
 
 @router.get("/medium")
@@ -290,8 +359,55 @@ async def country_codes(
 # --- Staff / common writes ---
 
 
+def _staff_leave_ranges(form) -> list[tuple[date, date, str]]:
+    import re
+    from datetime import timedelta
+
+    details: dict[int, dict] = {}
+    raw = form.get("leave_details")
+    if isinstance(raw, str) and raw.strip():
+        try:
+            decoded = json.loads(raw)
+        except ValueError:
+            raise ValueError("Invalid leave details.") from None
+        if not isinstance(decoded, list) or any(not isinstance(x, dict) for x in decoded):
+            raise ValueError("Invalid leave details.")
+        details = {i: x for i, x in enumerate(decoded)}
+    for key, value in form.multi_items():
+        match = re.fullmatch(r"leave_details\[(\d+)\]\[(date|type)\]", key)
+        if match:
+            details.setdefault(int(match.group(1)), {})[match.group(2)] = value
+    if not details or len(details) > 366:
+        raise ValueError("Select at least one leave day (maximum 366).")
+
+    days: dict[date, str] = {}
+    for detail in details.values():
+        day = _parse_date(str(detail.get("date") or ""))
+        kind = str(detail.get("type") or "Full")
+        if day is None or kind not in ("Full", "First Half", "Second Half"):
+            raise ValueError("Invalid leave date or leave duration.")
+        if day in days:
+            raise ValueError("The same leave date was selected more than once.")
+        days[day] = kind
+
+    ranges: list[tuple[date, date, str]] = []
+    for day in sorted(days):
+        kind = days[day]
+        if (
+            ranges
+            and kind == "Full"
+            and ranges[-1][2] == "Full"
+            and ranges[-1][1] + timedelta(days=1) == day
+        ):
+            ranges[-1] = (ranges[-1][0], day, kind)
+        else:
+            ranges.append((day, day, kind))
+    return ranges
+
+
 @router.post("/leaves")
 async def create_leave(
+    request: Request,
     reason: Optional[str] = Form(default=None),
     from_date: Optional[str] = Form(default=None),
     to_date: Optional[str] = Form(default=None),
@@ -299,41 +415,83 @@ async def create_leave(
     leave_type: Optional[str] = Form(default=None),
     tenant: Tuple[Session, User, School] = Depends(require_tenant_user),
 ):
+    from app.services.v1 import school_academics as academics
+    from app.services.v1.leave_attachments import mobile_files, read_form_files
+    from app.services.v1.school_academics import AcademicError
+
     db, user, school = tenant
-    if not reason:
+    if not reason or not reason.strip():
         return validation_error("The reason field is required.")
-    parsed_from = _parse_date(from_date)
-    parsed_to = _parse_date(to_date)
-    if parsed_from is None:
-        return validation_error("The from date field is required.")
-    if parsed_to is None:
-        return validation_error("The to date field is required.")
-    if parsed_to < parsed_from:
-        return validation_error("The to date must be after the from date.")
+    form = await request.form()
+    try:
+        attachments = await read_form_files(form)
+    except AcademicError as exc:
+        return fail(exc.detail, code=exc.status_code)
+
+    if not from_date and not to_date and any(
+        key == "leave_details" or key.startswith("leave_details[") for key in form.keys()
+    ):
+        try:
+            ranges = _staff_leave_ranges(form)
+        except ValueError as exc:
+            return validation_error(str(exc))
+    else:
+        parsed_from = _parse_date(from_date)
+        parsed_to = _parse_date(to_date)
+        if parsed_from is None:
+            return validation_error("The from date field is required.")
+        if parsed_to is None:
+            return validation_error("The to date field is required.")
+        if parsed_to < parsed_from:
+            return validation_error("The to date must be after the from date.")
+        ranges = [(parsed_from, parsed_to, "Full")]
+
     sy = default_session_year(db, school.id)
     if sy is None:
         return fail("Session year not found", code=VALIDATION_ERROR)
-    from app.services.v1 import school_academics as academics
-    from app.services.v1.school_academics import AcademicError
 
+    created: list[dict] = []
     try:
-        item = academics.create_leave(
-            db,
-            school.id,
-            {
-                "user_id": user.id,
-                "reason": reason,
-                "from_date": parsed_from,
-                "to_date": parsed_to,
-                "session_year_id": sy.id,
-                "leave_type_id": leave_type_id,
-                "leave_type": leave_type,
-            },
-        )
+        for start, end, kind in ranges:
+            text = reason.strip()
+            if kind != "Full":
+                suffix = f" ({kind})"
+                text = text[: 255 - len(suffix)] + suffix
+            created.append(
+                academics.create_leave(
+                    db,
+                    school.id,
+                    {
+                        "user_id": user.id,
+                        "reason": text,
+                        "from_date": start,
+                        "to_date": end,
+                        "session_year_id": sy.id,
+                        "leave_type_id": leave_type_id,
+                        "leave_type": leave_type,
+                    },
+                    attachments=attachments,
+                )
+            )
     except AcademicError as exc:
+        db.rollback()
+        from app.models.tables import LeaveAttachment
+
+        for item in created:
+            db.query(LeaveAttachment).filter(
+                LeaveAttachment.school_id == school.id,
+                LeaveAttachment.leave_id == item["id"],
+            ).delete(synchronize_session=False)
+            db.query(Leave).filter(
+                Leave.school_id == school.id, Leave.id == item["id"]
+            ).delete(synchronize_session=False)
+        if created:
+            db.commit()
         return fail(exc.detail, code=exc.status_code)
+    item = created[0]
     row = db.get(Leave, item["id"])
-    return ok("Leave submitted successfully", _leave_payload(row) if row else item)
+    payload = {**_leave_payload(row), "file": mobile_files(db, row)} if row else item
+    return ok("Leave submitted successfully", payload)
 
 
 @router.post("/parent/store-fees")

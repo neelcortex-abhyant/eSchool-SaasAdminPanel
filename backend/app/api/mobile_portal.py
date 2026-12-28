@@ -667,9 +667,15 @@ async def student_apply_leave(
     student = portal.student_for_user(db, user, school.id)
     if student is None:
         return fail("Unauthenticated.", code=401)
+    from app.services.v1.leave_attachments import read_form_files
+
     form = await request.form()
     body = {k: form.get(k) for k in form.keys()}
-    return flutter.apply_student_leave(db, school, user, student, body)
+    try:
+        attachments = await read_form_files(form)
+    except AcademicError as exc:
+        return fail(exc.detail, code=exc.status_code)
+    return flutter.apply_student_leave(db, school, user, student, body, attachments=attachments)
 
 
 @router.post("/student/leave/cancel")
@@ -726,7 +732,13 @@ async def parent_apply_student_leave(
     child, err = _child_or_fail(db, user, school, child_id_int)
     if err is not None:
         return err
-    return flutter.apply_student_leave(db, school, user, child, body)
+    from app.services.v1.leave_attachments import read_form_files
+
+    try:
+        attachments = await read_form_files(form)
+    except AcademicError as exc:
+        return fail(exc.detail, code=exc.status_code)
+    return flutter.apply_student_leave(db, school, user, child, body, attachments=attachments)
 
 
 @router.post("/parent/student/leave/cancel")
@@ -1021,6 +1033,31 @@ async def chat_download_attachment(
         media_type=content_type or "application/octet-stream",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
+
+@router.get("/leave-attachment")
+def leave_attachment_file(
+    token: str = Query(...),
+    db: Session = Depends(central_db),
+):
+    from itsdangerous import BadSignature, URLSafeTimedSerializer
+
+    from app.core.config import get_settings
+    from app.services.v1 import leave_attachments
+
+    secret = get_settings().effective_session_secret
+    if not secret:
+        return fail("Attachment link is invalid or expired", code=404)
+    try:
+        data = URLSafeTimedSerializer(secret, salt="eschool-leave-attachment").loads(
+            token, max_age=6 * 60 * 60
+        )
+        row = leave_attachments.get_attachment(
+            db, int(data["school_id"]), int(data["leave_id"]), int(data["id"])
+        )
+    except (BadSignature, KeyError, TypeError, ValueError, AcademicError):
+        return fail("Attachment link is invalid or expired", code=404)
+    return leave_attachments.file_response(row)
 
 
 @router.get("/message/file")

@@ -199,7 +199,7 @@ export async function enrichLeaveRows(rows: Raw[]): Promise<Raw[]> {
     const person = people.find((item) => item.user_id === num(row.user_id));
     const student = students.get(num(row.student_id));
     const employee = employees.get(num(row.user_id));
-    const document = leaveDocument(student?.documents ?? employee?.documents);
+    const document = Array.isArray(row.documents) ? null : leaveDocument(student?.documents ?? employee?.documents);
     const from = str(row.from_date).slice(0, 10);
     const to = str(row.to_date).slice(0, 10);
     const legacy = splitReason(str(row.reason ?? row.name), types);
@@ -259,6 +259,7 @@ export async function loadLeaves(types: LeaveType[]): Promise<LeaveRequest[]> {
         department: optStr(row.department),
         document_title: optStr(row.document_title),
         document_url: optStr(row.document_url),
+        documents: Array.isArray(row.documents) ? row.documents as LeaveRequest["documents"] : undefined,
       };
     })
     .sort((a, b) => a.status - b.status || b.from_date.localeCompare(a.from_date));
@@ -288,15 +289,43 @@ export function leaveProblems(input: LeaveInput): Record<string, string> {
   return errors;
 }
 
-export async function createLeave(input: LeaveInput): Promise<void> {
+export async function encodeLeaveAttachments(files: File[]): Promise<{ filename: string; content: string }[]> {
+  if (files.length > 5) throw new Error("Attach at most 5 supporting documents.");
+  if (files.reduce((total, file) => total + file.size, 0) > 4 * 1024 * 1024) {
+    throw new Error("Supporting documents must total 4 MB or less.");
+  }
+  return Promise.all(files.map((file) => new Promise<{ filename: string; content: string }>((resolve, reject) => {
+    if (!file.size) {
+      reject(new Error(`${file.name} is empty.`));
+      return;
+    }
+    if (!/\.(pdf|jpe?g|png|webp)$/i.test(file.name)) {
+      reject(new Error("Choose PDF, JPG, PNG or WebP documents."));
+      return;
+    }
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error(`Unable to read ${file.name}.`));
+    reader.onload = () => {
+      const result = String(reader.result ?? "");
+      resolve({ filename: file.name, content: result.slice(result.indexOf(",") + 1) });
+    };
+    reader.readAsDataURL(file);
+  })));
+}
+
+export async function createLeave(input: LeaveInput, files: File[] = []): Promise<void> {
   const problems = leaveProblems(input);
   if (Object.keys(problems).length) invalid(problems);
+  const attachments = files.length ? { leave_attachments: await encodeLeaveAttachments(files) } : {};
   await send(
     "POST",
     "/school-admin/academics/leaves",
-    input.leave_type_id
-      ? { user_id: input.user_id, leave_type_id: input.leave_type_id, reason: input.reason.trim(), from_date: input.from_date, to_date: input.to_date, session_year_id: input.session_year_id, status: 0 }
-      : { user_id: input.user_id, reason: joinReason(input.leave_type, input.reason), from_date: input.from_date, to_date: input.to_date, session_year_id: input.session_year_id, status: 0 },
+    {
+      ...(input.leave_type_id
+        ? { user_id: input.user_id, leave_type_id: input.leave_type_id, reason: input.reason.trim(), from_date: input.from_date, to_date: input.to_date, session_year_id: input.session_year_id, status: 0 }
+        : { user_id: input.user_id, reason: joinReason(input.leave_type, input.reason), from_date: input.from_date, to_date: input.to_date, session_year_id: input.session_year_id, status: 0 }),
+      ...attachments,
+    },
     "Unable to add the leave.",
   );
 }

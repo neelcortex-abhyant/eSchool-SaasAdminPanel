@@ -2084,7 +2084,8 @@ def _leave_person(db: Session, school_id: int, user_id: int) -> dict:
         }
     staff = (
         db.query(Staff)
-        .filter(Staff.school_id == school_id, Staff.user_id == user_id, Staff.deleted_at.is_(None))
+        .join(User, User.id == Staff.user_id)
+        .filter(Staff.school_id == school_id, Staff.user_id == user_id, User.deleted_at.is_(None))
         .first()
     )
     kind = "staff"
@@ -2118,7 +2119,10 @@ def _leave_dict(db: Session, school_id: int, row: Leave) -> dict:
             leave_type = lt.name
             leave_type_code = lt.code
     person = _leave_person(db, school_id, row.user_id)
+    from app.services.v1.leave_attachments import admin_fields
+
     return {
+        **admin_fields(db, school_id, row.id),
         "id": row.id,
         "name": row.reason,
         "user_id": row.user_id,
@@ -2271,7 +2275,12 @@ def _assert_leave_balance_allows(
 
 
 def create_leave(
-    db: Session, school_id: int, body: dict, *, branch_id: int | None = None
+    db: Session,
+    school_id: int,
+    body: dict,
+    *,
+    branch_id: int | None = None,
+    attachments: list[dict] | None = None,
 ) -> dict:
     """Create leave for a school user.
 
@@ -2331,15 +2340,34 @@ def create_leave(
         updated_at=_now(),
     )
     db.add(row)
+    if attachments:
+        from app.services.v1.leave_attachments import add_files
+
+        try:
+            db.flush()
+            add_files(db, row, attachments)
+        except Exception:
+            db.rollback()
+            raise
     _commit(db)
     db.refresh(row)
     return _leave_dict(db, school_id, row)
 
 
-def update_leave(db: Session, school_id: int, row_id: int, body: dict) -> dict:
+def update_leave(
+    db: Session,
+    school_id: int,
+    row_id: int,
+    body: dict,
+    *,
+    attachments: list[dict] | None = None,
+) -> dict:
     """Partial leave update. Status transitions use approve/reject/cancel helpers."""
     row = _owned(db, Leave, row_id, school_id)
     data = dict(body)
+
+    if attachments is not None and int(row.status) != LEAVE_STATUS_PENDING:
+        raise AcademicError(409, "Cannot change supporting documents after leave is finalized")
 
     if int(row.status) in (LEAVE_STATUS_APPROVED, LEAVE_STATUS_REJECTED, LEAVE_STATUS_CANCELLED):
         if any(k in data for k in ("from_date", "to_date", "user_id", "student_id", "leave_type_id", "leave_type", "leave_type_code")):
@@ -2390,6 +2418,15 @@ def update_leave(db: Session, school_id: int, row_id: int, body: dict) -> dict:
         _assert_no_leave_overlap(
             db, school_id, row.user_id, row.from_date, row.to_date, exclude_id=row.id
         )
+
+    if attachments is not None:
+        from app.models.tables import LeaveAttachment
+        from app.services.v1.leave_attachments import add_files
+
+        db.query(LeaveAttachment).filter(
+            LeaveAttachment.school_id == school_id, LeaveAttachment.leave_id == row.id
+        ).delete(synchronize_session=False)
+        add_files(db, row, attachments)
 
     row.updated_at = _now()
     _commit(db)
@@ -2653,6 +2690,12 @@ def soft_delete(db: Session, model, school_id: int, row_id: int) -> None:
         if hasattr(row, "updated_at"):
             row.updated_at = _now()
     else:
+        from app.models.tables import LeaveAttachment
+
+        if model is Leave:
+            db.query(LeaveAttachment).filter(
+                LeaveAttachment.school_id == school_id, LeaveAttachment.leave_id == row_id
+            ).delete(synchronize_session=False)
         db.delete(row)
     _commit(db)
 

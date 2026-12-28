@@ -5652,6 +5652,7 @@ html[data-theme="dark"] .admin-shell.is-school .ops-picked {
   font-size: clamp(16px, 2.4vw, 20px);
   opacity: 0.92;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .ss-hero-actions {
@@ -8297,4 +8298,30 @@ html[data-theme="dark"] .inst-dash-head { border-color: #334155; }
 @media (max-width: 800px) {
   .register-steps { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .register-review > div { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 640px) {
+  .acad-tabs {
+    flex-wrap: wrap;
+    overflow-x: visible;
+    border-radius: 16px;
+  }
+
+  .acad-tabs .acad-tab {
+    white-space: normal;
+    max-width: 100%;
+  }
+
+  .profile-upload {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .profile-upload input[type="file"] {
+    flex: 1 1 100%;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    border-radius: 8px;
+  }
 }

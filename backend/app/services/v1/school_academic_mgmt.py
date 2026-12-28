@@ -2814,8 +2814,12 @@ def _vehicle_capacity(value: object, *, required: bool) -> int | None:
             raise AcademicError(422, "capacity is required")
         return None
     try:
+        if isinstance(value, bool):
+            raise ValueError
         capacity = int(value)
-    except (TypeError, ValueError):
+        if isinstance(value, float) and value != capacity:
+            raise ValueError
+    except (TypeError, ValueError, OverflowError):
         raise AcademicError(422, "Capacity must be a whole number from 1 to 100") from None
     if capacity < 1 or capacity > 100:
         raise AcademicError(422, "Capacity must be a whole number from 1 to 100")
@@ -2894,13 +2898,13 @@ def create_vehicle(
     from app.services.v1 import school_erp_transport as erp_transport
     from app.services.v1.school_branches import BranchError, resolve_required_branch_id
 
-    name = str(body.get("name") or "").strip()
     reg = str(body.get("registration_no") or "").strip()
-    if not name or not reg:
-        raise AcademicError(422, "name and registration_no are required")
-    if not _VEHICLE_REG.match(reg):
+    name = str(body.get("name") or "").strip() or reg
+    if not reg:
+        raise AcademicError(422, "registration_no is required")
+    if not _VEHICLE_REG.match(reg) or not _norm_registration(reg):
         raise AcademicError(422, "Use 4–20 letters, digits, spaces or hyphens for the registration number")
-    capacity = _vehicle_capacity(body.get("capacity"), required=False)
+    capacity = _vehicle_capacity(body.get("capacity"), required=True)
     _assert_unique_registration(db, school_id, reg)
     try:
         resolved_branch = resolve_required_branch_id(db, school_id, branch_id)
@@ -2928,18 +2932,18 @@ def update_vehicle(db: Session, school_id: int, row_id: int, body: dict) -> dict
     from app.services.v1 import school_erp_transport as erp_transport
 
     row = _owned(db, TransportVehicle, row_id, school_id)
-    if "name" in body:
-        row.name = str(body["name"] or "").strip()
     if "registration_no" in body:
         reg = str(body["registration_no"] or "").strip()
         if not reg:
             raise AcademicError(422, "registration_no is required")
-        if not _VEHICLE_REG.match(reg):
+        if not _VEHICLE_REG.match(reg) or not _norm_registration(reg):
             raise AcademicError(422, "Use 4–20 letters, digits, spaces or hyphens for the registration number")
         _assert_unique_registration(db, school_id, reg, exclude_id=row.id)
         row.registration_no = reg
+    if "name" in body:
+        row.name = str(body["name"] or "").strip() or row.registration_no
     if "capacity" in body:
-        capacity = _vehicle_capacity(body["capacity"], required=False)
+        capacity = _vehicle_capacity(body["capacity"], required=True)
         riders = _vehicle_riders(db, school_id, row.id)
         if capacity is not None and capacity < riders:
             raise AcademicError(409, f"{riders} students already ride this vehicle; capacity can't be lower than that")
@@ -3167,7 +3171,9 @@ def create_student_transport_assignment(db: Session, school_id: int, body: dict)
     if not student_id or not route_id:
         raise AcademicError(422, "student_id and route_id are required")
     _owned(db, Student, student_id, school_id)
-    _owned(db, TransportRoute, route_id, school_id)
+    route = _owned(db, TransportRoute, route_id, school_id)
+    if int(route.status or 0) != 1:
+        raise AcademicError(422, "This route is inactive. Choose an active route.")
     existing = (
         db.query(StudentTransportAssignment)
         .filter(
@@ -3209,8 +3215,10 @@ def update_student_transport_assignment(db: Session, school_id: int, row_id: int
 
     row = _owned(db, StudentTransportAssignment, row_id, school_id)
     route_id = int(body["route_id"]) if body.get("route_id") is not None else int(row.route_id)
-    _owned(db, TransportRoute, route_id, school_id)
+    route = _owned(db, TransportRoute, route_id, school_id)
     if route_id != int(row.route_id):
+        if int(route.status or 0) != 1:
+            raise AcademicError(422, "This route is inactive. Choose an active route.")
         erp_transport.assert_route_vehicle_capacity(db, school_id, route_id)
     stop_id = body.get("stop_id") if "stop_id" in body else row.stop_id
     if stop_id in (None, ""):
@@ -3327,9 +3335,35 @@ def issue_certificate(db: Session, school_id: int, body: dict) -> dict:
     staff = _same_school(db, Staff, staff_id, school_id, "Staff") if staff_id is not None else None
     subject_key = student.id if student else staff.id  # type: ignore[union-attr]
     prefix = "SCERT" if staff else "CERT"
-    cert_no = str(
-        body.get("certificate_no") or f"{prefix}-{school_id}-{subject_key}-{int(_now().timestamp())}"
-    )
+    def certificate_exists(number: str) -> bool:
+        return (
+            db.query(CertificateIssue.id)
+            .filter(
+                CertificateIssue.school_id == school_id,
+                CertificateIssue.certificate_no == number,
+                CertificateIssue.deleted_at.is_(None),
+            )
+            .first()
+            is not None
+        )
+
+    cert_no = str(body.get("certificate_no") or "").strip()
+    if cert_no:
+        if len(cert_no) > 64:
+            raise AcademicError(422, "Certificate number must be 64 characters or fewer.")
+        if any(ord(char) < 32 or ord(char) == 127 for char in cert_no):
+            raise AcademicError(422, "Certificate number contains invalid characters.")
+        if cert_no.startswith("IDCARD-"):
+            raise AcademicError(422, "Certificate numbers starting with IDCARD- are reserved for ID cards.")
+        if certificate_exists(cert_no):
+            raise AcademicError(409, "This certificate number is already in use. Choose another number.")
+    else:
+        base = f"{prefix}-{school_id}-{subject_key}-{int(_now().timestamp())}"
+        cert_no = base
+        while certificate_exists(cert_no):
+            import secrets
+
+            cert_no = f"{base}-{secrets.token_hex(4).upper()}"
     token = _new_verification_token()
     now = _now()
     row = CertificateIssue(

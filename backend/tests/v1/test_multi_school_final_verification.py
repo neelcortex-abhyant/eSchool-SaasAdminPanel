@@ -135,10 +135,10 @@ def test_two_schools_transport_and_subjects_isolated(v1_client, v1_db):
 
     # Transport vehicles/routes per school
     veh_a = v1_client.post(
-        VEHICLES, headers=admin_a, json={"name": "Bus 1", "registration_no": "AA-01"}
+        VEHICLES, headers=admin_a, json={"name": "Bus 1", "registration_no": "AA-01", "capacity": 40}
     )
     veh_b = v1_client.post(
-        VEHICLES, headers=admin_b, json={"name": "Bus 1", "registration_no": "BB-01"}
+        VEHICLES, headers=admin_b, json={"name": "Bus 1", "registration_no": "BB-01", "capacity": 40}
     )
     assert veh_a.status_code == 201, veh_a.text
     assert veh_b.status_code == 201, veh_b.text

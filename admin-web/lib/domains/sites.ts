@@ -45,11 +45,11 @@ export function cleanSite(raw: Record<string, unknown>): SchoolSite | null {
     theme_secondary: COLOR.test(String(raw.theme_secondary ?? "")) ? String(raw.theme_secondary) : null,
     about: plain(raw.about, 8000) ?? text(raw.about, 8000),
     web_heading: plain(page(raw.web_content).title, 255),
-    web_text: plain(page(raw.web_content).body, 8000),
+    web_text: plain(page(raw.web_content).body, 100000),
     about_heading: plain(page(raw.about_us).title, 255),
-    about_text: plain(page(raw.about_us).body, 8000),
+    about_text: plain(page(raw.about_us).body, 100000),
     contact_heading: plain(page(raw.contact_us).title, 255),
-    contact_text: plain(page(raw.contact_us).body, 8000),
+    contact_text: plain(page(raw.contact_us).body, 100000),
     admissions_open: raw.admissions_open !== false,
     status,
     setup_complete: raw.setup_complete === true,
@@ -88,7 +88,7 @@ export async function siteByHost(host: string): Promise<SchoolSite | null> {
     return site ? cleanSite(site as unknown as Record<string, unknown>) : null;
   }
   try {
-    const response = await fetch(`${backendBase()}/api/v1/public/schools/by-host?host=${encodeURIComponent(wanted)}`, { next: { revalidate: 60 } });
+    const response = await fetch(`${backendBase()}/api/v1/public/schools/by-host?host=${encodeURIComponent(wanted)}`, { cache: "no-store" });
     if (response.status === 404) return null;
     if (!response.ok) throw new Error(`by-host ${response.status}`);
     return cleanSite((await response.json()) as Record<string, unknown>);

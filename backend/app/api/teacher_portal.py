@@ -11,7 +11,7 @@ from __future__ import annotations
 from datetime import date, datetime
 from typing import Any, Tuple
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
@@ -806,7 +806,8 @@ def teacher_list_leave_requests(
 
 
 @router.post("/teacher/leave-requests", status_code=201)
-def teacher_create_leave_request(
+async def teacher_create_leave_request(
+    request: Request,
     tenant: Tuple[Session, User, School] = Depends(require_teacher_user),
     reason: str = Form(...),
     from_date: str = Form(...),
@@ -819,8 +820,13 @@ def teacher_create_leave_request(
 
     from app.services.mobile_auth import default_session_year
     from app.services.v1 import school_academics as academics
+    from app.services.v1.leave_attachments import read_form_files
 
     db, user, school = tenant
+    try:
+        attachments = await read_form_files(await request.form())
+    except AcademicError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from None
 
     def _action():
         sy_id = session_year_id
@@ -841,6 +847,7 @@ def teacher_create_leave_request(
                 "leave_type_id": leave_type_id,
                 "leave_type": leave_type,
             },
+            attachments=attachments,
         )
 
     return _run(_action)

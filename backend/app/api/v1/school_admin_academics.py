@@ -96,6 +96,7 @@ class WriteBody(BaseModel):
     leave_type_id: int | None = Field(default=None, ge=1)
     leave_type: str | None = Field(default=None, max_length=128)
     leave_type_code: str | None = Field(default=None, max_length=64)
+    leave_attachments: list[dict] | None = Field(default=None, max_length=5)
     locked: int | None = Field(default=None, ge=0, le=1)
 
 
@@ -262,6 +263,30 @@ def cancel_leave(
             actor_v1=str(auth.user.id),
         )
     )
+
+
+@router.get("/leaves/{row_id}/attachments/{attachment_id}")
+def download_leave_attachment(
+    row_id: int,
+    attachment_id: int,
+    auth: Annotated[AuthContext, Depends(require_school_admin)],
+    db: Annotated[Session, Depends(central_db)],
+    branch: Annotated[BranchContext, Depends(get_branch_context)],
+):
+    from app.services.v1 import leave_attachments
+
+    assert_school_permission(auth, db, rbac.PERM_TEACHERS)
+    school_id = _school_id(auth)
+
+    def download():
+        leave = academics._owned(db, Leave, row_id, school_id)
+        if not branch.is_full_school_admin and leave.branch_id not in branch.allowed_branch_ids:
+            raise academics.AcademicError(404, "Record not found")
+        return leave_attachments.file_response(
+            leave_attachments.get_attachment(db, school_id, row_id, attachment_id)
+        )
+
+    return _run(download)
 
 
 @router.get("/attendance-locks")
@@ -467,6 +492,9 @@ def create(
     _allow(auth, db, resource, write=True)
     school_id = _school_id(auth)
     data = academics.sanitize_write_body(body.model_dump(exclude_unset=True))
+    encoded_attachments = data.pop("leave_attachments", None)
+    if encoded_attachments is not None and resource != "leaves":
+        raise HTTPException(status_code=422, detail="Supporting documents apply only to leave applications.")
 
     def save():
         if resource == "students":
@@ -518,8 +546,14 @@ def create(
                 db, school_id, data, branch_id=branch.branch_id
             )
         if resource == "leaves":
+            from app.services.v1.leave_attachments import decode_files
+
             return academics.create_leave(
-                db, school_id, data, branch_id=branch.branch_id
+                db,
+                school_id,
+                data,
+                branch_id=branch.branch_id,
+                attachments=decode_files(encoded_attachments),
             )
         raise academics.AcademicError(404, "Unknown school record")
 
@@ -537,6 +571,9 @@ def update(
     _allow(auth, db, resource, write=True)
     school_id = _school_id(auth)
     data = academics.sanitize_write_body(body.model_dump(exclude_unset=True))
+    encoded_attachments = data.pop("leave_attachments", None)
+    if encoded_attachments is not None and resource != "leaves":
+        raise HTTPException(status_code=422, detail="Supporting documents apply only to leave applications.")
 
     def change():
         if resource == "students":
@@ -559,7 +596,13 @@ def update(
         if resource == "sessions":
             return academics.update_session(db, school_id, row_id, data)
         if resource == "leaves":
-            return academics.update_leave(db, school_id, row_id, data)
+            if encoded_attachments is None:
+                return academics.update_leave(db, school_id, row_id, data)
+            from app.services.v1.leave_attachments import decode_files
+
+            return academics.update_leave(
+                db, school_id, row_id, data, attachments=decode_files(encoded_attachments)
+            )
         if resource == "attendances":
             return academics.update_attendance(db, school_id, row_id, data)
         models = {

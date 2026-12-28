@@ -106,7 +106,13 @@ export function tripFromServer(row: Raw, context: Pick<LiveContext, "routes" | "
   const started = optStr(row.started_at);
   const scheduledDate = optStr(row.scheduled_date);
   const scheduledStart = optStr(row.scheduled_start);
+  const point = row.latest_gps && typeof row.latest_gps === "object" ? row.latest_gps as Raw : null;
+  const latitude = point ? optNum(point.lat) : null;
+  const longitude = point ? optNum(point.lng) : null;
   return {
+    latest_gps: point && latitude !== null && longitude !== null
+      ? { latitude, longitude, recorded_at: str(point.recorded_at) }
+      : null,
     id: num(row.id),
     route_id: num(row.route_id),
     route_name: route?.name ?? `Route #${num(row.route_id)}`,

@@ -337,9 +337,12 @@ function TripDialog({ trip, onClose }: { trip: Trip; onClose: () => void }) {
   const details = useOptions(useCallback(() => trackingService().trip(trip.id).then((row) => [row]), [trip.id]));
   const riders = useOptions(useCallback(() => trackingService().attendance({ tripId: trip.id, pageSize: 50 }).then((page) => page.items), [trip.id]));
   const assigned = useOptions(useCallback(() => transportService().assignments({ routeId: trip.route_id, pageSize: 50 }).then((page) => page.items), [trip.route_id]));
-  const locations = useOptions(useCallback(() => trackingService().locations().then((rows) => rows.filter((row) => row.trip_id === trip.id || row.vehicle_id === trip.vehicle_id)), [trip.id, trip.vehicle_id]));
+  const locations = useOptions(useCallback(() => trackingService().locations().then((rows) => rows.filter((row) => row.trip_id === trip.id)), [trip.id]));
   const live = details.options[0] ?? trip;
-  const gps = locations.options[0];
+  const currentLocation = locations.options.find((row) => Number.isFinite(row.latitude) && Number.isFinite(row.longitude));
+  const gps = live.latest_gps && (!currentLocation || live.latest_gps.recorded_at > currentLocation.recorded_at)
+    ? live.latest_gps
+    : currentLocation ?? live.latest_gps;
   const boarded = riders.options.filter((row) => row.status === "boarded" || row.status === "dropped").length;
   const students = riders.options.length
     ? riders.options
@@ -360,7 +363,7 @@ function TripDialog({ trip, onClose }: { trip: Trip; onClose: () => void }) {
           <div><dt>Ended</dt><dd>{time(live.ended_at)}</dd></div>
           <div><dt>Duration</dt><dd>{duration(live.started_at, live.ended_at)}</dd></div>
           <div><dt>Boarded</dt><dd>{boarded} / {expected}</dd></div>
-          <div><dt>GPS</dt><dd>{gps && Number.isFinite(gps.latitude) ? `${gps.latitude.toFixed(5)}, ${gps.longitude.toFixed(5)} · ${gps.recorded_at.slice(0, 16).replace("T", " ")}` : "No location reported"}</dd></div>
+          <div><dt>{live.status === "completed" ? "Last recorded GPS" : "GPS"}</dt><dd>{gps && Number.isFinite(gps.latitude) ? `${gps.latitude.toFixed(5)}, ${gps.longitude.toFixed(5)} · ${gps.recorded_at.slice(0, 16).replace("T", " ")}` : "No location reported"}</dd></div>
         </dl>
         <h3>Students ({students.length})</h3>
         <ErrorAlert error={riders.error ?? assigned.error} onRetry={() => { void riders.reload(); void assigned.reload(); }} />
