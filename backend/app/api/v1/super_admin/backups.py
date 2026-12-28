@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
@@ -54,6 +55,16 @@ def get_backup(
     db: Annotated[Session, Depends(central_db)],
 ):
     return _run(lambda: backup_svc.get_backup(db, backup_id))
+
+
+@router.get("/{backup_id}/download")
+def download_backup(
+    backup_id: int,
+    _auth: Annotated[AuthContext, Depends(require_super_admin)],
+    db: Annotated[Session, Depends(central_db)],
+):
+    path, name = _run(lambda: backup_svc.backup_file(db, backup_id))
+    return FileResponse(path, filename=name, media_type="application/octet-stream")
 
 
 @router.post("/{backup_id}/restore")

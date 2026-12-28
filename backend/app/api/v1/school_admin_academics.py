@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date as Date
 from typing import Annotated
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 from sqlalchemy.orm import Session
 
@@ -37,6 +37,12 @@ from app.services.v1 import school_academics as academics
 # Mounted under school_admin.router (/school-admin) so URLs stay
 # /api/v1/school-admin/academics/... . Tag is applied by the parent include.
 router = APIRouter(prefix="/academics")
+
+
+class LeaveDecisionBody(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    remarks: str | None = Field(default=None, max_length=255)
 
 
 class WriteBody(BaseModel):
@@ -90,6 +96,7 @@ class WriteBody(BaseModel):
     leave_type_id: int | None = Field(default=None, ge=1)
     leave_type: str | None = Field(default=None, max_length=128)
     leave_type_code: str | None = Field(default=None, max_length=64)
+    locked: int | None = Field(default=None, ge=0, le=1)
 
 
 def _school_id(auth: AuthContext) -> int:
@@ -195,6 +202,7 @@ def approve_leave(
     auth: Annotated[AuthContext, Depends(require_school_admin)],
     db: Annotated[Session, Depends(central_db)],
     background: BackgroundTasks,
+    body: LeaveDecisionBody = Body(default_factory=LeaveDecisionBody),
 ):
     assert_school_permission(auth, db, rbac.PERM_TEACHERS)
     result = _run(
@@ -204,6 +212,7 @@ def approve_leave(
             row_id,
             actor_user_id=None,
             actor_v1=str(auth.user.id),
+            remarks=body.remarks,
         )
     )
     nid = result.get("notification_id")
@@ -218,6 +227,7 @@ def reject_leave(
     auth: Annotated[AuthContext, Depends(require_school_admin)],
     db: Annotated[Session, Depends(central_db)],
     background: BackgroundTasks,
+    body: LeaveDecisionBody = Body(default_factory=LeaveDecisionBody),
 ):
     assert_school_permission(auth, db, rbac.PERM_TEACHERS)
     result = _run(
@@ -227,6 +237,7 @@ def reject_leave(
             row_id,
             actor_user_id=None,
             actor_v1=str(auth.user.id),
+            remarks=body.remarks,
         )
     )
     nid = result.get("notification_id")
@@ -253,6 +264,42 @@ def cancel_leave(
     )
 
 
+@router.get("/attendance-locks")
+def list_attendance_locks(
+    auth: Annotated[AuthContext, Depends(require_school_admin)],
+    db: Annotated[Session, Depends(central_db)],
+    class_section_id: int | None = Query(default=None, ge=1),
+):
+    assert_school_permission(auth, db, rbac.PERM_ATTENDANCE)
+    return _run(lambda: academics.list_attendance_locks(db, _school_id(auth), class_section_id))
+
+
+@router.post("/attendance-locks", responses=core_out.json_response(core_out.AcademicResourceOut))
+def set_attendance_lock(
+    body: WriteBody,
+    auth: Annotated[AuthContext, Depends(require_school_admin)],
+    db: Annotated[Session, Depends(central_db)],
+    branch: Annotated[BranchContext, Depends(get_branch_context)],
+):
+    assert_school_permission(auth, db, rbac.PERM_ATTENDANCE)
+    data = academics.sanitize_write_body(body.model_dump(exclude_unset=True))
+    return _run(
+        lambda: academics.set_attendance_lock(
+            db,
+            _school_id(auth),
+            {
+                "class_section_id": data.get("class_section_id"),
+                "session_year_id": data.get("session_year_id"),
+                "date": data.get("date"),
+                "locked": bool(data.get("locked", 1)),
+                "reason": data.get("reason") or data.get("remark"),
+            },
+            locked_by=str(auth.user.id),
+            branch_id=branch.branch_id,
+        )
+    )
+
+
 @router.get("/{resource}", responses=core_out.json_response(core_out.AcademicListOut))
 def index(
     resource: str,
@@ -269,6 +316,9 @@ def index(
     session_year_id: int | None = Query(default=None, ge=1),
     section_id: int | None = Query(default=None, ge=1),
     session_id: int | None = Query(default=None, ge=1),
+    student_id: int | None = Query(default=None, ge=1),
+    date_from: Date | None = Query(default=None),
+    date_to: Date | None = Query(default=None),
 ):
     _allow(auth, db, resource, write=False)
     school_id = _school_id(auth)
@@ -319,21 +369,16 @@ def index(
                 session_year_id=session_year_id,
             )
         if resource == "attendances":
-            return academics.list_named(
+            return academics.list_attendances(
                 db,
-                Attendance,
                 school_id,
-                "",
                 page,
                 page_size,
-                lambda row: {
-                    "id": row.id,
-                    "name": row.date.isoformat(),
-                    "student_id": row.student_id,
-                    "type": row.type,
-                    "date": row.date.isoformat(),
-                    "remark": row.remark,
-                },
+                class_section_id=class_section_id,
+                session_year_id=session_year_id,
+                student_id=student_id,
+                date_from=date_from,
+                date_to=date_to,
             )
         if resource == "exams":
             return academics.list_named(
@@ -515,6 +560,8 @@ def update(
             return academics.update_session(db, school_id, row_id, data)
         if resource == "leaves":
             return academics.update_leave(db, school_id, row_id, data)
+        if resource == "attendances":
+            return academics.update_attendance(db, school_id, row_id, data)
         models = {
             "mediums": Medium,
             "exams": Exam,

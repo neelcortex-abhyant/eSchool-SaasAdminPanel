@@ -662,7 +662,7 @@ class OnlineAssessmentQuestion(Base, TimestampMixin):
     __tablename__ = "online_assessment_questions"
     __table_args__ = (
         CheckConstraint(
-            "question_type IN ('mcq')",
+            "question_type IN ('mcq', 'true_false', 'assertion_reason', 'fill_blank', 'short_answer', 'long_answer', 'multiple_correct', 'matching', 'ordering', 'case')",
             name="ck_online_assessment_questions_type",
         ),
         CheckConstraint("marks > 0", name="ck_online_assessment_questions_marks"),
@@ -789,6 +789,7 @@ class OnlineAssessmentAnswer(Base, TimestampMixin):
     choice_id: Mapped[Optional[int]] = mapped_column(
         Integer, ForeignKey("online_assessment_choices.id"), nullable=True, index=True
     )
+    answer_text: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     marks_awarded: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
 
 
@@ -1232,6 +1233,7 @@ class Leave(Base, TimestampMixin):
     decided_by_user_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     decided_by_v1: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)
     decided_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    remarks: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
 
 
 class Announcement(Base, TimestampMixin):
@@ -1667,6 +1669,8 @@ class QuestionBankQuestion(Base, TimestampMixin):
         String(32), nullable=False, default="mcq", server_default="mcq"
     )
     marks: Mapped[float] = mapped_column(Float, nullable=False)
+    difficulty: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    class_section_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, index=True)
     deleted_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
 
 
@@ -2547,6 +2551,11 @@ class TransportTrip(Base, TimestampMixin):
     driver_staff_id: Mapped[Optional[int]] = mapped_column(
         Integer, ForeignKey("staffs.id"), nullable=True, index=True
     )
+    helper_staff_id: Mapped[Optional[int]] = mapped_column(
+        Integer, ForeignKey("staffs.id"), nullable=True, index=True
+    )
+    scheduled_date: Mapped[Optional[DateType]] = mapped_column(Date, nullable=True)
+    scheduled_start: Mapped[Optional[str]] = mapped_column(String(8), nullable=True)
     status: Mapped[str] = mapped_column(
         String(32), nullable=False, default="scheduled", server_default="scheduled"
     )
@@ -2556,9 +2565,9 @@ class TransportTrip(Base, TimestampMixin):
 
 
 class TransportGpsPoint(Base, TimestampMixin):
-    """GPS breadcrumb for a trip. Retention cron not implemented; see docs.
+    """GPS breadcrumb for a trip.
 
-    Optional expires_at may be set by writers using GPS_RETENTION_DAYS; purge is manual/cron.
+    Writers set expires_at from GPS_RETENTION_DAYS. The API background job purges expired points.
     """
 
     __tablename__ = "transport_gps_points"
@@ -2910,6 +2919,42 @@ class SchoolFormField(Base, TimestampMixin):
     options_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     deleted_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+
+
+class SchoolFormFieldValue(Base, TimestampMixin):
+    __tablename__ = "school_form_field_values"
+    __table_args__ = (
+        Index(
+            "uq_school_form_field_values_entity_field",
+            "school_id",
+            "field_id",
+            "entity_type",
+            "entity_id",
+            unique=True,
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    school_id: Mapped[int] = mapped_column(Integer, ForeignKey("schools.id"), nullable=False, index=True)
+    field_id: Mapped[int] = mapped_column(Integer, ForeignKey("school_form_fields.id"), nullable=False, index=True)
+    entity_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    entity_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    value: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+
+
+class SchoolEmailSend(Base, TimestampMixin):
+    __tablename__ = "school_email_sends"
+    __table_args__ = (Index("ix_school_email_sends_status", "school_id", "status"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    school_id: Mapped[int] = mapped_column(Integer, ForeignKey("schools.id"), nullable=False, index=True)
+    template_id: Mapped[Optional[int]] = mapped_column(Integer, ForeignKey("school_email_templates.id"), nullable=True)
+    audience: Mapped[str] = mapped_column(String(32), nullable=False)
+    recipient_email: Mapped[str] = mapped_column(String(255), nullable=False)
+    recipient_name: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    subject: Mapped[str] = mapped_column(String(255), nullable=False)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="pending", server_default="pending")
+    error: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
 
 
 class ContactInquiry(Base, TimestampMixin):

@@ -10,7 +10,8 @@
  */
 import { listRows, getOne, replace, staffDirectory, type StaffRef } from "@/lib/extras/api";
 import type { LeaveRequest, LeaveStatus, LeaveType } from "@/lib/operations/types";
-import { num, optStr, send, str, type Raw } from "@/lib/teaching/client";
+import { peopleService, type Employee, type Student, type StudentRow, type StoredFile } from "@/lib/people";
+import { num, optStr, send, settleLimited, str, type Raw } from "@/lib/teaching/client";
 import { invalid } from "@/lib/ops/store";
 
 export const LEAVE_STATUS: Record<LeaveStatus, string> = { 0: "Pending", 1: "Approved", 2: "Rejected", 3: "Cancelled" };
@@ -163,8 +164,72 @@ export async function serverBalances(userId: number, year: number): Promise<{ ty
   }));
 }
 
+const LEAVE_DOCUMENT = /leave|medical|sick|application|supporting/i;
+
+function leaveDocument(files: StoredFile[] | undefined): StoredFile | null {
+  return files?.find((file) => LEAVE_DOCUMENT.test(`${file.title} ${file.file_name}`)) ?? null;
+}
+
+/** Names, class, employee id and similar details the leave list may leave out. */
+export async function enrichLeaveRows(rows: Raw[]): Promise<Raw[]> {
+  const [people, types] = await Promise.all([staffDirectory(), loadLeaveTypes().catch(() => [] as LeaveType[])]);
+  const studentIds = [...new Set(rows.map((row) => num(row.student_id)).filter(Boolean))];
+  const loaded = await settleLimited(
+    studentIds.map((id) => () => peopleService("students").getStudent(id).catch(() => null)),
+    4,
+  );
+  const students = new Map<number, Student>();
+  loaded.forEach((result, index) => {
+    if (result.ok && result.value) students.set(studentIds[index], result.value);
+  });
+  const staffNeeded = [...new Set(rows.filter((row) => !num(row.student_id)).map((row) => num(row.user_id)).filter(Boolean))];
+  const staffLoaded = await settleLimited(
+    staffNeeded.map((userId) => async () => {
+      const person = people.find((item) => item.user_id === userId);
+      if (!person) return null;
+      return peopleService(person.kind === "teacher" ? "teachers" : "staff").getEmployee(person.kind === "teacher" ? "teachers" : "staff", person.user_id).catch(() => null);
+    }),
+    4,
+  );
+  const employees = new Map<number, Employee>();
+  staffLoaded.forEach((result, index) => {
+    if (result.ok && result.value) employees.set(staffNeeded[index], result.value);
+  });
+  return rows.map((row) => {
+    const person = people.find((item) => item.user_id === num(row.user_id));
+    const student = students.get(num(row.student_id));
+    const employee = employees.get(num(row.user_id));
+    const document = leaveDocument(student?.documents ?? employee?.documents);
+    const from = str(row.from_date).slice(0, 10);
+    const to = str(row.to_date).slice(0, 10);
+    const legacy = splitReason(str(row.reason ?? row.name), types);
+    const type = optStr(row.leave_type) ?? legacy.type;
+    const kindRaw = optStr(row.kind);
+    const kind = kindRaw === "student" || kindRaw === "teacher" || kindRaw === "staff" ? kindRaw : num(row.student_id) ? "student" : kindOf(num(row.user_id), people);
+    return {
+      ...row,
+      person_name: optStr(row.person_name) ?? student?.name ?? person?.name ?? row.person_name,
+      admission_no: optStr(row.admission_no) ?? student?.admission_no ?? row.admission_no,
+      class_name: optStr(row.class_name) ?? student?.class_name ?? row.class_name,
+      section_name: optStr(row.section_name) ?? student?.section_name ?? row.section_name,
+      employee_id: optStr(row.employee_id) ?? person?.employee_code ?? row.employee_id,
+      designation: optStr(row.designation) ?? person?.designation ?? row.designation,
+      department: optStr(row.department) ?? person?.department ?? row.department,
+      document_title: optStr(row.document_title) ?? document?.title ?? null,
+      document_url: optStr(row.document_url) ?? document?.url ?? null,
+      kind,
+      days: num(row.days) || leaveDays(from, to),
+      leave_type: type,
+      reason: optStr(row.leave_type) ? str(row.reason ?? row.name) : legacy.type ? legacy.reason : str(row.reason ?? row.name),
+      from_date: from || row.from_date,
+      to_date: to || row.to_date,
+    };
+  });
+}
+
 export async function loadLeaves(types: LeaveType[]): Promise<LeaveRequest[]> {
-  const [rows, people] = await Promise.all([listRows("/academics/leaves"), staffDirectory()]);
+  const [raw, people] = await Promise.all([listRows("/academics/leaves"), staffDirectory()]);
+  const rows = await enrichLeaveRows(raw);
   return rows
     .map((row): LeaveRequest => {
       const userId = num(row.user_id);
@@ -173,17 +238,27 @@ export async function loadLeaves(types: LeaveType[]): Promise<LeaveRequest[]> {
       const reason = optStr(row.leave_type) ? str(row.reason ?? row.name) : legacy.reason;
       const from = str(row.from_date).slice(0, 10);
       const to = str(row.to_date).slice(0, 10);
+      const kind = optStr(row.kind);
       return {
         id: num(row.id),
         user_id: userId,
-        person_name: people.find((person) => person.user_id === userId)?.name ?? `User #${userId}`,
-        kind: row.student_id !== null && row.student_id !== undefined ? "student" : kindOf(userId, people),
+        person_name: optStr(row.person_name) ?? people.find((person) => person.user_id === userId)?.name ?? `User #${userId}`,
+        kind: kind === "student" || kind === "teacher" || kind === "staff" ? kind : row.student_id !== null && row.student_id !== undefined ? "student" : kindOf(userId, people),
         leave_type: type,
         reason,
         from_date: from,
         to_date: to,
-        days: leaveDays(from, to),
+        days: num(row.days) || leaveDays(from, to),
         status: ([1, 2, 3].includes(num(row.status)) ? num(row.status) : 0) as LeaveStatus,
+        remarks: optStr(row.remarks),
+        admission_no: optStr(row.admission_no),
+        employee_id: optStr(row.employee_id),
+        class_name: optStr(row.class_name),
+        section_name: optStr(row.section_name),
+        designation: optStr(row.designation),
+        department: optStr(row.department),
+        document_title: optStr(row.document_title),
+        document_url: optStr(row.document_url),
       };
     })
     .sort((a, b) => a.status - b.status || b.from_date.localeCompare(a.from_date));
@@ -194,8 +269,9 @@ export type LeaveDecision = "approve" | "reject" | "cancel";
 const DECISION_ERROR: Record<LeaveDecision, string> = { approve: "Unable to approve the leave.", reject: "Unable to reject the leave.", cancel: "Unable to cancel the leave." };
 
 /** Approve, reject or cancel a pending leave. */
-export async function decideLeave(id: number, decision: LeaveDecision): Promise<void> {
-  await send("POST", `/school-admin/academics/leaves/${id}/${decision}`, undefined, DECISION_ERROR[decision]);
+export async function decideLeave(id: number, decision: LeaveDecision, remarks?: string): Promise<void> {
+  const body = remarks?.trim() ? { remarks: remarks.trim() } : {};
+  await send("POST", `/school-admin/academics/leaves/${id}/${decision}`, body, DECISION_ERROR[decision]);
 }
 
 export type LeaveInput = { user_id: number; leave_type: string; leave_type_id?: number; reason: string; from_date: string; to_date: string; session_year_id: number };

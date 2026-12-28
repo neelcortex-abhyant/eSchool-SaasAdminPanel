@@ -28,6 +28,10 @@ function isPublicPath(pathname: string): boolean {
   if (pathname === "/site" || pathname.startsWith("/site/")) {
     return true;
   }
+  // Anyone with a certificate link can check whether it is still valid.
+  if (pathname === "/verify" || pathname.startsWith("/verify/")) {
+    return true;
+  }
   // Allow hash-only marketing anchors when requested as bare paths later.
   return PUBLIC_PREFIXES.some((p) => p !== "/" && pathname.startsWith(p));
 }

@@ -30,17 +30,33 @@ export function parseIdCardSettings(raw: Raw | null | undefined): IdCardSettings
   return { student: sides(stored.student) ?? shared, staff: sides(stored.staff) ?? shared };
 }
 
-/** The PUT body for both layouts. */
-export function idCardBody(settings: IdCardSettings): Raw {
+/** Certificate signature image stored with the ID card settings JSON. */
+export function parseCertificateSignature(raw: Raw | null | undefined): string {
+  try {
+    const text = raw?.show_fields_json;
+    const parsed = typeof text === "string" && text ? JSON.parse(text) : raw?.show_fields;
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && typeof (parsed as { signature?: unknown }).signature === "string") {
+      return String((parsed as { signature: string }).signature).trim();
+    }
+  } catch {
+    // Ignore settings that are not our JSON.
+  }
+  return typeof raw?.signature === "string" ? raw.signature.trim() : "";
+}
+
+/** The PUT body for both layouts, keeping any saved certificate signature. */
+export function idCardBody(settings: IdCardSettings, signature = ""): Raw {
   const clean = (value: CardSides) => ({ front: value.front.trim(), back: value.back.trim() });
+  const show_fields: Raw = { student: clean(settings.student), staff: clean(settings.staff) };
+  if (signature.trim()) show_fields.signature = signature.trim();
   return {
     front_template: clean(settings.student).front || null,
     back_template: clean(settings.student).back || null,
-    show_fields: { student: clean(settings.student), staff: clean(settings.staff) },
+    show_fields,
   };
 }
 
 export const CARD_PLACEHOLDERS: Record<CardKind, string[]> = {
-  student: ["{name}", "{class}", "{roll_number}", "{admission_no}", "{guardian}", "{session}"],
+  student: ["{name}", "{class}", "{section}", "{roll_number}", "{admission_no}", "{guardian}", "{session}"],
   staff: ["{name}", "{designation}", "{employee_id}", "{department}"],
 };

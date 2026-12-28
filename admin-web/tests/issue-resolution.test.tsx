@@ -1,4 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
+import { certificatePlaceholderValues } from "@/lib/certificatePdf";
+import { certificateVerifyHref, certificateVerifyPath, certificateVerifyToken } from "@/lib/certificateVerify";
+import { simplePdf } from "@/lib/simplePdf";
 import { readRecord, readTable, tableCsv, tablePrintHtml, tableText, whatsappUrl } from "@/lib/tableExport";
 import { cardProblems, cardToInput, duplicateCard, moveCard, newCard, saveAllCards, type BulkCard } from "@/lib/teaching/bulkQuestions";
 
@@ -23,6 +26,18 @@ describe("table export (shared Download / PDF / Share)", () => {
     ]);
   });
 
+  it("keeps a space between a name and the admission details stacked under it", () => {
+    const el = table(`
+      <thead><tr><th>Student</th><th>Route</th></tr></thead>
+      <tbody>
+        <tr><td><div><strong>Adarsh Mishra</strong><div class="muted">0001 · Class 5 A</div></div></td><td>Suncity</td></tr>
+      </tbody>`);
+    expect(readRecord(el, el.tBodies[0].rows[0])).toEqual([
+      { label: "Student", value: "Adarsh Mishra 0001 · Class 5 A" },
+      { label: "Route", value: "Suncity" },
+    ]);
+  });
+
   it("makes CSV and escapes HTML in the print view", () => {
     const data = { headers: ["Name", "Note"], rows: [["<b>Asha</b>", 'Says "hi", ok']] };
     expect(tableCsv(data)).toContain('"Says ""hi"", ok"');
@@ -38,6 +53,29 @@ describe("table export (shared Download / PDF / Share)", () => {
     expect(whatsappUrl("Hi there", "098765 43210")).toBe("https://wa.me/919876543210?text=Hi%20there");
     expect(whatsappUrl("Hi", "+44 7700 900123")).toBe("https://wa.me/447700900123?text=Hi");
     expect(whatsappUrl("Hi")).toBe("https://wa.me/?text=Hi");
+  });
+});
+
+describe("public certificate verification links", () => {
+  it("turns the API path into a page anyone can open", () => {
+    expect(certificateVerifyToken("/api/v1/public/certificates/verify/abc123token")).toBe("abc123token");
+    expect(certificateVerifyPath("/api/v1/public/certificates/verify/abc123token")).toBe("/verify/certificate/abc123token");
+    expect(certificateVerifyHref("/verify/certificate/abc123token", "https://school.example")).toBe("https://school.example/verify/certificate/abc123token");
+    expect(certificateVerifyHref("abc123tokenvalue", "https://school.example")).toBe("https://school.example/verify/certificate/abc123tokenvalue");
+  });
+});
+
+describe("certificate PDF fallback", () => {
+  it("fills {name} from the issued student snapshot", () => {
+    expect(certificatePlaceholderValues({ student_name: "Adarsh Mishra", admission_no: "0001" })).toMatchObject({
+      name: "Adarsh Mishra",
+      student_name: "Adarsh Mishra",
+    });
+  });
+
+  it("builds a PDF file from certificate lines", () => {
+    const bytes = simplePdf(["Delhi Public School", "Achievement", "Certificate No: 2", "Student: Adarsh Mishra"]);
+    expect(String.fromCharCode(...bytes.slice(0, 5))).toBe("%PDF-");
   });
 });
 
@@ -137,6 +175,13 @@ describe("question CSV import and draft (IE-028)", () => {
       [2, "mcq", []],
       [3, "true_false", []],
       [4, "assertion_reason", []],
+      [5, "fill_blank", []],
+      [6, "short_answer", []],
+      [7, "long_answer", []],
+      [8, "matching", []],
+      [9, "ordering", []],
+      [10, "multiple_correct", []],
+      [11, "case", []],
     ]);
     expect(result.cards[0].card).toMatchObject({ subject: "Mathematics", correct: 1, choices: ["12", "15", "16", "10"] });
     expect(result.cards[1].card.correct).toBe(0);
@@ -147,7 +192,7 @@ describe("question CSV import and draft (IE-028)", () => {
     const { cardsFromCsv } = await import("@/lib/teaching/bulkQuestions");
     const rows = [
       ["type", "subject", "marks", "question", "choice_1", "choice_2", "correct"],
-      ["matching", "", "1", "Match these", "", "", ""],
+      ["essay", "", "1", "Write an essay", "", "", ""],
       ["mcq", "Geography", "1", "Capital?", "Delhi", "Pune", "9"],
       ["true_false", "", "0", "Sky is blue", "", "", "maybe"],
     ];

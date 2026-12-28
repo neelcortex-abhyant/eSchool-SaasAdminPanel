@@ -8,7 +8,9 @@ import { SelectField, TextAreaField, TextField } from "@/components/ui/Fields";
 import { FormModal } from "@/components/ui/FormModal";
 import { useFormErrors, useOptions } from "@/components/ui/hooks";
 import { useToast } from "@/components/ui/Toasts";
-import { ExtrasPage } from "@/components/extras/Frame";
+import { ExtrasPage, StudentSearch } from "@/components/extras/Frame";
+import { staffDirectory, type StaffRef } from "@/lib/extras/api";
+import type { StudentRow } from "@/lib/people";
 import { Chip, Stat, type ChipTone, StatusChip } from "@/components/ui/Badge";
 import { useCurrentSessionId } from "@/components/teaching/Pickers";
 import { errorMessage } from "@/lib/academics";
@@ -362,12 +364,15 @@ function NotificationForm({ onClose, onSent }: { onClose: () => void; onSent: ()
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
   const [audience, setAudience] = useState<Audience[]>(["parents"]);
+  const [student, setStudent] = useState<StudentRow | null>(null);
+  const [staffId, setStaffId] = useState("");
+  const staff = useOptions(useCallback(() => staffDirectory(), []));
   const submit = useSubmitOnce();
   const errors = useFormErrors();
   return (
     <FormModal
       title="Send notification"
-      description="Goes to the school's apps straight away."
+      description="Goes to the school's apps straight away. Choose a student or staff member to notify that person only."
       error={errors.formError}
       saving={submit.busy}
       submitLabel="Send"
@@ -375,7 +380,7 @@ function NotificationForm({ onClose, onSent }: { onClose: () => void; onSent: ()
         void submit.run(async () => {
           errors.clear();
           try {
-            await sendNotification({ title, body, audience });
+            await sendNotification({ title, body, audience, student_id: student?.id, staff_id: staffId ? Number(staffId) : undefined });
             onSent();
           } catch (caught) {
             errors.fromError(caught, "Unable to send the notification.");
@@ -387,6 +392,14 @@ function NotificationForm({ onClose, onSent }: { onClose: () => void; onSent: ()
       <TextField id="nt-title-input" label="Title" required maxLength={255} value={title} onChange={setTitle} error={errors.fieldErrors.title} span />
       <TextAreaField id="nt-body" label="Message" required rows={4} value={body} onChange={setBody} error={errors.fieldErrors.body} span />
       <AudiencePicker value={audience} onChange={setAudience} error={errors.fieldErrors.audience} />
+      <StudentSearch id="nt-student" label="One student and family (optional)" value={student} onChange={setStudent} />
+      <SelectField
+        id="nt-staff"
+        label="One employee (optional)"
+        value={staffId}
+        onChange={setStaffId}
+        options={[{ value: "", label: "Everyone in the audience above" }, ...staff.options.map((person: StaffRef) => ({ value: String(person.staff_id), label: person.name }))]}
+      />
     </FormModal>
   );
 }

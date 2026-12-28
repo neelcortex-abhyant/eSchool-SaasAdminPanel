@@ -101,7 +101,7 @@ def test_certificate_verify_path_is_opaque():
     token = _new_verification_token()
     url = _certificate_verify_path(token)
     assert token in url
-    assert "/api/v1/public/certificates/verify/" in url
+    assert "/verify/certificate/" in url
     assert "student" not in url.lower()
     assert "staff" not in url.lower()
 

@@ -20,6 +20,12 @@ const minimal: SchoolSite = {
   theme_primary: null,
   theme_secondary: null,
   about: null,
+  web_heading: null,
+  web_text: null,
+  about_heading: null,
+  about_text: null,
+  contact_heading: null,
+  contact_text: null,
   admissions_open: true,
   status: "pending_approval",
   setup_complete: false,
@@ -45,6 +51,27 @@ describe("SchoolLanding", () => {
     expect(screen.getByText("We teach.")).toBeTruthy();
     expect(screen.getByRole("link", { name: "+91 98765 43210" }).getAttribute("href")).toBe("tel:+919876543210");
     expect((container.firstChild as HTMLElement).style.getPropertyValue("--site-primary")).toBe("#1d4ed8");
+  });
+
+  it("shows website and contact content from the school CMS", () => {
+    const cms: SchoolSite = {
+      ...minimal,
+      status: "active",
+      setup_complete: true,
+      web_heading: "Learn with us",
+      web_text: "A calm campus for every child.",
+      about_heading: "Our story",
+      about_text: "Founded by local teachers.",
+      contact_heading: "Visit the office",
+      contact_text: "Weekdays 8am to 2pm.",
+    };
+    render(<SchoolLanding site={cms} loginUrl="/login" appUrl="" />);
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Learn with us");
+    expect(screen.getByText("A calm campus for every child.")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Our story" })).toBeTruthy();
+    expect(screen.getByText("Founded by local teachers.")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Visit the office" })).toBeTruthy();
+    expect(screen.getByText("Weekdays 8am to 2pm.")).toBeTruthy();
   });
 });
 

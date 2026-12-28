@@ -32,6 +32,7 @@ from app.services.mobile_auth import (
     validation_error,
 )
 from app.services.v1.school_academics import AcademicError
+from app.services.v1 import school_messaging as messaging
 
 router = APIRouter(tags=["mobile-portal"])
 
@@ -643,6 +644,57 @@ async def student_id_card(
     return _pdf(payload, "student-id-card.pdf")
 
 
+# --- Student leave ---
+
+
+@router.get("/student/leave")
+async def student_list_leave(
+    tenant: Tuple[Session, User, School] = Depends(require_student_user),
+):
+    db, user, school = tenant
+    student = portal.student_for_user(db, user, school.id)
+    if student is None:
+        return fail("Unauthenticated.", code=401)
+    return flutter.list_student_leaves(db, school, student)
+
+
+@router.post("/student/leave")
+async def student_apply_leave(
+    request: Request,
+    tenant: Tuple[Session, User, School] = Depends(require_student_user),
+):
+    db, user, school = tenant
+    student = portal.student_for_user(db, user, school.id)
+    if student is None:
+        return fail("Unauthenticated.", code=401)
+    form = await request.form()
+    body = {k: form.get(k) for k in form.keys()}
+    return flutter.apply_student_leave(db, school, user, student, body)
+
+
+@router.post("/student/leave/cancel")
+async def student_cancel_leave(
+    request: Request,
+    tenant: Tuple[Session, User, School] = Depends(require_student_user),
+):
+    db, user, school = tenant
+    student = portal.student_for_user(db, user, school.id)
+    if student is None:
+        return fail("Unauthenticated.", code=401)
+    content_type = (request.headers.get("content-type") or "").lower()
+    if "application/json" in content_type:
+        payload = await request.json()
+        leave_id = payload.get("leave_id") if isinstance(payload, dict) else None
+    else:
+        form = await request.form()
+        leave_id = form.get("leave_id")
+    try:
+        leave_id_int = int(leave_id)
+    except (TypeError, ValueError):
+        return validation_error("The leave id field is required.")
+    return flutter.cancel_own_student_leave(db, school, student, leave_id_int)
+
+
 # --- Parent leave ---
 
 
@@ -765,10 +817,13 @@ async def parent_fees_receipt(
 @router.post("/parent/fees/compulsory/pay")
 @router.post("/parent/fees/optional/pay")
 async def parent_fees_gateway_pay(
+    request: Request,
     tenant: Tuple[Session, User, School] = Depends(require_guardian_user),
 ):
-    del tenant
-    return flutter.parent_gateway_pay_unavailable()
+    db, user, school = tenant
+    form = await request.form()
+    body = {k: form.get(k) for k in form.keys()}
+    return flutter.parent_gateway_pay(db, school, user, body)
 
 
 @router.post("/parent/fees/manual/compulsory/pay")
@@ -893,8 +948,6 @@ async def chat_users(
             cid = int(child_id)
         except (TypeError, ValueError):
             cid = None
-    if _is_staff_only(db, user):
-        return _staff_not_allowed()
     return flutter.chat_users(db, school, user, role=role, child_id=cid, page=page or 1)
 
 
@@ -904,8 +957,6 @@ async def chat_history(
     tenant: Tuple[Session, User, School] = Depends(require_tenant_user),
 ):
     db, user, school = tenant
-    if _is_staff_only(db, user):
-        return _staff_not_allowed()
     return flutter.chat_history(db, school, user, page=page or 1)
 
 
@@ -933,7 +984,69 @@ async def chat_post_message(
     except (TypeError, ValueError):
         return validation_error("The receiver id field is required.")
     message = str(form.get("message") or "")
-    return flutter.chat_send_message(db, school, user, receiver_id=receiver_id, message=message)
+    files = []
+    for key in form.keys():
+        if not str(key).startswith("files"):
+            continue
+        for item in form.getlist(key):
+            if hasattr(item, "read"):
+                files.append({"filename": getattr(item, "filename", None), "data": await item.read()})
+    return flutter.chat_send_message(db, school, user, receiver_id=receiver_id, message=message, files=files)
+
+
+@router.get("/message/attachment")
+async def chat_download_attachment(
+    message_id: int = Query(...),
+    storage_key: str = Query(...),
+    tenant: Tuple[Session, User, School] = Depends(require_tenant_user),
+):
+    db, user, school = tenant
+    staff = flutter._is_staff_actor(db, user) and portal.student_for_user(db, user, school.id) is None
+    parent, _student = flutter._resolve_parent_student_for_chat(db, school, user)
+    if not staff and parent is None:
+        return fail("Chat is unavailable for this account", code=422)
+    try:
+        payload, content_type, filename = messaging.download_message_attachment(
+            db,
+            school.id,
+            message_id,
+            storage_key,
+            role="teacher" if staff else "parent",
+            user_id=user.id if staff else parent.id,
+        )
+    except AcademicError as exc:
+        return fail(exc.detail, code=exc.status_code)
+    return Response(
+        content=payload,
+        media_type=content_type or "application/octet-stream",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.get("/message/file")
+async def chat_public_attachment_file(
+    token: str = Query(...),
+    db: Session = Depends(central_db),
+):
+    payload_meta = flutter.read_chat_attachment_token(token)
+    if not payload_meta:
+        return fail("Attachment link is invalid or expired", code=404)
+    try:
+        payload, content_type, filename = messaging.download_message_attachment(
+            db,
+            int(payload_meta.get("school_id") or 0),
+            int(payload_meta.get("message_id") or 0),
+            str(payload_meta.get("storage_key") or ""),
+            role="admin",
+            user_id=0,
+        )
+    except AcademicError as exc:
+        return fail(exc.detail, code=exc.status_code)
+    return Response(
+        content=payload,
+        media_type=content_type or "application/octet-stream",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 @router.post("/message/read")
@@ -1053,9 +1166,29 @@ async def transportation_live_route(
 
 @router.post("/transportation/live-tracking/link")
 async def transportation_live_tracking_link(
+    request: Request,
     tenant: Tuple[Session, User, School] = Depends(require_tenant_user),
 ):
-    return fail("Live tracking link is not configured for this deployment", code=422)
+    from app.services import mobile_live_tracking as tracking
+
+    db, user, school = tenant
+    requested = None
+    content_type = (request.headers.get("content-type") or "").lower()
+    if "application/json" in content_type:
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        if isinstance(body, dict):
+            requested = body.get("user_id")
+    else:
+        form = await request.form()
+        requested = form.get("user_id")
+    try:
+        requested_id = int(requested) if requested not in (None, "") else None
+    except (TypeError, ValueError):
+        requested_id = None
+    return tracking.mint_tracking_link(db, school, user, requested_id)
 
 
 @router.get("/transport/user/attendance-list")

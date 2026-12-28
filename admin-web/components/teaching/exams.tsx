@@ -138,7 +138,15 @@ const blankChoices = (): Choice[] => [
   { choice_text: "", is_correct: false },
 ];
 
-/** Editor for one multiple-choice question: 2–8 choices with exactly one correct answer. */
+const TYPED_TYPES = new Set(["fill_blank", "short_answer", "long_answer"]);
+
+function splitStored(text: string, sep: string): [string, string] {
+  const at = text.indexOf(sep);
+  if (at < 0) return [text, ""];
+  return [text.slice(0, at), text.slice(at + sep.length)];
+}
+
+/** Editor for one bank or exam question. */
 export function QuestionForm({
   title,
   question,
@@ -158,18 +166,28 @@ export function QuestionForm({
   const [text, setText] = useState(question?.question_text ?? "");
   const [topic, setTopic] = useState(question?.topic ?? "");
   const [marks, setMarks] = useState(question ? String(question.marks) : "1");
+  const [questionType, setQuestionType] = useState<NonNullable<QuestionInput["question_type"]>>(question?.question_type || "mcq");
   const [choices, setChoices] = useState<Choice[]>(question ? question.choices.map((c) => ({ choice_text: c.choice_text, is_correct: c.is_correct })) : blankChoices());
   const [saving, setSaving] = useState(false);
   const errors = useFormErrors();
+  const typed = TYPED_TYPES.has(questionType || "mcq");
+  const multi = questionType === "multiple_correct";
+  const matching = questionType === "matching";
+  const ordering = questionType === "ordering";
+  const caseType = questionType === "case";
 
   function update(index: number, patch: Partial<Choice>) {
-    setChoices((list) => list.map((choice, i) => (i === index ? { ...choice, ...patch } : patch.is_correct ? { ...choice, is_correct: false } : choice)));
+    setChoices((list) => list.map((choice, i) => {
+      if (i !== index) return multi || typed || matching || ordering || caseType ? choice : patch.is_correct ? { ...choice, is_correct: false } : choice;
+      return { ...choice, ...patch };
+    }));
   }
 
   async function submit() {
-    const input: QuestionInput = { question_text: text, topic: topic.trim() || null, marks: Number(marks), sort_order: question?.sort_order ?? nextOrder, choices };
+    const prepared = choices.map((choice) => ({ ...choice, is_correct: typed || matching || ordering || caseType ? true : choice.is_correct }));
+    const input: QuestionInput = { question_text: text, topic: topic.trim() || null, marks: Number(marks), sort_order: question?.sort_order ?? nextOrder, question_type: questionType, choices: prepared };
     const problems = questionProblems(input);
-    if (choices.some((choice) => choice.is_correct && !choice.choice_text.trim())) problems.choices = "The choice marked correct is empty.";
+    if (prepared.some((choice) => choice.is_correct && !choice.choice_text.trim())) problems.choices = "The choice marked correct is empty.";
     if (Object.keys(problems).length) {
       errors.setFieldErrors(problems);
       errors.setFormError("");
@@ -187,35 +205,69 @@ export function QuestionForm({
 
   return (
     <FormModal title={title} error={errors.formError} saving={saving} submitLabel="Save question" wide onSubmit={() => void submit()} onClose={onClose}>
-      <TextAreaField id="q-text" label="Question" required span rows={3} maxLength={5000} value={text} onChange={setText} error={errors.fieldErrors.question_text} />
+      <TextAreaField id="q-text" label={caseType ? "Passage" : "Question"} required span rows={3} maxLength={5000} value={text} onChange={setText} error={errors.fieldErrors.question_text} />
       <TextField id="q-marks" label="Marks" type="number" min="0.5" required value={marks} onChange={setMarks} error={errors.fieldErrors.marks} />
       <TextField id="q-topic" label="Topic" maxLength={120} value={topic} onChange={setTopic} />
+      <label className="form-field" htmlFor="q-type">
+        <span className="field-label">Type</span>
+        <select id="q-type" value={questionType} onChange={(event) => {
+          const next = (event.target.value || "mcq") as NonNullable<QuestionInput["question_type"]>;
+          setQuestionType(next);
+          if (TYPED_TYPES.has(next || "mcq")) setChoices([{ choice_text: choices[0]?.choice_text || "", is_correct: true }]);
+          else if (next === "matching") setChoices([{ choice_text: " => ", is_correct: true }, { choice_text: " => ", is_correct: true }]);
+          else if (next === "case") setChoices([{ choice_text: " ||| ", is_correct: true }, { choice_text: " ||| ", is_correct: true }]);
+          else if (choices.length < 2) setChoices(blankChoices());
+        }}>
+          <option value="mcq">Multiple choice</option>
+          <option value="true_false">True / False</option>
+          <option value="assertion_reason">Assertion and reason</option>
+          <option value="fill_blank">Fill in the blank</option>
+          <option value="short_answer">Short answer</option>
+          <option value="long_answer">Long answer</option>
+          <option value="multiple_correct">Multiple correct answers</option>
+          <option value="matching">Matching</option>
+          <option value="ordering">Ordering</option>
+          <option value="case">Case or passage</option>
+        </select>
+      </label>
       <fieldset className="form-field field-span teach-choices">
-        <legend>Answer choices * <span className="muted">(select the correct one)</span></legend>
-        {choices.map((choice, index) => (
-          <div key={index} className="teach-choice">
-            <input type="radio" name="q-correct" id={`q-correct-${index}`} checked={choice.is_correct} onChange={() => update(index, { is_correct: true })} aria-label={`Choice ${index + 1} is correct`} />
-            <input
-              type="text"
-              aria-label={`Choice ${index + 1}`}
-              placeholder={`Choice ${index + 1}`}
-              maxLength={1000}
-              value={choice.choice_text}
-              onChange={(event) => update(index, { choice_text: event.target.value })}
-            />
-            <button className="link-btn" type="button" disabled={choices.length <= 2} onClick={() => setChoices((list) => {
-              const next = list.filter((_, i) => i !== index);
-              if (!next.some((c) => c.is_correct)) next[0] = { ...next[0], is_correct: true };
-              return next;
-            })}>
-              Remove<span className="acad-sr"> choice {index + 1}</span>
-            </button>
-          </div>
-        ))}
-        <button className="link-btn" type="button" disabled={choices.length >= MAX_CHOICES} onClick={() => setChoices((list) => [...list, { choice_text: "", is_correct: false }])}>
-          + Add choice
+        <legend>{typed ? "Model answer *" : matching ? "Matching pairs *" : ordering ? "Items in the correct order *" : caseType ? "Sub-questions *" : "Answer choices *"} <span className="muted">{typed ? "(accepted answer)" : multi ? "(select every correct choice)" : "(select the correct one)"}</span></legend>
+        {choices.map((choice, index) => {
+          const [left, right] = matching ? splitStored(choice.choice_text, " => ") : caseType ? splitStored(choice.choice_text, " ||| ") : [choice.choice_text, ""];
+          return (
+            <div key={index} className="teach-choice">
+              {typed || matching || ordering || caseType ? null : (
+                <input type={multi ? "checkbox" : "radio"} name="q-correct" id={`q-correct-${index}`} checked={choice.is_correct} onChange={() => update(index, { is_correct: multi ? !choice.is_correct : true })} aria-label={`Choice ${index + 1} is correct`} />
+              )}
+              {matching || caseType ? (
+                <>
+                  <input type="text" aria-label={matching ? `Left ${index + 1}` : `Sub-question ${index + 1}`} placeholder={matching ? "Left" : "Sub-question"} maxLength={1000} value={left} onChange={(event) => update(index, { choice_text: matching ? `${event.target.value} => ${right}` : `${event.target.value} ||| ${right}` })} />
+                  <input type="text" aria-label={matching ? `Right ${index + 1}` : `Answer ${index + 1}`} placeholder={matching ? "Right" : "Model answer"} maxLength={1000} value={right} onChange={(event) => update(index, { choice_text: matching ? `${left} => ${event.target.value}` : `${left} ||| ${event.target.value}` })} />
+                </>
+              ) : (
+                <input
+                  type="text"
+                  aria-label={`Choice ${index + 1}`}
+                  placeholder={typed ? "Model answer" : ordering ? `Item ${index + 1}` : `Choice ${index + 1}`}
+                  maxLength={1000}
+                  value={choice.choice_text}
+                  onChange={(event) => update(index, { choice_text: event.target.value })}
+                />
+              )}
+              <button className="link-btn" type="button" disabled={choices.length <= (typed ? 1 : 2)} onClick={() => setChoices((list) => {
+                const next = list.filter((_, i) => i !== index);
+                if (!next.some((c) => c.is_correct)) next[0] = { ...next[0], is_correct: true };
+                return next;
+              })}>
+                Remove<span className="acad-sr"> choice {index + 1}</span>
+              </button>
+            </div>
+          );
+        })}
+        <button className="link-btn" type="button" disabled={choices.length >= MAX_CHOICES || typed} onClick={() => setChoices((list) => [...list, { choice_text: matching ? " => " : caseType ? " ||| " : "", is_correct: matching || ordering || caseType }])}>
+          + Add {matching ? "pair" : caseType ? "sub-question" : "choice"}
         </button>
-        {errors.fieldErrors.choices ? <p className="field-error">{errors.fieldErrors.choices}</p> : <p className="field-hint">2 to {MAX_CHOICES} choices, exactly one correct.</p>}
+        {errors.fieldErrors.choices ? <p className="field-error">{errors.fieldErrors.choices}</p> : <p className="field-hint">{typed ? "One accepted model answer." : matching ? "2 to 8 left/right pairs." : ordering ? "Write the items in the correct order." : caseType ? "Each sub-question has one model answer." : multi ? `2 to ${MAX_CHOICES} choices, one or more correct.` : `2 to ${MAX_CHOICES} choices, exactly one correct.`}</p>}
       </fieldset>
       {extra}
     </FormModal>

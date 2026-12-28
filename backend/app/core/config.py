@@ -148,11 +148,14 @@ class Settings(BaseSettings):
     # Local directory for Super Admin backup artifacts. Empty → backup create returns 503.
     backup_storage_path: str = ""
     backup_retention_days: int = 30
-    # Must be true to accept restore requests (still a safe no-op; does not drop Neon).
+    # Must be true to accept restore requests (records the request; does not drop Neon).
     allow_backup_restore: bool = False
 
-    # Transport GPS breadcrumb hint for expires_at on new points. No auto-purge cron yet.
+    # Transport GPS breadcrumb hint for expires_at on new points. Purged by the API scheduler.
     gps_retention_days: int = 90
+    # Background jobs inside the API process: subscription expiry and GPS retention.
+    enable_background_jobs: bool = True
+    background_jobs_interval_seconds: int = 3600
 
     # Firebase Cloud Messaging (HTTP v1). Prefer FIREBASE_SERVICE_ACCOUNT_JSON
     # (full service-account JSON). Alternately set project/client/private_key.
@@ -161,6 +164,13 @@ class Settings(BaseSettings):
     firebase_project_id: str = ""
     firebase_client_email: str = ""
     firebase_private_key: SecretStr = SecretStr("")
+    # Public API origin used in Flutter chat attachment URLs. Empty → production hostname.
+    public_api_url: str = ""
+    # Optional Laravel Reverb / Pusher HTTP API. Empty → chat stays on HTTP poll.
+    reverb_host: str = ""
+    reverb_app_id: str = ""
+    reverb_app_key: str = ""
+    reverb_app_secret: SecretStr = SecretStr("")
 
     @property
     def is_production(self) -> bool:

@@ -10,6 +10,7 @@ import { DocumentPicker, PhotoPicker, StoredDocuments, type PendingDocument } fr
 import { PasswordField } from "@/components/people/PasswordField";
 import { newPasswordProblems } from "@/components/ui/NewPassword";
 import { ParentSearch, useDuplicateParent } from "@/components/people/Pickers";
+import { CustomFieldsDraft } from "@/components/people/CustomFields";
 import { FormSection } from "@/components/people/Profile";
 import { GENDERS, peopleSupport, RELATIONSHIPS, type Gender, type GuardianChoice, type Parent, type Relationship, type StoredFile, type Student, type StudentInput } from "@/lib/people";
 import { email, focusFirstError, phone, required, todayIso, type Errors } from "@/lib/people/validate";
@@ -76,6 +77,7 @@ export type StudentFormResult = {
   input: StudentInput & { guardian?: GuardianChoice };
   photo: File | null;
   documents: PendingDocument[];
+  customValues: Record<number, string>;
 };
 
 /**
@@ -98,6 +100,7 @@ export function StudentForm({
   const [guardian, setGuardian] = useState<GuardianState>({ mode: "existing", parent: null, relationship: "", first_name: "", last_name: "", email: "", mobile: "", password: "", password_confirm: "" });
   const [photo, setPhoto] = useState<File | null>(null);
   const [documents, setDocuments] = useState<PendingDocument[]>([]);
+  const [customValues, setCustomValues] = useState<Record<number, string>>({});
   const [saving, setSaving] = useState(false);
   const [confirmDeactivate, setConfirmDeactivate] = useState(false);
   const errors = useFormErrors();
@@ -222,7 +225,7 @@ export function StudentForm({
             };
     }
     try {
-      await onSave({ input, photo, documents });
+      await onSave({ input, photo, documents, customValues });
     } catch (caught) {
       errors.fromError(caught, student ? "Unable to save the student." : "Unable to admit the student.");
       setSaving(false);
@@ -435,6 +438,16 @@ export function StudentForm({
           </>
         ) : null}
       </FormSection>
+
+      {!student ? (
+        <CustomFieldsDraft
+          entityType="student"
+          values={customValues}
+          onChange={setCustomValues}
+          sectionTitle="Additional details"
+          sectionDescription="Optional extra fields defined for students."
+        />
+      ) : null}
 
       {support.files ? (
         <FormSection title="Documents" description="Files upload after the student is saved.">

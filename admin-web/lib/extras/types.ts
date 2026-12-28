@@ -29,6 +29,13 @@ export type FieldDef = {
   defaultCurrent?: boolean;
   /** Rows for a textarea. */
   rows?: number;
+  /** Regular expression the trimmed value must match. */
+  pattern?: string;
+  patternMessage?: string;
+  /** Minimum for a number field. */
+  min?: number;
+  /** Placeholders inserted at the cursor in a textarea. */
+  insert?: string[];
 };
 
 export type ColumnDef = {
@@ -38,6 +45,18 @@ export type ColumnDef = {
   ref?: RefKind;
   /** Turn the cell value into text. */
   format?: (value: unknown, row: Raw) => string;
+};
+
+export type FilterDef = {
+  key: string;
+  label: string;
+  /** Select from listed choices, or a date bound. */
+  type?: "select" | "date";
+  options?: { value: string; label: string }[];
+  /** `from` keeps rows whose date is on or after the value; `to` keeps rows on or before. */
+  match?: "eq" | "from" | "to";
+  /** Row field used for date bounds. Defaults to `key`. */
+  field?: string;
 };
 
 /** A list of records on one server path, with add, edit and delete as the server allows. */
@@ -75,6 +94,14 @@ export type ResourceConfig = {
   familyMessage?: (row: Raw, names: (key: string) => string) => { studentId: number; subject: string; text: string } | null;
   /** A row field holding a link (meeting, file): adds Copy link, Send link and WhatsApp. */
   linkKey?: string;
+  /** Extra warning shown before delete, e.g. stored custom-field values. */
+  deleteBody?: string;
+  /** Warning shown while editing an existing record. */
+  editNote?: string;
+  /** Extra list filters besides search. */
+  filters?: FilterDef[];
+  /** Fill in names and other details the list route leaves out. */
+  mapRows?: (rows: Raw[]) => Promise<Raw[]>;
 };
 
 export type RowAction = {

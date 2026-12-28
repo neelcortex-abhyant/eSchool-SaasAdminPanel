@@ -77,7 +77,49 @@ function SettingsBody({ config }: { config: SettingsConfig }) {
           {saving ? "Saving…" : "Save settings"}
         </button>
       </div>
+      {config.path === "/whatsapp-settings" ? <WhatsAppSendBox /> : null}
     </form>
+  );
+}
+
+function WhatsAppSendBox() {
+  const toast = useToast();
+  const [to, setTo] = useState("");
+  const [message, setMessage] = useState("");
+  const [sending, setSending] = useState(false);
+  return (
+    <div className="field-span resource-card">
+      <h3>Send a WhatsApp message</h3>
+      <p className="muted">Uses the saved Meta WhatsApp credentials. Nothing is sent until you press Send.</p>
+      <label>
+        Phone number
+        <input value={to} onChange={(event) => setTo(event.target.value)} />
+      </label>
+      <label>
+        Message
+        <textarea value={message} onChange={(event) => setMessage(event.target.value)} rows={3} />
+      </label>
+      <button
+        className="btn-pill btn-pill-green-soft"
+        type="button"
+        disabled={sending || !to.trim() || !message.trim()}
+        onClick={async () => {
+          setSending(true);
+          try {
+            const { create } = await import("@/lib/extras/api");
+            await create("/whatsapp-settings/send", { to: to.trim(), message: message.trim() });
+            toast("success", "WhatsApp message sent.");
+            setMessage("");
+          } catch (caught) {
+            toast("error", caught instanceof Error ? caught.message : "Unable to send the WhatsApp message.");
+          } finally {
+            setSending(false);
+          }
+        }}
+      >
+        {sending ? "Sending…" : "Send"}
+      </button>
+    </div>
   );
 }
 

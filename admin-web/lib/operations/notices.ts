@@ -44,7 +44,8 @@ function writeMeta(meta: Meta) {
 const live = () => isOperationsLive("notices");
 
 function audienceOf(value: unknown): Audience[] {
-  const list = Array.isArray(value) ? value.map(String) : typeof value === "string" && value ? value.split(",") : [];
+  const source = value && typeof value === "object" && !Array.isArray(value) ? (value as { roles?: unknown; audience?: unknown }).roles ?? (value as { audience?: unknown }).audience : value;
+  const list = Array.isArray(source) ? source.map(String) : typeof source === "string" && source ? source.split(",") : [];
   const valid = list.filter((item): item is Audience => ["all", "students", "parents", "teachers", "staff"].includes(item));
   return valid.length ? valid : ["all"];
 }
@@ -212,10 +213,12 @@ export function notificationProblems(input: { title: string; body: string; audie
   return errors;
 }
 
-export async function sendNotification(input: { title: string; body: string; audience: Audience[] }): Promise<void> {
+export async function sendNotification(input: { title: string; body: string; audience: Audience[]; student_id?: number; staff_id?: number }): Promise<void> {
   const problems = notificationProblems(input);
   if (Object.keys(problems).length) invalid(problems);
   const body: Raw = { title: input.title.trim(), body: input.body.trim(), status: 1 };
+  if (input.student_id) body.student_id = input.student_id;
+  if (input.staff_id) body.staff_id = input.staff_id;
   if (live()) {
     await send("POST", "/school-admin/notifications", { ...body, audience: input.audience }, "Unable to send the notification.");
     return;

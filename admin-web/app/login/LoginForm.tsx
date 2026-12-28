@@ -302,7 +302,7 @@ export default function LoginForm() {
             </button>
 
             <p className="login-signup">
-              New user? <Link href="/register-school">Sign up</Link> to manage your school activities seamlessly!
+              New user? <Link href="/register-school">Sign up</Link> to manage your institute activities seamlessly!
             </p>
             <p className="login-signup">
               Student or parent? <Link href="/student">Sign in to the student portal</Link>

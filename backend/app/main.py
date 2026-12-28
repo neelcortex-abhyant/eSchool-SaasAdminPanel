@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 import uuid
@@ -25,6 +26,7 @@ from app.api.student_online_assessments import router as student_online_assessme
 from app.api.student_offline_exams import router as student_offline_exams_router
 from app.api.student_erp_reads import router as student_erp_reads_router
 from app.api.student_reads import router as student_reads_router
+from app.api.student_web_compat import router as student_web_compat_router
 from app.api.teacher_portal import router as teacher_portal_router
 from app.api.teacher_staff_flutter import router as teacher_staff_flutter_router
 from app.api.stubs import router as stub_router
@@ -63,7 +65,22 @@ async def lifespan(_app: FastAPI):
     if storage_problem:
         # Uploads will return 503 until this is fixed; say so at boot, not on first upload.
         logger.warning("document_storage_unavailable reason=%s", storage_problem)
-    yield
+    stop_jobs = asyncio.Event()
+    jobs_task = None
+    if settings.neon_configured and settings.enable_background_jobs:
+        from app.services.v1.background_jobs import background_jobs_loop
+
+        jobs_task = asyncio.create_task(background_jobs_loop(stop_jobs))
+    try:
+        yield
+    finally:
+        stop_jobs.set()
+        if jobs_task is not None:
+            jobs_task.cancel()
+            try:
+                await jobs_task
+            except asyncio.CancelledError:
+                pass
 
 
 app = FastAPI(
@@ -276,6 +293,7 @@ app.include_router(teacher_portal_router, prefix="/api")
 app.include_router(teacher_staff_flutter_router, prefix="/api")
 app.include_router(staff_and_writes_router, prefix="/api")
 app.include_router(staff_transport_router, prefix="/api")
+app.include_router(student_web_compat_router, prefix="/api")
 app.include_router(stub_router, prefix="/api")
 app.include_router(admin_router, prefix="/api/admin")
 app.include_router(admin_writes_router, prefix="/api/admin")

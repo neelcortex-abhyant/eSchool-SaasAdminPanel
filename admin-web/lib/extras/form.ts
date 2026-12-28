@@ -46,8 +46,10 @@ export function problems(fields: FieldDef[], values: Values, editing: boolean): 
     }
     if (!value) continue;
     if (field.type === "number" && Number.isNaN(Number(value))) errors[field.key] = "Enter a number.";
+    else if (field.type === "number" && field.min !== undefined && Number(value) < field.min) errors[field.key] = `Enter ${field.min} or more.`;
     if (field.type === "email" && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) errors[field.key] = "Enter a valid email address.";
     if (field.type === "url" && !/^https?:\/\/\S+$/i.test(value)) errors[field.key] = "Enter a link starting with http:// or https://.";
+    if (field.pattern && !new RegExp(field.pattern).test(value)) errors[field.key] = field.patternMessage ?? `Enter a valid ${field.label.toLowerCase()}.`;
   }
   return errors;
 }

@@ -1,17 +1,21 @@
-"""Super Admin platform backup / restore job metadata.
+"""Super Admin platform backup / restore jobs.
 
-Blocker: full ``pg_dump`` against Neon is not wired. When storage is configured we
-write an encrypted metadata-only artifact and set ``status=metadata_only``.
-Restore never drops or reloads the live database — it only records a restore request
-when ``ALLOW_BACKUP_RESTORE`` is true and confirmation == ``RESTORE``.
+When backup storage is configured, create writes a ``pg_dump`` custom-format
+artifact and marks the row
+``completed``. Restore never drops or reloads the live database — it records a
+restore request when ``ALLOW_BACKUP_RESTORE`` is true and confirmation ==
+``RESTORE``. The dump file can be downloaded for an operator-run restore.
 """
 
 from __future__ import annotations
 
 import hashlib
-import json
+import os
+import shutil
+import subprocess
 from datetime import timedelta
 from pathlib import Path
+from urllib.parse import unquote, urlparse
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -21,7 +25,6 @@ from app.models.tables import PlatformBackup
 from app.models.v1.user import User
 from app.services.v1 import audit_service
 from app.services.v1.school_academics import AcademicError, _commit, _envelope, _now, _page
-from app.services.v1 import school_secrets_crypto as secrets_crypto
 
 
 def _iso(value) -> str | None:
@@ -44,6 +47,46 @@ def _item(row: PlatformBackup) -> dict:
         "created_at": _iso(row.created_at),
         "updated_at": _iso(row.updated_at),
     }
+
+
+def _pg_dump_env(database_url: str) -> tuple[list[str], dict[str, str]]:
+    raw = (database_url or "").strip()
+    raw = raw.replace("postgresql+psycopg://", "postgresql://").replace("postgresql+psycopg2://", "postgresql://")
+    parsed = urlparse(raw)
+    if parsed.scheme not in {"postgresql", "postgres"} or not parsed.hostname:
+        raise AcademicError(503, "Database URL is not a PostgreSQL URL")
+    env = os.environ.copy()
+    if parsed.password:
+        env["PGPASSWORD"] = unquote(parsed.password)
+    args = [
+        "pg_dump",
+        "--no-owner",
+        "--format=custom",
+        "--host",
+        parsed.hostname,
+        "--port",
+        str(parsed.port or 5432),
+        "--username",
+        unquote(parsed.username or ""),
+        "--dbname",
+        unquote((parsed.path or "/").lstrip("/")),
+    ]
+    return args, env
+
+
+def _run_pg_dump(database_url: str) -> bytes:
+    if not shutil.which("pg_dump"):
+        raise AcademicError(503, "pg_dump is not installed on this server")
+    args, env = _pg_dump_env(database_url)
+    try:
+        result = subprocess.run(args, env=env, capture_output=True, timeout=600, check=False)
+    except subprocess.TimeoutExpired as exc:
+        raise AcademicError(503, "Database dump timed out") from exc
+    if result.returncode != 0:
+        raise AcademicError(503, "Database dump failed")
+    if not result.stdout:
+        raise AcademicError(503, "Database dump was empty")
+    return result.stdout
 
 
 def create_backup(db: Session, actor: User) -> dict:
@@ -76,43 +119,23 @@ def create_backup(db: Session, actor: User) -> dict:
         _commit(db)
         raise AcademicError(503, "Backup storage is not writable") from exc
 
-    # Metadata-only artifact: not a real pg_dump. Full dump blocked pending ops approval.
-    meta = {
-        "note": "logical backup metadata only",
-        "created_at": now.isoformat(),
-        "backup_id": row.id,
-        "blocker": "full pg_dump against Neon is not wired",
-    }
-    plain = (
-        "-- eSchool platform backup metadata (not a database dump)\n"
-        + json.dumps(meta, separators=(",", ":"))
-        + "\n"
-    )
     try:
-        # Prefer Fernet when school secrets key is set; otherwise write plaintext
-        # bytes still marked metadata_only (never claim a successful dump).
-        if settings.school_secrets_configured:
-            payload = secrets_crypto.encrypt_secret(plain).encode("ascii")
-            suffix = ".enc"
-        else:
-            payload = plain.encode("utf-8")
-            suffix = ".meta"
+        dump = _run_pg_dump(settings.neon_database_url)
+        payload = dump
+        suffix = ".dump"
         path = storage_root / f"platform_backup_{row.id}{suffix}"
         path.write_bytes(payload)
         checksum = hashlib.sha256(payload).hexdigest()
-        row.status = "metadata_only"
+        row.status = "completed"
         row.size_bytes = len(payload)
         row.checksum = checksum
         row.storage_uri = str(path)
-        row.error_message = (
-            "Full pg_dump is not wired; metadata-only artifact written. "
-            "Ops approval required before enabling real Neon dumps."
-        )
+        row.error_message = None
         row.updated_at = _now()
         _commit(db)
-    except AcademicError:
+    except AcademicError as exc:
         row.status = "failed"
-        row.error_message = "Failed to encrypt backup metadata"
+        row.error_message = str(exc.detail)
         row.updated_at = _now()
         _commit(db)
         raise
@@ -133,6 +156,18 @@ def create_backup(db: Session, actor: User) -> dict:
         metadata={"status": row.status, "checksum": row.checksum},
     )
     return _item(row)
+
+
+def backup_file(db: Session, backup_id: int) -> tuple[Path, str]:
+    row = db.get(PlatformBackup, backup_id)
+    if row is None:
+        raise AcademicError(404, "Backup not found")
+    if row.status != "completed" or not row.storage_uri:
+        raise AcademicError(422, "This backup has no downloadable database copy")
+    path = Path(row.storage_uri)
+    if not path.is_file():
+        raise AcademicError(404, "Backup file is missing")
+    return path, path.name
 
 
 def list_backups(db: Session, *, page: int = 1, page_size: int = 20) -> dict:
@@ -166,7 +201,6 @@ def request_restore(db: Session, actor: User, backup_id: int, confirmation: str)
     if row.expires_at is not None and row.expires_at < now:
         raise AcademicError(422, "Backup has expired and cannot be restored")
 
-    # Safe no-op: record restore request only — never drop/restore Neon.
     row.status = "restored_requested"
     row.updated_at = now
     _commit(db)
@@ -182,7 +216,7 @@ def request_restore(db: Session, actor: User, backup_id: int, confirmation: str)
     return {
         **_item(row),
         "message": (
-            "Restore request recorded. No database drop/restore was performed. "
-            "Full Neon restore remains blocked pending ops approval."
+            "Restore request recorded. The live database was not replaced. "
+            "Download the dump and restore it on the database host."
         ),
     }

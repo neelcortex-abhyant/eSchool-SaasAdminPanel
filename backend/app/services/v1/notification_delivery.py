@@ -211,7 +211,7 @@ def _enqueue(
     *,
     title: str,
     body: str,
-    audience: list[str],
+    audience: list[str] | dict,
     created_by: str | None = None,
     idempotency_key: str | None = None,
 ) -> dict:
@@ -323,6 +323,28 @@ def enqueue_student_absence(
     )
 
 
+def _fee_reminder_user_ids(db: Session, school_id: int, student_id: int) -> list[int]:
+    from app.models.tables import Student, StudentGuardian
+
+    student = db.get(Student, student_id)
+    if student is None or student.school_id != school_id:
+        return []
+    ids = {int(student.user_id)} if student.user_id else set()
+    if student.guardian_id:
+        ids.add(int(student.guardian_id))
+    for row in (
+        db.query(StudentGuardian)
+        .filter(
+            StudentGuardian.school_id == school_id,
+            StudentGuardian.student_id == student_id,
+            StudentGuardian.deleted_at.is_(None),
+        )
+        .all()
+    ):
+        ids.add(int(row.guardian_user_id))
+    return sorted(ids)
+
+
 def enqueue_fee_reminder(
     db: Session,
     school_id: int,
@@ -331,13 +353,14 @@ def enqueue_fee_reminder(
     student_id: int,
     amount: float,
 ) -> dict:
-    return enqueue_event(
+    user_ids = _fee_reminder_user_ids(db, school_id, student_id)
+    return _enqueue(
         db,
         school_id,
-        event_type="fee_reminder",
         title="Fee reminder",
         body=f"Outstanding fee balance {amount:.2f} for student #{student_id}.",
-        audience=["parents", "students"],
+        audience={"roles": ["parents", "students"], "user_ids": user_ids},
+        created_by=f"event:fee_reminder",
         idempotency_key=f"fee_reminder:{school_id}:{assignment_id}",
     )
 
@@ -394,11 +417,20 @@ def attempt_deliver_notification(db: Session, notification_id: int) -> dict[str,
         return {"ok": False, "delivery": "failed", "id": row.id, "reason": "max_retries"}
 
     audience: list[str] = []
+    user_ids: list[int] = []
     if row.audience_json:
         try:
-            audience = json.loads(row.audience_json) or []
+            parsed = json.loads(row.audience_json) or []
         except (TypeError, ValueError):
-            audience = ["all"]
+            parsed = ["all"]
+        if isinstance(parsed, dict):
+            audience = [str(x) for x in (parsed.get("roles") or parsed.get("audience") or ["all"])]
+            try:
+                user_ids = [int(x) for x in (parsed.get("user_ids") or [])]
+            except (TypeError, ValueError):
+                user_ids = []
+        else:
+            audience = parsed if isinstance(parsed, list) else ["all"]
 
     school_id = int(row.school_id) if row.school_id is not None else 0
     if not school_id:
@@ -409,6 +441,16 @@ def attempt_deliver_notification(db: Session, notification_id: int) -> dict[str,
         return {"ok": False, "delivery": "failed", "id": row.id}
 
     targets = _audience_users(db, school_id, audience)
+    parsed_has_user_ids = False
+    if row.audience_json:
+        try:
+            parsed_audience = json.loads(row.audience_json)
+        except (TypeError, ValueError):
+            parsed_audience = None
+        parsed_has_user_ids = isinstance(parsed_audience, dict) and "user_ids" in parsed_audience
+    if parsed_has_user_ids:
+        allowed = set(user_ids)
+        targets = [user for user in targets if int(user.id) in allowed]
     # Validate school ownership of every token holder.
     tokens = [
         (u.id, u.fcm_id)

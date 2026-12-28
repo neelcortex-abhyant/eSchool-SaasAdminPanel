@@ -755,7 +755,18 @@ async def forgot_password(
     if hasattr(user, "reset_request"):
         user.reset_request = 1
         db.commit()
-    # No SMTP/token table in schema: do not claim email delivery succeeded.
+    emailed = False
+    if user.email:
+        from app.services.v1.mailer import send_mail
+
+        emailed = send_mail(
+            user.email,
+            f"{school.name}: password reset request",
+            f"A password reset was requested for {user.email} at {school.name}. "
+            "Please contact the school office to complete the reset.",
+        )
+    if emailed:
+        return ok("Request Send Successfully. Check the registered email, then contact the school if needed.")
     return ok(
         "Password reset request recorded. Contact the school administration to complete the reset."
         if email

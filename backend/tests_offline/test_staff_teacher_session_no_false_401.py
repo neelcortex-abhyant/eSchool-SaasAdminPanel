@@ -34,8 +34,6 @@ PASSWORD = "Probe-Pass-1"
 CODE = "SESSIONT"
 STAFF_ROLES = ["Teacher", "Staff", "Driver", "School Admin"]
 STUDENT_PARENT_ONLY = [
-    "/api/users",
-    "/api/users/chat/history",
     "/api/transport/dashboard",
     "/api/transport/plans/current",
     "/api/transportation/live-route",
@@ -143,6 +141,17 @@ def test_student_parent_routes_refuse_staff_without_ending_session(db, role, pat
     assert body["error"] is True
     assert body["code"] == 403  # authenticated, wrong app: not a logout signal
     # Session still valid afterwards.
+    assert client.get("/api/profile", headers=_h(token)).json()["error"] is False
+
+
+@pytest.mark.parametrize("role", STAFF_ROLES)
+@pytest.mark.parametrize("path", ["/api/users", "/api/users/chat/history"])
+def test_staff_chat_routes_never_answer_401(db, role, path):
+    client, _school, _user = _setup(db, role)
+    token = _login(client)["token"]
+    body = client.get(path, headers=_h(token)).json()
+    assert str(body.get("code")) != "401"
+    assert body["error"] is False
     assert client.get("/api/profile", headers=_h(token)).json()["error"] is False
 
 

@@ -19,7 +19,7 @@ export default function Hero() {
         <div className="site-cta-row">
           <Link href="/register-school" className="btn-pill btn-register-school">
             <IconBuilding width={18} height={18} />
-            Register your school
+            Register your institute
           </Link>
           <Link href="/login" className="btn-pill btn-pill-green">
             Get started

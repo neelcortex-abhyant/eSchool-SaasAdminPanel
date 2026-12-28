@@ -57,6 +57,15 @@ describe("record forms", () => {
     expect(problems(holidays.fields, initialValues(holidays.fields), false)).toEqual({ title: "Enter title.", holiday_date: "Enter date." });
   });
 
+  it("rejects custom-field keys, email keys and negative leave limits", () => {
+    const fields = EXTRA_PAGES["additional-user-fields"] as ResourceConfig;
+    expect(problems(fields.fields, { ...initialValues(fields.fields), label: "Blood", field_key: "blood group", field_type: "text" }, false).field_key).toMatch(/letter/i);
+    const emails = EXTRA_PAGES["email-template"] as ResourceConfig;
+    expect(problems(emails.fields, { ...initialValues(emails.fields), key: "fee reminder", subject: "Fees" }, false).key).toMatch(/letter/i);
+    const leave = EXTRA_PAGES["leave-settings"] as ResourceConfig;
+    expect(problems(leave.fields, { ...initialValues(leave.fields), name: "Casual", code: "CL", days_per_year: "-1" }, false).days_per_year).toMatch(/0 or more/);
+  });
+
   it("sends typed values, nulls for empty fields, and leaves create-only fields out of edits", () => {
     const values = { ...initialValues(income.fields), title: " Hall rent ", amount: "1500", income_date: "", category_id: "3", session_year_id: "2" };
     expect(toBody(income.fields, values, false)).toEqual({ title: "Hall rent", amount: 1500, income_date: null, category_id: 3, session_year_id: 2 });
@@ -151,6 +160,7 @@ describe("helpers", () => {
     expect(auditDetail('{"month": "2026-10", "processed": 12, "failed": 1}')).toBe("12 processed, 1 failed");
     expect(auditDetail({ month: "2026-10" })).toBe("");
     expect(fillTemplate("This is to certify that {student_name} ({ admission_no }) {unknown}", { student_name: "Diya", admission_no: "A1" })).toBe("This is to certify that Diya (A1) {unknown}");
+    expect(fillTemplate("{{name}} / {class}", { name: "Diya", class: "5 A" })).toBe("Diya / 5 A");
   });
 });
 
@@ -181,6 +191,12 @@ describe("ID cards", () => {
     expect(parseIdCardSettings({ front_template: "Old", back_template: null, show_fields_json: null })).toEqual({ student: { front: "Old", back: "" }, staff: { front: "Old", back: "" } });
   });
 
+  it("keeps a certificate signature with the card settings", async () => {
+    const { idCardBody, parseCertificateSignature } = await import("@/lib/extras/idCards");
+    const body = idCardBody({ student: { front: "A", back: "B" }, staff: { front: "C", back: "D" } }, "/api/school-logos/sign.png");
+    expect(parseCertificateSignature({ show_fields_json: JSON.stringify(body.show_fields) })).toBe("/api/school-logos/sign.png");
+  });
+
   it("uses the card's own text and fills its placeholders", async () => {
     const { cardOf } = await import("@/components/extras/Tools");
     const settings = { show_fields_json: JSON.stringify({ student: { front: "Student of {class}", back: "" }, staff: { front: "{designation} · {employee_id}", back: "" } }) };
@@ -188,6 +204,12 @@ describe("ID cards", () => {
     const staff = cardOf("staff", { first_name: "Ravi", last_name: "K", settings }, [["Designation", "Clerk"]], { designation: "Clerk", employee_id: "STF001" });
     expect([student.title, student.front, student.kind]).toEqual(["Diya Patel", "Student of 5 A", "student"]);
     expect([staff.front, staff.kind]).toEqual(["Clerk · STF001", "staff"]);
+  });
+
+  it("offers class and section as separate student placeholders", async () => {
+    const { CARD_PLACEHOLDERS } = await import("@/lib/extras/idCards");
+    expect(CARD_PLACEHOLDERS.student).toContain("{class}");
+    expect(CARD_PLACEHOLDERS.student).toContain("{section}");
   });
 });
 

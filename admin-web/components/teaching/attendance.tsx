@@ -12,7 +12,7 @@ export const ATTENDANCE_TABS = [
 ];
 
 export const ATTENDANCE_LIVE_NOTE =
-  "Connected to the school's server. It records Present, Absent and Late; Leave, corrections to saved attendance and locking a day aren't available on the server yet.";
+  "Connected to the school's server. Present, Absent, Late and Leave can be marked, saved rows can be corrected, and a date can be locked.";
 
 export const STATUS_TONE: Record<AttendanceStatus, ChipTone> = { present: "green", absent: "red", late: "amber", leave: "blue" };
 

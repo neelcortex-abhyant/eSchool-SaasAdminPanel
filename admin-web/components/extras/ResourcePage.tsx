@@ -11,6 +11,7 @@ import { FamilyMessage } from "@/components/ui/FamilyMessage";
 import { NotifyDialog, type NotifyDraft } from "@/components/ui/NotifyDialog";
 import { useToast } from "@/components/ui/Toasts";
 import { ExtrasPage, FieldInput, type Tab } from "@/components/extras/Frame";
+import { LeaveDocument } from "@/components/operations/LeaveDocument";
 import { errorMessage } from "@/lib/academics";
 import { create, displayValue, listRows, remove, update, type Raw } from "@/lib/extras/api";
 import { initialValues, problems, toBody, type Values } from "@/lib/extras/form";
@@ -76,13 +77,20 @@ function ResourceBody({
   extraActions?: (row: Row, reload: () => void) => ReactNode;
 }) {
   const toast = useToast();
-  const state = useOptions(useCallback(() => listRows(config.path, config.listParams) as Promise<Row[]>, [config]));
+  const state = useOptions(
+    useCallback(async () => {
+      const rows = (await listRows(config.path, config.listParams)) as Row[];
+      return (config.mapRows ? ((await config.mapRows(rows)) as Row[]) : rows);
+    }, [config]),
+  );
   const [searchInput, setSearchInput] = useState("");
   const search = useDebounced(searchInput.trim().toLowerCase());
+  const [filters, setFilters] = useState<Record<string, string>>({});
   const [page, setPage] = useState(1);
   const [removing, setRemoving] = useState<Row | null>(null);
   const [acting, setActing] = useState<{ row: Row; action: RowAction } | null>(null);
   const [pending, setPending] = useState(false);
+  const [remarks, setRemarks] = useState("");
   const [notifying, setNotifying] = useState<NotifyDraft | null>(null);
   const names = useRefNames(config, state.options);
 
@@ -102,17 +110,76 @@ function ResourceBody({
       const { key, desc } = config.sort;
       sorted.sort((a, b) => String(a[key] ?? "").localeCompare(String(b[key] ?? ""), undefined, { numeric: true }) * (desc ? -1 : 1));
     }
-    if (!search) return sorted;
+    const filtered = (config.filters ?? []).reduce((list, filter) => {
+      const value = (filters[filter.key] ?? "").trim();
+      if (!value) return list;
+      const field = filter.field ?? filter.key;
+      if (filter.match === "from") return list.filter((row) => String(row[field] ?? "") >= value);
+      if (filter.match === "to") return list.filter((row) => String(row[field] ?? "") <= value);
+      return list.filter((row) => String(row[filter.key] ?? "") === value);
+    }, sorted);
+    if (!search) return filtered;
     const keys = config.searchKeys ?? config.columns.map((column) => column.key);
-    return sorted.filter((row) => keys.some((key) => cell(row, key, config.columns.find((c) => c.key === key)?.ref).toLowerCase().includes(search)));
-  }, [state.options, search, config, cell]);
+    return filtered.filter((row) => keys.some((key) => cell(row, key, config.columns.find((c) => c.key === key)?.ref).toLowerCase().includes(search)));
+  }, [state.options, search, filters, config, cell]);
+
+  const filterChoices = useCallback(
+    (key: string, listed?: { value: string; label: string }[]) => {
+      if (listed?.length) return listed;
+      return [...new Set(state.options.map((row) => String(row[key] ?? "").trim()).filter(Boolean))]
+        .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
+        .map((value) => ({ value, label: value }));
+    },
+    [state.options],
+  );
   const shown = rows.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
 
-  const columns: Column<Row>[] = config.columns.map((column) => ({ key: column.key, label: column.label, render: (row) => cell(row, column.key, column.ref, column.format) }));
+  const columns: Column<Row>[] = config.columns.map((column) => ({
+    key: column.key,
+    label: column.label,
+    render: (row) =>
+      column.key === "document_title" && typeof row.document_url === "string" && row.document_url ? (
+        <LeaveDocument url={row.document_url} title={typeof row.document_title === "string" ? row.document_title : null} />
+      ) : (
+        cell(row, column.key, column.ref, column.format)
+      ),
+  }));
 
   return (
     <>
       <div className="school-filters">
+        {(config.filters ?? []).map((filter) =>
+          filter.type === "date" ? (
+            <label key={filter.key} className="ops-filter-label">
+              {filter.label}{" "}
+              <input
+                type="date"
+                value={filters[filter.key] ?? ""}
+                onChange={(event) => {
+                  setFilters((current) => ({ ...current, [filter.key]: event.target.value }));
+                  setPage(1);
+                }}
+              />
+            </label>
+          ) : (
+            <select
+              key={filter.key}
+              aria-label={filter.label}
+              value={filters[filter.key] ?? ""}
+              onChange={(event) => {
+                setFilters((current) => ({ ...current, [filter.key]: event.target.value }));
+                setPage(1);
+              }}
+            >
+              <option value="">All {filter.label.toLowerCase()}</option>
+              {filterChoices(filter.key, filter.options).map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          ),
+        )}
         <input type="search" aria-label={`Search ${config.title.toLowerCase()}`} placeholder="Search" value={searchInput} onChange={(event) => { setSearchInput(event.target.value); setPage(1); }} />
       </div>
       <ErrorAlert error={state.error} onRetry={() => void state.reload()} />
@@ -122,7 +189,7 @@ function ResourceBody({
           rows={shown}
           allRows={rows}
           loading={state.loading}
-          emptyText={state.error ? "The list couldn't be loaded." : search ? "Nothing matches your search." : config.canCreate === false ? "Nothing to show yet." : `No ${config.noun} added yet.`}
+          emptyText={state.error ? "The list couldn't be loaded." : search || Object.values(filters).some(Boolean) ? "Nothing matches these filters." : config.canCreate === false ? "Nothing to show yet." : `No ${config.noun} added yet.`}
           actions={
             config.canEdit || config.canDelete || extraActions || config.rowActions?.length || config.notify || config.linkKey || config.familyMessage
               ? (row) => (
@@ -153,7 +220,7 @@ function ResourceBody({
                     {(config.rowActions ?? [])
                       .filter((action) => action.show(row))
                       .map((action) => (
-                        <button key={action.label} className={`link-btn${action.danger ? " danger" : ""}`} type="button" onClick={() => setActing({ row, action })}>
+                        <button key={action.label} className={`link-btn${action.danger ? " danger" : ""}`} type="button" onClick={() => { setRemarks(""); setActing({ row, action }); }}>
                           {action.label}
                         </button>
                       ))}
@@ -190,7 +257,29 @@ function ResourceBody({
       {acting ? (
         <ConfirmDialog
           title={acting.action.confirm}
-          body="The server records who made the change."
+          body={
+            acting.action.path(acting.row).includes("/leaves/") ? (
+              <>
+                <dl className="people-info">
+                  <div><dt>Student</dt><dd>{cell(acting.row, "person_name")}</dd></div>
+                  <div><dt>Admission no.</dt><dd>{cell(acting.row, "admission_no")}</dd></div>
+                  <div><dt>Class</dt><dd>{cell(acting.row, "class_name", undefined, config.columns.find((column) => column.key === "class_name")?.format)}</dd></div>
+                  <div><dt>Leave type</dt><dd>{cell(acting.row, "leave_type")}</dd></div>
+                  <div><dt>Dates</dt><dd>{cell(acting.row, "from_date")} to {cell(acting.row, "to_date")} ({cell(acting.row, "days")} day{String(acting.row.days) === "1" ? "" : "s"})</dd></div>
+                  <div><dt>Reason</dt><dd>{cell(acting.row, "reason")}</dd></div>
+                  <div><dt>Document</dt><dd>{typeof acting.row.document_url === "string" && acting.row.document_url ? <LeaveDocument url={acting.row.document_url} title={typeof acting.row.document_title === "string" ? acting.row.document_title : null} /> : "None attached"}</dd></div>
+                  <div><dt>Status</dt><dd>{cell(acting.row, "status", undefined, config.columns.find((column) => column.key === "status")?.format)}</dd></div>
+                </dl>
+                <p>The server records who made the change.</p>
+                <label className="form-field" htmlFor="leave-remarks">
+                  <span className="field-label">Remarks (optional)</span>
+                  <textarea id="leave-remarks" rows={2} maxLength={255} value={remarks} onChange={(event) => setRemarks(event.target.value)} />
+                </label>
+              </>
+            ) : (
+              "The server records who made the change."
+            )
+          }
           confirmLabel={acting.action.label}
           tone={acting.action.danger ? "danger" : "default"}
           pending={pending}
@@ -199,7 +288,7 @@ function ResourceBody({
             if (pending) return;
             setPending(true);
             try {
-              await create(acting.action.path(acting.row), {});
+              await create(acting.action.path(acting.row), remarks.trim() ? { remarks: remarks.trim() } : {});
               toast("success", acting.action.done);
               void state.reload();
             } catch (caught) {
@@ -214,7 +303,7 @@ function ResourceBody({
       {removing ? (
         <ConfirmDialog
           title={`Delete this ${config.noun}?`}
-          body="It will be removed from the list. This can't be undone here."
+          body={config.deleteBody ?? "It will be removed from the list. This can't be undone here."}
           confirmLabel="Delete"
           tone="danger"
           pending={pending}
@@ -251,6 +340,9 @@ export function RecordForm({ config, row, onClose, onSaved }: { config: Resource
 
   async function submit() {
     const invalid = problems(config.fields, values, editing);
+    if (config.path === "/user-form-fields" && values.field_type === "select" && !(values.options ?? "").trim()) {
+      invalid.options = "Enter the choices, separated by commas.";
+    }
     if (Object.keys(invalid).length) {
       errors.setFieldErrors(invalid);
       errors.setFormError("");
@@ -270,7 +362,7 @@ export function RecordForm({ config, row, onClose, onSaved }: { config: Resource
   }
 
   return (
-    <FormModal title={`${editing ? "Edit" : "Add"} ${config.noun}`} error={errors.formError} saving={saving} submitLabel={editing ? "Save changes" : `Add ${config.noun}`} wide={config.fields.length > 4} onSubmit={() => void submit()} onClose={onClose}>
+    <FormModal title={`${editing ? "Edit" : "Add"} ${config.noun}`} description={editing ? config.editNote : undefined} error={errors.formError} saving={saving} submitLabel={editing ? "Save changes" : `Add ${config.noun}`} wide={config.fields.length > 4} onSubmit={() => void submit()} onClose={onClose}>
       {config.fields.map((field) => (
         <FieldInput
           key={field.key}

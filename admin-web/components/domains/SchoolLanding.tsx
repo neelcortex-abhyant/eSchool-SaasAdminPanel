@@ -56,8 +56,8 @@ export function SchoolLanding({ site, loginUrl, appUrl }: { site: SchoolSite; lo
           <div className="ss-hero-inner">
             {site.logo ? <img className="ss-hero-logo" src={site.logo} alt={`${site.name} logo`} width={88} height={88} /> : null}
             <p className="ss-eyebrow">{location || "Welcome"}</p>
-            <h1>Welcome to {site.name}</h1>
-            <p className="ss-lead">{site.tagline || "A place to learn, grow and belong."}</p>
+            <h1>{site.web_heading || `Welcome to ${site.name}`}</h1>
+            <p className="ss-lead">{site.web_text || site.tagline || "A place to learn, grow and belong."}</p>
             <div className="ss-hero-actions">
               {site.admissions_open ? (
                 <a className="ss-btn ss-btn-secondary" href="#admissions">
@@ -72,9 +72,10 @@ export function SchoolLanding({ site, loginUrl, appUrl }: { site: SchoolSite; lo
         </section>
 
         <section id="about" className="ss-section">
-          <h2>About us</h2>
-          <p>
-            {site.about ||
+          <h2>{site.about_heading || "About us"}</h2>
+          <p className="ss-cms-text">
+            {site.about_text ||
+              site.about ||
               `${site.name}${site.city ? ` in ${site.city}` : ""} welcomes students and families. More about our school, our programmes and our community will appear here soon.`}
           </p>
         </section>
@@ -102,8 +103,41 @@ export function SchoolLanding({ site, loginUrl, appUrl }: { site: SchoolSite; lo
           )}
         </section>
 
+        {site.sliders?.length ? (
+          <section className="ss-section" aria-label="Highlights">
+            <h2>Highlights</h2>
+            <div className="ss-hero-actions">
+              {site.sliders.map((slide) =>
+                slide.image_url ? <img key={slide.title} src={slide.image_url} alt={slide.title} width={220} height={120} /> : <p key={slide.title}>{slide.title}</p>,
+              )}
+            </div>
+          </section>
+        ) : null}
+
+        {site.gallery?.length ? (
+          <section className="ss-section" aria-label="Gallery">
+            <h2>Gallery</h2>
+            <div className="ss-hero-actions">
+              {site.gallery.map((item) => (item.image_url ? <img key={item.title} src={item.image_url} alt={item.title} width={160} height={120} /> : <p key={item.title}>{item.title}</p>))}
+            </div>
+          </section>
+        ) : null}
+
+        {site.faqs?.length ? (
+          <section className="ss-section" aria-label="FAQ">
+            <h2>FAQ</h2>
+            {site.faqs.map((item) => (
+              <details key={item.question}>
+                <summary>{item.question}</summary>
+                <p>{item.answer}</p>
+              </details>
+            ))}
+          </section>
+        ) : null}
+
         <section id="contact" className="ss-section">
-          <h2>Contact</h2>
+          <h2>{site.contact_heading || "Contact"}</h2>
+          {site.contact_text ? <p className="ss-cms-text">{site.contact_text}</p> : null}
           <dl className="ss-contact">
             <div>
               <dt>Address</dt>
@@ -142,7 +176,27 @@ export function SchoolLanding({ site, loginUrl, appUrl }: { site: SchoolSite; lo
           © {year} {site.name}
         </span>
         <a href={loginUrl}>Login</a>
+        {site.privacy_policy?.body ? <a href="#privacy">Privacy</a> : null}
+        {site.terms_condition?.body ? <a href="#terms">Terms</a> : null}
       </footer>
+      {site.privacy_policy?.body ? (
+        <section id="privacy" className="ss-section">
+          <h2>{site.privacy_policy.title || "Privacy policy"}</h2>
+          <p className="ss-cms-text">{site.privacy_policy.body}</p>
+        </section>
+      ) : null}
+      {site.terms_condition?.body ? (
+        <section id="terms" className="ss-section">
+          <h2>{site.terms_condition.title || "Terms and conditions"}</h2>
+          <p className="ss-cms-text">{site.terms_condition.body}</p>
+        </section>
+      ) : null}
+      {site.refund_cancellation?.body ? (
+        <section id="refund" className="ss-section">
+          <h2>{site.refund_cancellation.title || "Refund and cancellation"}</h2>
+          <p className="ss-cms-text">{site.refund_cancellation.body}</p>
+        </section>
+      ) : null}
     </div>
   );
 }

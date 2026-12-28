@@ -41,6 +41,7 @@ __all__ = [
     "IntegrationSettingsListOut",
     "DomainVerificationOut",
     "DomainSettingsOut",
+    "SettingsWriteOut",
 ]
 
 
@@ -355,6 +356,25 @@ class DomainVerificationOut(_Out):
     txt_value: str | None = None
     cname_name: str | None = None
     cname_target: str | None = None
+
+
+class SettingsWriteOut(_Out):
+    """Named success model for settings writes that return mixed keys."""
+
+    model_config = ConfigDict(extra="allow")
+
+    ok: bool | None = None
+    id: int | None = None
+    sent: int | None = None
+    failed: int | None = None
+    pending: int | None = None
+    total: int | None = None
+    items: list[Any] = Field(default_factory=list)
+    provider_id: str | None = None
+    name: str | None = None
+    logo: str | None = None
+    public_config: dict[str, Any] | None = None
+    values: dict[str, Any] | None = None
 
 
 class DomainSettingsOut(_Out):

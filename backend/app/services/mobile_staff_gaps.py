@@ -195,6 +195,7 @@ def _leave_item(db: Session, row: Leave) -> dict:
         "from_date": _dt(row.from_date),
         "to_date": _dt(row.to_date),
         "status": int(row.status or 0),
+        "remarks": getattr(row, "remarks", None) or "",
         "school_id": row.school_id,
         "leave_master_id": row.leave_type_id,
         "created_at": _dt(row.created_at),
@@ -244,6 +245,10 @@ def decide_leave(db: Session, school: School, user: User, body: dict[str, Any]) 
     if row is None or row.school_id != school.id:
         return fail("Record not found", code=404)
     row.status = status
+    remarks = body.get("remarks") if body.get("remarks") is not None else body.get("reason")
+    if remarks is not None and hasattr(row, "remarks"):
+        text = str(remarks).strip()[:255]
+        row.remarks = text or None
     row.decided_by_user_id = user.id
     row.decided_at = _now()
     row.updated_at = _now()

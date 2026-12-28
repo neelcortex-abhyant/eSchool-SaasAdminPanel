@@ -96,7 +96,6 @@ function MarkBody() {
   }, [data]);
 
   const locked = data?.locked ?? false;
-  // On the live server a saved record can't be changed, so those rows are read-only.
   const editable = (row: Row) => !locked && (!row.saved || support.correction);
   const changed = rows.filter((row) => editable(row) && row.status && (!row.saved || row.saved.status !== row.status || (row.saved.remark ?? "") !== row.remark.trim()));
   const unmarked = rows.filter((row) => !row.status).length;
@@ -117,12 +116,24 @@ function MarkBody() {
     }
     setSaving(true);
     try {
-      const outcome = await attendanceService().mark(
-        sessionId,
-        sectionId,
-        date,
-        changed.map((row) => ({ student_id: row.student_id, status: row.status as AttendanceStatus, remark: row.remark.trim() || null })),
-      );
+      const fresh = changed.filter((row) => !row.saved);
+      const edits = changed.filter((row) => row.saved);
+      let outcome = fresh.length
+        ? await attendanceService().mark(
+            sessionId,
+            sectionId,
+            date,
+            fresh.map((row) => ({ student_id: row.student_id, status: row.status as AttendanceStatus, remark: row.remark.trim() || null })),
+          )
+        : [];
+      for (const row of edits) {
+        try {
+          await attendanceService().correct(row.saved!.id, row.status as AttendanceStatus, row.remark.trim() || null);
+          outcome.push({ student_id: row.student_id, ok: true });
+        } catch (caught) {
+          outcome.push({ student_id: row.student_id, ok: false, message: errorMessage(caught, "Unable to correct attendance.") });
+        }
+      }
       const map = new Map(outcome.map((result) => [result.student_id, result]));
       setResults(map);
       const saved = outcome.filter((result) => result.ok).length;

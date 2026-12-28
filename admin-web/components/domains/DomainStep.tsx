@@ -103,27 +103,27 @@ export function DomainStep({
 
   return (
     <fieldset className="register-section domain-step">
-      <legend>School domain</legend>
+      <legend>Institute website</legend>
       <div className="domain-options" role="radiogroup" aria-label="Domain type">
         <label className={`domain-option${value.type === "default" ? " is-selected" : ""}`}>
           <input type="radio" name="domain-type" value="default" checked={value.type === "default"} onChange={() => onChange({ ...value, type: "default" })} />
           <span>
             <strong>Default domain</strong>
-            <small>Ready right away: a school website at an address made from your school's name.</small>
+            <small>Ready right away: an institute website at an address made from your institute name.</small>
           </span>
         </label>
         <label className={`domain-option${value.type === "custom" ? " is-selected" : ""}`}>
           <input type="radio" name="domain-type" value="custom" checked={value.type === "custom"} onChange={() => onChange({ ...value, type: "custom" })} />
           <span>
             <strong>Custom domain</strong>
-            <small>Use your school's own domain, e.g. portal.yourschool.edu, once you've added two DNS records.</small>
+            <small>Use your institute's own domain, e.g. portal.yourinstitute.edu, once you've added two DNS records.</small>
           </span>
         </label>
       </div>
 
       <div className="resource-fields">
         <div className="form-field field-span">
-          <label htmlFor="reg-subdomain">{value.type === "default" ? "Your school's address" : "Default address (used until your domain is connected)"}</label>
+          <label htmlFor="reg-subdomain">{value.type === "default" ? "Your institute address" : "Default address (used until your domain is connected)"}</label>
           <div className={`domain-input${slugError ? " invalid" : ""}`}>
             <input
               id="reg-subdomain"
@@ -131,7 +131,7 @@ export function DomainStep({
               maxLength={40}
               autoComplete="off"
               spellCheck={false}
-              placeholder={name ? "" : "enter the school name first"}
+              placeholder={name ? "" : "enter the institute name first"}
               aria-invalid={Boolean(slugError)}
               aria-describedby="reg-subdomain-status"
               onChange={(event) => onChange({ ...value, slug: typedSlug(event.target.value), slugEdited: true })}
@@ -140,7 +140,7 @@ export function DomainStep({
           </div>
           <div id="reg-subdomain-status" className="domain-status" aria-live="polite">
             {!slug ? (
-              <span className="field-hint">The address is made from the school name.</span>
+              <span className="field-hint">The address is made from the institute name.</span>
             ) : slugError ? (
               <span className="field-error">{slugError}</span>
             ) : check.state === "checking" || (check.state === "done" && !answered) ? (
@@ -165,7 +165,7 @@ export function DomainStep({
           ) : null}
           {value.slugEdited && suggested && slug !== suggested ? (
             <button className="link-btn" type="button" onClick={() => onChange({ ...value, slug: suggested, slugEdited: false })}>
-              Use {schoolAddress(suggested)} from the school name
+              Use {schoolAddress(suggested)} from the institute name
             </button>
           ) : null}
         </div>
@@ -189,8 +189,8 @@ export function DomainStep({
               <p className="field-error">{customProblem}</p>
             ) : (
               <p className="field-hint">
-                Your school account is created now. After registering you'll get two DNS records to add at your domain provider. The school
-                website moves to your domain once they're verified; until then it's at {schoolAddress(slug || "your-school")}.
+                Your institute account is created now. After registering you'll get two DNS records to add at your domain provider. The institute
+                website moves to your domain once they're verified; until then it's at {schoolAddress(slug || "your-institute")}.
               </p>
             )}
           </div>

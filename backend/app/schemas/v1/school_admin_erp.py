@@ -242,6 +242,9 @@ class TransportTripCreateBody(_ErpBase):
     route_id: int = Field(..., ge=1)
     vehicle_id: int | None = Field(default=None, ge=1)
     driver_staff_id: int | None = Field(default=None, ge=1)
+    helper_staff_id: int | None = Field(default=None, ge=1)
+    scheduled_date: str | None = Field(default=None, max_length=10)
+    scheduled_start: str | None = Field(default=None, max_length=8)
 
 
 class TransportGpsBody(_ErpBase):

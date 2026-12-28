@@ -182,6 +182,60 @@ export async function portalGet<T>(path: string, query: Record<string, string | 
   return { ok: true, data: body as unknown as T };
 }
 
+async function portalSend<T>(path: string, init: RequestInit): Promise<PortalResult<T>> {
+  const session = loadPortalSession();
+  if (!session) return { ok: false, comingSoon: false, message: "Your session has ended. Sign in again.", status: 401 };
+  const headers = new Headers(init.headers);
+  headers.set("Accept", headers.get("Accept") || "application/json");
+  headers.set("Authorization", `Bearer ${session.token}`);
+  headers.set("school-code", session.schoolCode);
+  const { response, error } = await timedFetch(`${portalApiRoot()}${path}`, { ...init, headers }, REQUEST_TIMEOUT_MS);
+  if (!response) return { ok: false, comingSoon: false, message: error, status: 0 };
+  const contentType = response.headers.get("content-type") || "";
+  if (contentType.includes("text/html")) {
+    const html = await response.text();
+    if (!response.ok) return { ok: false, comingSoon: false, message: "Unable to open this certificate.", status: response.status };
+    return { ok: true, data: html as T };
+  }
+  let body: Envelope = {};
+  try {
+    body = (await response.json()) as Envelope;
+  } catch {
+    body = {};
+  }
+  if (isUnauthenticated(response.status, body)) {
+    clearPortalSession();
+    if (typeof window !== "undefined") window.dispatchEvent(new Event(PORTAL_EXPIRED_EVENT));
+    return { ok: false, comingSoon: false, message: "Your session has ended. Sign in again.", status: 401 };
+  }
+  if (body.code === 501 || response.status === 501 || (response.status === 404 && detailText(body.detail) === "Not Found")) {
+    return { ok: false, comingSoon: true, message: "This section is coming soon.", status: 501 };
+  }
+  if (!response.ok) return { ok: false, comingSoon: false, message: detailText(body.detail) || body.message || "Something went wrong. Please try again.", status: response.status };
+  if (typeof body.error === "boolean") {
+    if (body.error) return { ok: false, comingSoon: false, message: body.message || "Something went wrong. Please try again.", status: response.status };
+    return { ok: true, data: body.data as T };
+  }
+  return { ok: true, data: body as unknown as T };
+}
+
+export async function portalPostForm<T>(path: string, fields: Record<string, string | number | null | undefined> = {}): Promise<PortalResult<T>> {
+  const form = new FormData();
+  for (const [key, value] of Object.entries(fields)) if (value !== null && value !== undefined && value !== "") form.set(key, String(value));
+  return portalSend<T>(path, { method: "POST", body: form });
+}
+
+export async function portalPostFiles<T>(path: string, fields: Record<string, string | number | null | undefined> = {}, files: File[] = []): Promise<PortalResult<T>> {
+  const form = new FormData();
+  for (const [key, value] of Object.entries(fields)) if (value !== null && value !== undefined && value !== "") form.set(key, String(value));
+  for (const file of files) form.append("files[]", file);
+  return portalSend<T>(path, { method: "POST", body: form });
+}
+
+export async function portalPostJson<T>(path: string, body: Record<string, unknown> = {}): Promise<PortalResult<T>> {
+  return portalSend<T>(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+}
+
 export type LoginInput = { role: PortalRole; schoolCode: string; login: string; password: string };
 
 export type LoginOutcome = { ok: true; session: PortalSession } | { ok: false; message: string };
@@ -271,21 +325,23 @@ export type AttendanceRow = { id: number; date: string | null; type: number | st
 export type AttendanceBundle = { attendance: AttendanceRow[]; holidays: unknown[]; session_year: { name: string } | null };
 
 /**
- * Attendance types: 1 present, 2 late, 0 absent. Late counts as present in the percentage
- * (school rule, 11 Dec 2026); it's also counted on its own so it can be shown.
+ * Attendance types: 1 present, 2 late, 0 absent, 3 leave. Late counts as present in the percentage
+ * (school rule, 11 Dec 2026); leave is shown on its own and is not counted as present.
  */
 export function attendanceSummary(rows: AttendanceRow[]) {
   let present = 0;
   let late = 0;
   let absent = 0;
+  let leave = 0;
   for (const row of rows) {
     const type = Number(row.type);
     if (type === 1) present += 1;
     else if (type === 2) late += 1;
     else if (type === 0) absent += 1;
+    else if (type === 3) leave += 1;
   }
   const marked = present + late + absent;
-  return { present, late, absent, marked, percent: marked ? Math.round(((present + late) / marked) * 100) : null };
+  return { present, late, absent, leave, marked, percent: marked ? Math.round(((present + late) / marked) * 100) : null };
 }
 
 export type Subject = { id: number; name: string; code?: string | null; type?: string | null; bg_color?: string | null };

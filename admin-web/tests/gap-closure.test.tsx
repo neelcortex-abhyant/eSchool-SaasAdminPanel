@@ -87,6 +87,7 @@ describe("leave decisions (backend 0045)", () => {
     const approve = config.rowActions?.find((action) => action.label === "Approve");
     expect(approve?.path({ id: 9 })).toBe("/academics/leaves/9/approve");
     expect(approve?.show({ id: 9, status: 2 })).toBe(false);
+    expect(config.filters?.map((filter) => filter.key)).toEqual(["status", "leave_type", "class_name", "from_date", "to_date"]);
   });
 });
 

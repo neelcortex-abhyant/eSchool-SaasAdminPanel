@@ -65,6 +65,16 @@ function time(value: string | null): string {
   return Number.isNaN(date.getTime()) ? value : date.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" });
 }
 
+function duration(start: string | null, end: string | null): string {
+  if (!start || !end) return "—";
+  const ms = new Date(end).getTime() - new Date(start).getTime();
+  if (!Number.isFinite(ms) || ms < 0) return "—";
+  const minutes = Math.round(ms / 60_000);
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return hours ? `${hours} h ${rest} min` : `${rest} min`;
+}
+
 function todayLocal(): string {
   const now = new Date();
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
@@ -179,7 +189,7 @@ function TrackingBody() {
         </section>
         <section className="resource-card bus-list" aria-label="Buses">
           {state.loading && !state.options.length ? <div className="skeleton" style={{ height: 200 }} /> : null}
-          {!state.loading && !rows.length ? <div className="empty-state">{state.options.length ? "No bus matches these filters." : "No vehicles yet. Add them under Transport → Vehicles."}</div> : null}
+          {!state.loading && !rows.length ? <div className="empty-state">{state.options.length ? "No bus matches these filters." : options.vehicles.length ? "Vehicles are added, but the server has not reported a location for them yet. A vehicle without a trip still appears here after the school server is updated." : "No vehicles yet. Add them under Transport → Vehicles. Vehicles without a trip still appear here once they are added."}</div> : null}
           <ul>
             {rows.map((row) => {
               const fresh = freshness(row.recorded_at);
@@ -324,26 +334,39 @@ function TripsBody({ scheduling, setScheduling }: { scheduling: boolean; setSche
 }
 
 function TripDialog({ trip, onClose }: { trip: Trip; onClose: () => void }) {
+  const details = useOptions(useCallback(() => trackingService().trip(trip.id).then((row) => [row]), [trip.id]));
   const riders = useOptions(useCallback(() => trackingService().attendance({ tripId: trip.id, pageSize: 50 }).then((page) => page.items), [trip.id]));
+  const assigned = useOptions(useCallback(() => transportService().assignments({ routeId: trip.route_id, pageSize: 50 }).then((page) => page.items), [trip.route_id]));
+  const locations = useOptions(useCallback(() => trackingService().locations().then((rows) => rows.filter((row) => row.trip_id === trip.id || row.vehicle_id === trip.vehicle_id)), [trip.id, trip.vehicle_id]));
+  const live = details.options[0] ?? trip;
+  const gps = locations.options[0];
+  const boarded = riders.options.filter((row) => row.status === "boarded" || row.status === "dropped").length;
+  const students = riders.options.length
+    ? riders.options
+    : assigned.options.map((row) => ({ id: row.id, student_name: row.student_name, stop_name: row.stop_name, status: "pending" as BoardingStatus, boarded_at: null }));
+  const expected = riders.options.length || assigned.options.length || live.expected;
   return (
     <div className="modal-backdrop" role="presentation" onClick={(event) => event.target === event.currentTarget && onClose()}>
       <div className="modal-card acad-modal" role="dialog" aria-modal="true" aria-labelledby="trip-title">
-        <h2 id="trip-title">{trip.route_name}</h2>
-        <p className="muted">{trip.trip_date} · {directionLabel(trip.direction)}</p>
+        <h2 id="trip-title">{live.route_name}</h2>
+        <p className="muted">{live.trip_date} · {directionLabel(live.direction)}</p>
         <dl className="teach-facts">
-          <div><dt>Status</dt><dd><StatusChip map={TRIP_STATUS} value={trip.status} /></dd></div>
-          <div><dt>Vehicle</dt><dd>{trip.registration_no}</dd></div>
-          <div><dt>Driver</dt><dd>{trip.driver_name ?? "—"}</dd></div>
-          <div><dt>Helper</dt><dd>{trip.helper_name ?? "—"}</dd></div>
-          <div><dt>Scheduled</dt><dd>{trip.scheduled_start}</dd></div>
-          <div><dt>Started</dt><dd>{time(trip.started_at)}</dd></div>
-          <div><dt>Ended</dt><dd>{time(trip.ended_at)}</dd></div>
+          <div><dt>Status</dt><dd><StatusChip map={TRIP_STATUS} value={live.status} /></dd></div>
+          <div><dt>Vehicle</dt><dd>{live.registration_no}</dd></div>
+          <div><dt>Driver</dt><dd>{live.driver_name ?? "—"}</dd></div>
+          <div><dt>Helper</dt><dd>{live.helper_name ?? "—"}</dd></div>
+          <div><dt>Scheduled</dt><dd>{live.scheduled_start || "—"}</dd></div>
+          <div><dt>Started</dt><dd>{time(live.started_at)}</dd></div>
+          <div><dt>Ended</dt><dd>{time(live.ended_at)}</dd></div>
+          <div><dt>Duration</dt><dd>{duration(live.started_at, live.ended_at)}</dd></div>
+          <div><dt>Boarded</dt><dd>{boarded} / {expected}</dd></div>
+          <div><dt>GPS</dt><dd>{gps && Number.isFinite(gps.latitude) ? `${gps.latitude.toFixed(5)}, ${gps.longitude.toFixed(5)} · ${gps.recorded_at.slice(0, 16).replace("T", " ")}` : "No location reported"}</dd></div>
         </dl>
-        <h3>Students ({riders.options.length})</h3>
-        <ErrorAlert error={riders.error} onRetry={() => void riders.reload()} />
-        {riders.loading ? <div className="skeleton" style={{ height: 80 }} /> : null}
+        <h3>Students ({students.length})</h3>
+        <ErrorAlert error={riders.error ?? assigned.error} onRetry={() => { void riders.reload(); void assigned.reload(); }} />
+        {riders.loading || assigned.loading ? <div className="skeleton" style={{ height: 80 }} /> : null}
         <ul className="teach-list">
-          {riders.options.map((row) => (
+          {students.map((row) => (
             <li key={row.id}>
               {row.student_name} · {row.stop_name ?? "—"} · <StatusChip map={BOARDING_STATUS} value={row.status} /> {row.boarded_at ? time(row.boarded_at) : ""}
             </li>
@@ -358,22 +381,39 @@ function TripDialog({ trip, onClose }: { trip: Trip; onClose: () => void }) {
 }
 
 function ScheduleTrip({ onClose, onSaved }: { onClose: () => void; onSaved: () => void }) {
-  const options = useFleetOptions();
+  const routes = useOptions(useCallback(() => transportService().routes(), []));
+  const vehicles = useOptions(useCallback(() => transportService().vehicles(), []));
   const people = useOptions(useCallback(() => staffDirectory(), []));
   const [routeId, setRouteId] = useState("");
   const [vehicleId, setVehicleId] = useState("");
   const [driverId, setDriverId] = useState("");
+  const [helperId, setHelperId] = useState("");
+  const [tripDate, setTripDate] = useState(todayLocal());
+  const [tripTime, setTripTime] = useState("07:00");
   const [saving, setSaving] = useState(false);
   const errors = useFormErrors();
+  function chooseRoute(value: string) {
+    setRouteId(value);
+    const route = routes.options.find((row) => String(row.id) === value);
+    const vehicle = vehicles.options.find((row) => row.id === route?.vehicle_id);
+    setVehicleId(route?.vehicle_id ? String(route.vehicle_id) : "");
+    setDriverId(vehicle?.driver_id ? String(vehicle.driver_id) : "");
+    setHelperId(vehicle?.helper_id ? String(vehicle.helper_id) : "");
+  }
   async function submit() {
-    if (!routeId) {
-      errors.setFieldErrors({ route_id: "Choose a route." });
+    const invalid: Record<string, string> = {};
+    if (!routeId) invalid.route_id = "Choose a route.";
+    if (!tripDate) invalid.trip_date = "Choose the trip date.";
+    if (!tripTime) invalid.trip_time = "Choose the departure time.";
+    if (helperId && driverId && helperId === driverId) invalid.helper_id = "The helper must be a different person from the driver.";
+    if (Object.keys(invalid).length) {
+      errors.setFieldErrors(invalid);
       return;
     }
     errors.clear();
     setSaving(true);
     try {
-      await trackingService().createTrip(Number(routeId), vehicleId ? Number(vehicleId) : "", driverId ? Number(driverId) : "");
+      await trackingService().createTrip(Number(routeId), vehicleId ? Number(vehicleId) : "", driverId ? Number(driverId) : "", { helperStaffId: helperId ? Number(helperId) : "", scheduledDate: tripDate, scheduledStart: tripTime });
       onSaved();
     } catch (caught) {
       errors.fromError(caught, "Unable to schedule the trip.");
@@ -381,10 +421,21 @@ function ScheduleTrip({ onClose, onSaved }: { onClose: () => void; onSaved: () =
     }
   }
   return (
-    <FormModal title="Schedule a trip" description="Start it when the bus leaves; the driver app records boarding and GPS while it runs." error={errors.formError} saving={saving} submitLabel="Schedule" onSubmit={() => void submit()} onClose={onClose}>
-      <SelectField id="st-route" label="Route" required placeholder="Choose a route" value={routeId} onChange={setRouteId} options={options.routes} error={errors.fieldErrors.route_id} />
-      <SelectField id="st-vehicle" label="Vehicle" placeholder="The route's vehicle" value={vehicleId} onChange={setVehicleId} options={options.vehicles} error={errors.fieldErrors.vehicle_id} />
+    <FormModal title="Schedule a trip" description="The route's vehicle, driver and helper are filled in. Set the trip date and departure time, then start the trip when the bus leaves." error={errors.formError} saving={saving} submitLabel="Schedule" onSubmit={() => void submit()} onClose={onClose}>
+      <SelectField id="st-route" label="Route" required placeholder="Choose a route" value={routeId} onChange={chooseRoute} options={routes.options.map((row) => ({ value: String(row.id), label: row.name }))} error={errors.fieldErrors.route_id} />
+      <SelectField id="st-vehicle" label="Vehicle" placeholder="The route's vehicle" value={vehicleId} onChange={setVehicleId} options={vehicles.options.map((row) => ({ value: String(row.id), label: row.registration_no }))} error={errors.fieldErrors.vehicle_id} />
       <SelectField id="st-driver" label="Driver" placeholder="The vehicle's driver" loading={people.loading} value={driverId} onChange={setDriverId} options={people.options.map((row) => ({ value: String(row.staff_id), label: `${row.name}${row.designation ? ` · ${row.designation}` : ""}` }))} />
+      <SelectField id="st-helper" label="Helper" placeholder="The vehicle's helper" loading={people.loading} value={helperId} onChange={setHelperId} options={people.options.map((row) => ({ value: String(row.staff_id), label: `${row.name}${row.designation ? ` · ${row.designation}` : ""}` }))} error={errors.fieldErrors.helper_id} />
+      <label className="form-field" htmlFor="st-date">
+        <span className="field-label">Trip date</span>
+        <input id="st-date" type="date" value={tripDate} onChange={(event) => setTripDate(event.target.value)} />
+        {errors.fieldErrors.trip_date ? <span className="field-error">{errors.fieldErrors.trip_date}</span> : null}
+      </label>
+      <label className="form-field" htmlFor="st-time">
+        <span className="field-label">Departure time</span>
+        <input id="st-time" type="time" value={tripTime} onChange={(event) => setTripTime(event.target.value)} />
+        {errors.fieldErrors.trip_time ? <span className="field-error">{errors.fieldErrors.trip_time}</span> : null}
+      </label>
     </FormModal>
   );
 }

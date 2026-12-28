@@ -47,5 +47,6 @@ export default function SchoolModuleRoute() {
   }, [moved, router]);
 
   if (moved) return null;
+  if (!params.module) return null;
   return extraPageFor(params.module) ?? <SchoolModulePage moduleKey={params.module} />;
 }

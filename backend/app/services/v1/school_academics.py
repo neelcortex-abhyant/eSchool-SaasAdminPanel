@@ -1618,9 +1618,10 @@ def update_subject(db: Session, school_id: int, subject_id: int, body: dict) -> 
 
 
 def parse_attendance_type(raw: object) -> int:
-    """1 present, 0 absent, 2 late.
+    """1 present, 0 absent, 2 late, 3 leave.
 
     Do not use ``or 1``: integer 0 (absent) is falsy and would be stored as present.
+    Staff app leave used type 2 historically; type 3 is the dedicated Leave status.
     """
     if raw is None or (isinstance(raw, str) and raw.strip() == ""):
         kind = 1
@@ -1628,10 +1629,216 @@ def parse_attendance_type(raw: object) -> int:
         try:
             kind = int(raw)  # type: ignore[arg-type]
         except (TypeError, ValueError) as exc:
-            raise AcademicError(422, "Attendance type must be 1 present, 0 absent, or 2 late") from exc
-    if kind not in (0, 1, 2):
-        raise AcademicError(422, "Attendance type must be 1 present, 0 absent, or 2 late")
+            raise AcademicError(422, "Attendance type must be 1 present, 0 absent, 2 late, or 3 leave") from exc
+    if kind not in (0, 1, 2, 3):
+        raise AcademicError(422, "Attendance type must be 1 present, 0 absent, 2 late, or 3 leave")
     return kind
+
+
+def _as_date(value):
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    try:
+        return date.fromisoformat(str(value)[:10])
+    except (TypeError, ValueError) as exc:
+        raise AcademicError(422, "date must be YYYY-MM-DD") from exc
+
+
+def _attendance_locked(db: Session, school_id: int, class_section_id: int, attendance_date) -> bool:
+    from app.models.tables import AttendanceLock
+
+    day = _as_date(attendance_date)
+    row = (
+        db.query(AttendanceLock)
+        .filter(
+            AttendanceLock.school_id == school_id,
+            AttendanceLock.class_section_id == class_section_id,
+            AttendanceLock.attendance_date == day,
+            AttendanceLock.unlocked_at.is_(None),
+        )
+        .first()
+    )
+    return row is not None
+
+
+def list_attendances(
+    db: Session,
+    school_id: int,
+    page: int,
+    page_size: int,
+    *,
+    class_section_id: int | None = None,
+    session_year_id: int | None = None,
+    student_id: int | None = None,
+    date_from=None,
+    date_to=None,
+) -> dict:
+    query = db.query(Attendance).filter(Attendance.school_id == school_id)
+    if class_section_id:
+        query = query.filter(Attendance.class_section_id == class_section_id)
+    if session_year_id:
+        query = query.filter(Attendance.session_year_id == session_year_id)
+    if student_id:
+        query = query.filter(Attendance.student_id == student_id)
+    if date_from:
+        query = query.filter(Attendance.date >= _as_date(date_from))
+    if date_to:
+        query = query.filter(Attendance.date <= _as_date(date_to))
+    page, page_size = _page(page, page_size)
+    total = query.count()
+    rows = query.order_by(Attendance.date.desc(), Attendance.id.desc()).offset((page - 1) * page_size).limit(page_size).all()
+    return _envelope(
+        [
+            {
+                "id": row.id,
+                "name": row.date.isoformat(),
+                "student_id": row.student_id,
+                "class_section_id": row.class_section_id,
+                "session_year_id": row.session_year_id,
+                "type": row.type,
+                "date": row.date.isoformat(),
+                "remark": row.remark,
+            }
+            for row in rows
+        ],
+        total,
+        page,
+        page_size,
+    )
+
+
+def update_attendance(db: Session, school_id: int, row_id: int, body: dict) -> dict:
+    row = _owned(db, Attendance, row_id, school_id)
+    if _attendance_locked(db, school_id, row.class_section_id, row.date):
+        raise AcademicError(409, "Attendance for this section and date is locked")
+    if "type" in body and body.get("type") is not None:
+        row.type = parse_attendance_type(body.get("type"))
+    if "remark" in body:
+        row.remark = str(body.get("remark") or "")[:512]
+    row.updated_at = _now()
+    _commit(db)
+    db.refresh(row)
+    return {
+        "id": row.id,
+        "student_id": row.student_id,
+        "class_section_id": row.class_section_id,
+        "session_year_id": row.session_year_id,
+        "type": row.type,
+        "date": row.date.isoformat(),
+        "remark": row.remark,
+        "name": row.date.isoformat(),
+    }
+
+
+def list_attendance_locks(db: Session, school_id: int, class_section_id: int | None = None) -> dict:
+    from app.models.tables import AttendanceLock
+
+    query = db.query(AttendanceLock).filter(AttendanceLock.school_id == school_id)
+    if class_section_id:
+        query = query.filter(AttendanceLock.class_section_id == class_section_id)
+    rows = query.order_by(AttendanceLock.attendance_date.desc(), AttendanceLock.id.desc()).all()
+    items = [
+        {
+            "id": row.id,
+            "class_section_id": row.class_section_id,
+            "session_year_id": row.session_year_id,
+            "date": row.attendance_date.isoformat(),
+            "locked": row.unlocked_at is None,
+            "reason": row.reason,
+        }
+        for row in rows
+    ]
+    return {"items": items, "total": len(items)}
+
+
+def set_attendance_lock(
+    db: Session,
+    school_id: int,
+    body: dict,
+    *,
+    locked_by: str | None = None,
+    branch_id: int | None = None,
+) -> dict:
+    from app.models.tables import AttendanceLock
+
+    class_section_id = int(body.get("class_section_id") or 0)
+    session_year_id = int(body.get("session_year_id") or 0)
+    attendance_date = _as_date(body.get("date"))
+    locked = bool(body.get("locked", True))
+    if not class_section_id or not attendance_date:
+        raise AcademicError(422, "class_section_id and date are required")
+    if not session_year_id:
+        default_session = (
+            db.query(SessionYear)
+            .filter(SessionYear.school_id == school_id, SessionYear.default == 1)
+            .first()
+        )
+        if default_session is None:
+            default_session = (
+                db.query(SessionYear)
+                .filter(SessionYear.school_id == school_id)
+                .order_by(SessionYear.id.desc())
+                .first()
+            )
+        if default_session is None:
+            raise AcademicError(422, "session_year_id is required")
+        session_year_id = int(default_session.id)
+    cs = _same_school(db, ClassSection, class_section_id, school_id, "Class section")
+    _same_school(db, SessionYear, session_year_id, school_id, "Session year")
+    resolved_branch = branch_id if branch_id is not None else getattr(cs, "branch_id", None)
+    resolved_branch = _resolve_class_section_branch_id(
+        db, school_id, int(resolved_branch) if resolved_branch is not None else None
+    )
+    existing = (
+        db.query(AttendanceLock)
+        .filter(
+            AttendanceLock.school_id == school_id,
+            AttendanceLock.class_section_id == class_section_id,
+            AttendanceLock.attendance_date == attendance_date,
+            AttendanceLock.unlocked_at.is_(None),
+        )
+        .first()
+    )
+    now = _now()
+    if locked:
+        if existing is None:
+            existing = AttendanceLock(
+                school_id=school_id,
+                branch_id=resolved_branch,
+                session_year_id=session_year_id,
+                attendance_date=attendance_date,
+                class_section_id=class_section_id,
+                locked_by=locked_by,
+                reason=str(body.get("reason") or "")[:512],
+                created_at=now,
+                updated_at=now,
+            )
+            db.add(existing)
+            _commit(db)
+            db.refresh(existing)
+        return {
+            "id": existing.id,
+            "class_section_id": class_section_id,
+            "session_year_id": session_year_id,
+            "date": existing.attendance_date.isoformat(),
+            "locked": True,
+        }
+    if existing is not None:
+        existing.unlocked_at = now
+        existing.unlocked_by = locked_by
+        existing.updated_at = now
+        _commit(db)
+    return {
+        "id": existing.id if existing is not None else 0,
+        "class_section_id": class_section_id,
+        "session_year_id": session_year_id,
+        "date": str(attendance_date),
+        "locked": False,
+    }
 
 
 def create_attendance(
@@ -1650,6 +1857,8 @@ def create_attendance(
         db, school_id, int(resolved_branch) if resolved_branch is not None else None
     )
     kind = parse_attendance_type(body.get("type"))
+    if _attendance_locked(db, school_id, int(body["class_section_id"]), body["date"]):
+        raise AcademicError(409, "Attendance for this section and date is locked")
     row = Attendance(
         class_section_id=int(body["class_section_id"]),
         student_id=int(body["student_id"]),
@@ -1840,14 +2049,75 @@ def _resolve_leave_type_id(db: Session, school_id: int, body: dict) -> int | Non
     return lt.id
 
 
+def _leave_days(row: Leave) -> int:
+    if not row.from_date or not row.to_date or row.to_date < row.from_date:
+        return 0
+    return (row.to_date - row.from_date).days + 1
+
+
+def _leave_person(db: Session, school_id: int, user_id: int) -> dict:
+    user = db.get(User, user_id)
+    name = _user_name(user) if user else f"User #{user_id}"
+    student = (
+        db.query(Student)
+        .filter(Student.school_id == school_id, Student.user_id == user_id, Student.deleted_at.is_(None))
+        .first()
+    )
+    if student:
+        class_name = None
+        section_name = None
+        cs = db.get(ClassSection, student.class_section_id) if student.class_section_id else None
+        if cs is not None:
+            klass = db.get(SchoolClass, cs.class_id)
+            section = db.get(Section, cs.section_id)
+            class_name = klass.name if klass else None
+            section_name = section.name if section else None
+        return {
+            "person_name": name,
+            "kind": "student",
+            "admission_no": student.admission_no,
+            "employee_id": None,
+            "class_name": class_name,
+            "section_name": section_name,
+            "designation": None,
+            "department": None,
+        }
+    staff = (
+        db.query(Staff)
+        .filter(Staff.school_id == school_id, Staff.user_id == user_id, Staff.deleted_at.is_(None))
+        .first()
+    )
+    kind = "staff"
+    if staff is not None:
+        roles = (
+            db.query(Role.name)
+            .join(ModelHasRole, ModelHasRole.role_id == Role.id)
+            .filter(ModelHasRole.model_id == user_id)
+            .all()
+        )
+        names = {str(item[0] or "").lower() for item in roles}
+        kind = "teacher" if any("teacher" in item for item in names) else "staff"
+    return {
+        "person_name": name,
+        "kind": kind if staff is not None else "unknown",
+        "admission_no": None,
+        "employee_id": getattr(staff, "employee_id", None) if staff is not None else None,
+        "class_name": None,
+        "section_name": None,
+        "designation": getattr(staff, "designation", None) if staff is not None else None,
+        "department": getattr(staff, "department", None) if staff is not None else None,
+    }
+
+
 def _leave_dict(db: Session, school_id: int, row: Leave) -> dict:
     leave_type = None
     leave_type_code = None
     if getattr(row, "leave_type_id", None):
         lt = db.get(LeaveType, row.leave_type_id)
-        if lt is not None and lt.school_id == school_id and lt.deleted_at is None:
+        if lt is not None and lt.school_id == school_id:
             leave_type = lt.name
             leave_type_code = lt.code
+    person = _leave_person(db, school_id, row.user_id)
     return {
         "id": row.id,
         "name": row.reason,
@@ -1856,11 +2126,21 @@ def _leave_dict(db: Session, school_id: int, row: Leave) -> dict:
         "reason": row.reason,
         "from_date": row.from_date.isoformat(),
         "to_date": row.to_date.isoformat(),
+        "days": _leave_days(row),
         "status": row.status,
         "session_year_id": row.session_year_id,
         "leave_type_id": getattr(row, "leave_type_id", None),
         "leave_type": leave_type,
         "leave_type_code": leave_type_code,
+        "remarks": getattr(row, "remarks", None),
+        "person_name": person["person_name"],
+        "kind": person["kind"],
+        "admission_no": person["admission_no"],
+        "employee_id": person["employee_id"],
+        "class_name": person["class_name"],
+        "section_name": person["section_name"],
+        "designation": person["designation"],
+        "department": person["department"],
         "decided_by_user_id": getattr(row, "decided_by_user_id", None),
         "decided_by_v1": getattr(row, "decided_by_v1", None),
         "decided_at": row.decided_at.isoformat() if getattr(row, "decided_at", None) else None,
@@ -2124,6 +2404,7 @@ def approve_leave(
     *,
     actor_user_id: int | None = None,
     actor_v1: str | None = None,
+    remarks: str | None = None,
 ) -> dict:
     row = _owned(db, Leave, row_id, school_id)
     if int(row.status) != LEAVE_STATUS_PENDING:
@@ -2142,6 +2423,9 @@ def approve_leave(
         exclude_id=row.id,
     )
     row.status = LEAVE_STATUS_APPROVED
+    if remarks is not None:
+        text = str(remarks).strip()[:255]
+        row.remarks = text or None
     _record_leave_decision(row, actor_user_id=actor_user_id, actor_v1=actor_v1)
     row.updated_at = _now()
     _commit(db)
@@ -2170,11 +2454,15 @@ def reject_leave(
     *,
     actor_user_id: int | None = None,
     actor_v1: str | None = None,
+    remarks: str | None = None,
 ) -> dict:
     row = _owned(db, Leave, row_id, school_id)
     if int(row.status) != LEAVE_STATUS_PENDING:
         raise AcademicError(409, "Only pending leave can be rejected")
     row.status = LEAVE_STATUS_REJECTED
+    if remarks is not None:
+        text = str(remarks).strip()[:255]
+        row.remarks = text or None
     _record_leave_decision(row, actor_user_id=actor_user_id, actor_v1=actor_v1)
     row.updated_at = _now()
     _commit(db)

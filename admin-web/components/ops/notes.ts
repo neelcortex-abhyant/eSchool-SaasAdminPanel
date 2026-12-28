@@ -4,7 +4,7 @@ export const OPS_LIVE_NOTE = {
   fees:
     "Connected to the school's server. A student owes the fee structures assigned to them; an active class structure is assigned to the class's enrolled students when it's added. Late fees and online payment links aren't on the server yet.",
   transport:
-    "Connected to the school's server. The server keeps a vehicle's name, registration, seats, driver and helper (no vehicle type yet), and stops and student transport can be added or removed but not edited.",
+    "Connected to the school's server. The server keeps a vehicle's name, registration, seats, driver and helper. Stops and student transport can be added, edited or removed.",
 };
 
 export const OPS_SAMPLE_NOTE =

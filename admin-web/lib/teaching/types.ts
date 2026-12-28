@@ -233,12 +233,25 @@ export type OnlineExamQuery = {
 
 export type Choice = { id?: number; choice_text: string; is_correct: boolean };
 
+export type QuestionType =
+  | "mcq"
+  | "true_false"
+  | "assertion_reason"
+  | "fill_blank"
+  | "short_answer"
+  | "long_answer"
+  | "multiple_correct"
+  | "matching"
+  | "ordering"
+  | "case";
+
 export type Question = {
   id: number;
   question_text: string;
   topic: string | null;
   marks: number;
   sort_order: number;
+  question_type?: QuestionType | null;
   choices: Choice[];
 };
 
@@ -271,7 +284,7 @@ export type AttemptAnswer = { question_text: string; marks: number; chosen: stri
 export type AttemptDetail = Attempt & { answers: AttemptAnswer[] };
 
 /** A question saved for reuse across exams (sample data only). */
-export type BankQuestion = Question & { subject_name: string | null };
+export type BankQuestion = Question & { subject_name: string | null; difficulty?: string | null; class_section_id?: number | null };
 
 // ---------- Attendance ----------
 

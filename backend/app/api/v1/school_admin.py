@@ -543,6 +543,55 @@ def school_admin_own_school(
     return SchoolResponse.model_validate(school)
 
 
+class SchoolProfilePatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str | None = Field(default=None, min_length=1, max_length=255)
+    address: str | None = Field(default=None, max_length=255)
+    support_phone: str | None = Field(default=None, max_length=255)
+    support_email: str | None = Field(default=None, max_length=255)
+    tagline: str | None = Field(default=None, max_length=255)
+    logo: str | None = Field(default=None, max_length=255)
+    school_website: str | None = Field(default=None, max_length=512)
+
+
+@router.patch("/school", response_model=SchoolResponse)
+def school_admin_update_own_school(
+    body: SchoolProfilePatch,
+    auth: Annotated[AuthContext, Depends(require_structure_write)],
+    db: Annotated[Session, Depends(central_db)],
+) -> SchoolResponse:
+    try:
+        school = school_service.update_school(
+            db,
+            int(auth.user.school_id),  # type: ignore[arg-type]
+            name=body.name,
+            address=body.address,
+            support_phone=body.support_phone,
+            support_email=body.support_email,
+            tagline=body.tagline,
+            logo=body.logo,
+            school_website=body.school_website,
+        )
+    except school_service.SchoolServiceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+    return SchoolResponse.model_validate(school)
+
+
+@router.post("/logos", responses=settings_out.json_response(settings_out.SettingsWriteOut))
+async def school_admin_upload_logo(
+    auth: Annotated[AuthContext, Depends(require_structure_write)],
+    file: UploadFile = File(...),
+):
+    from app.services.v1.school_logo_storage import save_logo
+
+    data = await file.read()
+    try:
+        return save_logo(data)
+    except academics.AcademicError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from None
+
+
 @router.get("/sessions", responses=core_out.json_response(core_out.SessionYearListOut))
 def school_admin_sessions(
     auth: Annotated[AuthContext, Depends(require_school_context)],
@@ -2398,7 +2447,8 @@ class OnlineAssessmentQuestionBody(BaseModel):
     marks: float = Field(gt=0)
     topic: str | None = Field(default=None, max_length=255)
     sort_order: int = 0
-    choices: list[OnlineAssessmentChoiceBody] = Field(min_length=2, max_length=8)
+    question_type: str | None = Field(default=None, max_length=32)
+    choices: list[OnlineAssessmentChoiceBody] = Field(min_length=1, max_length=8)
 
 
 class OnlineAssessmentBulkImportBody(BaseModel):

@@ -157,7 +157,34 @@ export function FieldInput({
     );
   }
   if (field.type === "textarea") {
-    return <TextAreaField id={id} label={field.label} required={field.required} value={value} onChange={onChange} maxLength={field.maxLength} rows={field.rows} error={error} hint={hint} span />;
+    return (
+      <div className="field-span">
+        <TextAreaField id={id} label={field.label} required={field.required} value={value} onChange={onChange} maxLength={field.maxLength} rows={field.rows} error={error} hint={hint} span />
+        {field.insert?.length ? (
+          <div className="idc-chips" aria-label={`Insert into ${field.label}`}>
+            {field.insert.map((placeholder) => (
+              <button
+                key={placeholder}
+                type="button"
+                className="idc-chip"
+                onClick={() => {
+                  const target = document.getElementById(id) as HTMLTextAreaElement | null;
+                  const at = target?.selectionStart ?? value.length;
+                  const end = target?.selectionEnd ?? value.length;
+                  onChange(`${value.slice(0, at)}${placeholder}${value.slice(end)}`);
+                  requestAnimationFrame(() => {
+                    target?.focus();
+                    target?.setSelectionRange(at + placeholder.length, at + placeholder.length);
+                  });
+                }}
+              >
+                {placeholder}
+              </button>
+            ))}
+          </div>
+        ) : null}
+      </div>
+    );
   }
   if (field.type === "password") {
     return <TextField id={id} label={field.label} type="password" autoComplete="new-password" value={value} onChange={onChange} maxLength={field.maxLength} error={error} hint={hint} span={field.span} />;

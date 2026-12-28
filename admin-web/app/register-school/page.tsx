@@ -5,8 +5,8 @@ import { IconBuilding, IconLogoMark } from "@/lib/icons";
 import { BRAND } from "@/lib/marketing/content";
 
 export const metadata: Metadata = {
-  title: "Register your school — InstituteEra",
-  description: "Register your institution to get started with school management.",
+  title: "Register your institute — InstituteEra",
+  description: "Register your institute to get started with school management.",
 };
 
 export default function RegisterSchoolPage() {
@@ -33,10 +33,10 @@ export default function RegisterSchoolPage() {
       <main className="register-page">
         <div className="register-intro">
           <p className="site-kicker">
-            <IconBuilding width={16} height={16} /> Register your school
+            <IconBuilding width={16} height={16} /> Register your institute
           </p>
-          <h1>Register Your School</h1>
-          <p>Bring your school management online. Register your institution to get started.</p>
+          <h1>Register Your Institute</h1>
+          <p>Bring your institute online. Complete the six steps to submit it for approval.</p>
         </div>
         <RegisterSchoolForm />
       </main>

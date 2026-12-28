@@ -155,9 +155,9 @@ export function HomeSection() {
                   ))}
                   {monthGrid(year, month).map((day, i) => {
                     const mark = day ? byDay.get(day) : undefined;
-                    const cls = mark === 1 ? " is-present" : mark === 2 ? " is-late" : mark === 0 ? " is-absent" : day === now.getDate() ? " is-today" : "";
+                    const cls = mark === 1 ? " is-present" : mark === 2 ? " is-late" : mark === 3 ? " is-leave" : mark === 0 ? " is-absent" : day === now.getDate() ? " is-today" : "";
                     return (
-                      <span key={i} className={`portal-cal-day${cls}`} aria-label={day ? `${day}${mark === 1 ? " present" : mark === 2 ? " late" : mark === 0 ? " absent" : ""}` : undefined}>
+                      <span key={i} className={`portal-cal-day${cls}`} aria-label={day ? `${day}${mark === 1 ? " present" : mark === 2 ? " late" : mark === 3 ? " leave" : mark === 0 ? " absent" : ""}` : undefined}>
                         {day ?? ""}
                       </span>
                     );
@@ -171,6 +171,11 @@ export function HomeSection() {
                     </>
                   ) : null}{" "}
                   <span className="dot is-absent" /> Absent {summary?.absent ?? 0}
+                  {summary?.leave ? (
+                    <>
+                      {" "}<span className="dot is-leave" /> Leave {summary.leave}
+                    </>
+                  ) : null}
                 </p>
               </>
             )}
@@ -246,6 +251,7 @@ export function AttendanceSection() {
               <div className="portal-stats">
                 <Stat label="Present" value={summary.present} tone="green" />
                 {summary.late ? <Stat label="Late (counted as present)" value={summary.late} tone="amber" /> : null}
+                {summary.leave ? <Stat label="Leave" value={summary.leave} /> : null}
                 <Stat label="Absent" value={summary.absent} tone={summary.absent ? "red" : undefined} />
                 <Stat label="Attendance" value={summary.percent === null ? "—" : `${summary.percent}%`} />
               </div>
@@ -253,7 +259,7 @@ export function AttendanceSection() {
                 {rows.map((row) => (
                   <li key={row.id}>
                     <span>{shortDate(row.date)}</span>
-                    {Number(row.type) === 1 ? <Chip tone="green">Present</Chip> : Number(row.type) === 2 ? <Chip tone="amber">Late</Chip> : Number(row.type) === 0 ? <Chip tone="red">Absent</Chip> : <Chip tone="grey">Not marked</Chip>}
+                    {Number(row.type) === 1 ? <Chip tone="green">Present</Chip> : Number(row.type) === 2 ? <Chip tone="amber">Late</Chip> : Number(row.type) === 3 ? <Chip tone="blue">Leave</Chip> : Number(row.type) === 0 ? <Chip tone="red">Absent</Chip> : <Chip tone="grey">Not marked</Chip>}
                     {row.remark ? <span className="muted">{row.remark}</span> : null}
                   </li>
                 ))}
@@ -689,13 +695,3 @@ export function NotificationsSection() {
   );
 }
 
-const SOON_TITLES: Record<string, string> = { chats: "Chats", diary: "Diary", transport: "Transportation", gallery: "Gallery", certificates: "Certificates" };
-
-export function MoreSection({ slug }: { slug: string }) {
-  const title = SOON_TITLES[slug] ?? "This section";
-  return (
-    <Section title={title}>
-      <ComingSoon what={title} />
-    </Section>
-  );
-}

@@ -89,6 +89,15 @@ export type LeaveRequest = {
   to_date: string;
   days: number;
   status: LeaveStatus;
+  remarks?: string | null;
+  admission_no?: string | null;
+  employee_id?: string | null;
+  class_name?: string | null;
+  section_name?: string | null;
+  designation?: string | null;
+  department?: string | null;
+  document_title?: string | null;
+  document_url?: string | null;
 };
 
 // ---------- Payroll ----------

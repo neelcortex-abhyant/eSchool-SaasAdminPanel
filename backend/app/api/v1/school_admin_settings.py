@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import central_db
 from app.schemas.v1 import school_admin_settings_responses as settings_out
-from app.api.v1.deps import AuthContext, require_school_permission
+from app.api.v1.deps import AuthContext, require_school_admin, require_school_permission
 from app.core import rate_limit
 from app.services.v1 import rbac
 from app.services.v1 import school_domain as domain_svc
@@ -21,6 +21,16 @@ router = APIRouter(prefix="", tags=["v1-school-admin-settings"])
 public_router = APIRouter(prefix="/public", tags=["v1-public-contact"])
 
 require_settings = require_school_permission(rbac.PERM_SETTINGS)
+
+
+def require_leave_read(
+    auth: Annotated[AuthContext, Depends(require_school_admin)],
+    db: Annotated[Session, Depends(central_db)],
+) -> AuthContext:
+    granted = set(rbac.permissions_for(db, auth.user))
+    if rbac.PERM_SETTINGS not in granted and rbac.PERM_TEACHERS not in granted:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Permission denied")
+    return auth
 
 
 def _school_id(auth: AuthContext) -> int:
@@ -322,7 +332,7 @@ def put_leave_settings(
 
 @router.get("/leave-types", responses=settings_out.json_response(settings_out.LeaveTypeListOut))
 def list_leave_types(
-    auth: Annotated[AuthContext, Depends(require_settings)],
+    auth: Annotated[AuthContext, Depends(require_leave_read)],
     db: Annotated[Session, Depends(central_db)],
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=50),
@@ -384,7 +394,7 @@ def delete_leave_type(
 
 @router.get("/leave-balances", responses=settings_out.json_response(settings_out.LeaveBalanceListOut))
 def list_leave_balances(
-    auth: Annotated[AuthContext, Depends(require_settings)],
+    auth: Annotated[AuthContext, Depends(require_leave_read)],
     db: Annotated[Session, Depends(central_db)],
     user_id: int | None = Query(default=None, ge=1),
     year: int | None = Query(default=None, ge=2000, le=2100),
@@ -499,6 +509,39 @@ def put_whatsapp_settings(
     )
 
 
+class WhatsAppSendBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    to: str = Field(..., min_length=8, max_length=32)
+    message: str = Field(..., min_length=1, max_length=4000)
+
+
+@router.post("/whatsapp-settings/send", responses=settings_out.json_response(settings_out.SettingsWriteOut))
+def send_whatsapp_settings(
+    body: WhatsAppSendBody,
+    auth: Annotated[AuthContext, Depends(require_settings)],
+    db: Annotated[Session, Depends(central_db)],
+):
+    return _run(lambda: cms.send_whatsapp_message(db, _school_id(auth), to=body.to, message=body.message))
+
+
+@router.get("/school-theme")
+def get_school_theme(
+    auth: Annotated[AuthContext, Depends(require_settings)],
+    db: Annotated[Session, Depends(central_db)],
+):
+    return _run(lambda: cms.get_school_theme(db, _school_id(auth)))
+
+
+@router.put("/school-theme", responses=settings_out.json_response(settings_out.SettingsWriteOut))
+def put_school_theme(
+    body: IntegrationUpsertBody,
+    auth: Annotated[AuthContext, Depends(require_settings)],
+    db: Annotated[Session, Depends(central_db)],
+):
+    return _run(lambda: cms.put_school_theme(db, _school_id(auth), body.model_dump(exclude_unset=True)))
+
+
 @router.get("/payment-gateway-settings", responses=settings_out.json_response(settings_out.IntegrationSettingsOut))
 def get_payment_gateway_settings(
     auth: Annotated[AuthContext, Depends(require_settings)],
@@ -596,6 +639,67 @@ def delete_user_form_field(
     db: Annotated[Session, Depends(central_db)],
 ):
     return _run(lambda: cms.soft_delete_form_field(db, _school_id(auth), field_id))
+
+
+class FormValuesPutBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    values: dict[str, Any]
+
+
+class EmailSendBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    audience: str = Field(..., min_length=1, max_length=32)
+    template_id: int | None = Field(default=None, ge=1)
+    student_id: int | None = Field(default=None, ge=1)
+    staff_id: int | None = Field(default=None, ge=1)
+    class_section_id: int | None = Field(default=None, ge=1)
+    email: str | None = Field(default=None, max_length=255)
+    name: str | None = Field(default=None, max_length=255)
+    subject: str | None = Field(default=None, max_length=255)
+    body_text: str | None = None
+    body_html: str | None = None
+
+
+@router.get("/form-values")
+def get_form_values(
+    auth: Annotated[AuthContext, Depends(require_school_admin)],
+    db: Annotated[Session, Depends(central_db)],
+    entity_type: str = Query(...),
+    entity_id: int = Query(..., ge=1),
+):
+    return _run(lambda: cms.list_form_values(db, _school_id(auth), entity_type, entity_id))
+
+
+@router.put("/form-values", responses=settings_out.json_response(settings_out.SettingsWriteOut))
+def put_form_values(
+    body: FormValuesPutBody,
+    auth: Annotated[AuthContext, Depends(require_school_admin)],
+    db: Annotated[Session, Depends(central_db)],
+    entity_type: str = Query(...),
+    entity_id: int = Query(..., ge=1),
+):
+    return _run(lambda: cms.put_form_values(db, _school_id(auth), entity_type, entity_id, body.model_dump()))
+
+
+@router.post("/emails/send", responses=settings_out.json_response(settings_out.SettingsWriteOut))
+def send_school_email(
+    body: EmailSendBody,
+    auth: Annotated[AuthContext, Depends(require_settings)],
+    db: Annotated[Session, Depends(central_db)],
+):
+    return _run(lambda: cms.send_school_email(db, _school_id(auth), body.model_dump(exclude_unset=True)))
+
+
+@router.get("/emails")
+def list_school_emails(
+    auth: Annotated[AuthContext, Depends(require_settings)],
+    db: Annotated[Session, Depends(central_db)],
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=50),
+):
+    return _run(lambda: cms.list_email_sends(db, _school_id(auth), page=page, page_size=page_size))
 
 
 # ---- Phase F ----

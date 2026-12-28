@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invalidateApiCache } from "@/lib/api";
 import { correctionProblems, workingDays } from "@/components/extras/StaffAttendance";
-import { safeImage } from "@/components/extras/IdCard";
+import { isCardImage, safeImage } from "@/components/extras/IdCard";
 import { staffValues, studentValues } from "@/components/operations/Documents";
 import { filterLeaves, StaffLeavePage } from "@/components/operations/Leave";
 import { filterLocations } from "@/components/operations/Tracking";
@@ -282,6 +282,9 @@ describe("module 6: certificates and ID cards", () => {
     expect(safeImage("data:image/png;base64,AAAA")).toBe("data:image/png;base64,AAAA");
     expect(safeImage("javascript:alert(1)")).toBeNull();
     expect(safeImage("data:text/html;base64,AAAA")).toBeNull();
+    expect(isCardImage("/verify/certificate/abc123token")).toBe(false);
+    expect(isCardImage("data:image/png;base64,AAAA")).toBe(true);
+    expect(isCardImage("/api/school-logos/code.png")).toBe(true);
   });
 
   it("exports CSV safely", () => {

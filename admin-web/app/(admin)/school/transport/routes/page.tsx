@@ -65,7 +65,10 @@ function RoutesBody({ editing, setEditing }: { editing: Route | "new" | null; se
     {
       key: "riders",
       label: "Students",
-      render: (row) => (row.capacity === null ? row.assigned_students : <Chip tone={row.assigned_students >= row.capacity ? "red" : "green"}>{row.assigned_students} / {row.capacity}</Chip>),
+      render: (row) => {
+        const used = row.vehicle_assigned_students ?? row.assigned_students;
+        return row.capacity === null ? row.assigned_students : <Chip tone={used >= row.capacity ? "red" : "green"}>{used} / {row.capacity}</Chip>;
+      },
     },
     { key: "status", label: "Status", render: (row) => (row.status === 1 ? <Chip tone="green">Active</Chip> : <Chip tone="grey">Inactive</Chip>) },
   ];

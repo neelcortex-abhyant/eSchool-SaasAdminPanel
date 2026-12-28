@@ -34,7 +34,10 @@ class QuestionBankCreateBody(_MgmtBase):
     marks: float = Field(..., gt=0)
     subject_id: int | None = Field(default=None, ge=1)
     topic: str | None = Field(default=None, max_length=255)
-    choices: list[QuestionBankChoiceIn] = Field(..., min_length=2, max_length=8)
+    question_type: str | None = Field(default=None, max_length=32)
+    difficulty: str | None = Field(default=None, max_length=32)
+    class_section_id: int | None = Field(default=None, ge=1)
+    choices: list[QuestionBankChoiceIn] = Field(..., min_length=1, max_length=8)
 
 
 class QuestionBankPatchBody(_MgmtBase):
@@ -42,7 +45,10 @@ class QuestionBankPatchBody(_MgmtBase):
     marks: float | None = Field(default=None, gt=0)
     subject_id: int | None = Field(default=None, ge=1)
     topic: str | None = Field(default=None, max_length=255)
-    choices: list[QuestionBankChoiceIn] | None = Field(default=None, min_length=2, max_length=8)
+    question_type: str | None = Field(default=None, max_length=32)
+    difficulty: str | None = Field(default=None, max_length=32)
+    class_section_id: int | None = Field(default=None, ge=1)
+    choices: list[QuestionBankChoiceIn] | None = Field(default=None, min_length=1, max_length=8)
 
 
 class CopyFromBankBody(_MgmtBase):
@@ -270,6 +276,9 @@ class StaffAttendanceMarkBody(_MgmtBase):
 class StaffQrSettingsPutBody(_MgmtBase):
     enabled: bool | int | str = 0
     token: str | None = None
+    latitude: float | None = None
+    longitude: float | None = None
+    radius: float | None = None
 
 
 class StaffTaskCreateBody(_MgmtBase):
@@ -429,7 +438,10 @@ class NotificationCreateBody(_MgmtBase):
     title: str = Field(..., min_length=1)
     body: str | None = None
     status: int = 1
-    audience: list[str] | None = None
+    audience: list[str] | dict[str, Any] | None = None
+    user_ids: list[int] | None = None
+    student_id: int | None = Field(default=None, ge=1)
+    staff_id: int | None = Field(default=None, ge=1)
 
 
 class AnnouncementCreateBody(_MgmtBase):

@@ -1207,7 +1207,26 @@ def payroll_years(db: Session, school, user: User) -> dict:
 
 
 def payroll_slip(db: Session, school, user: User, *, slip_id) -> dict:
-    return fail("Payroll slip PDF is not available for this deployment", code=422)
+    import base64
+
+    from app.models.tables import PayrollItem
+    from app.services.v1 import school_erp_payroll as payroll
+
+    staff = _staff_for_user(db, school.id, user.id)
+    if staff is None:
+        return fail("Staff not found", code=404)
+    try:
+        row_id = int(slip_id)
+    except (TypeError, ValueError):
+        return fail("The slip id field is required", code=422)
+    item = db.get(PayrollItem, row_id)
+    if item is None or item.school_id != school.id or item.staff_id != staff.id or item.deleted_at is not None:
+        return fail("Payslip not found", code=404)
+    try:
+        pdf = payroll.render_payslip_pdf(db, school.id, row_id)
+    except AcademicError as exc:
+        return fail(exc.detail, code=exc.status_code)
+    return ok("Data Fetched Successfully", {"pdf": base64.b64encode(pdf).decode("ascii")})
 
 
 def payroll_staff_list(db: Session, school, user: User, *, month, year) -> dict:
@@ -1324,9 +1343,9 @@ def qr_config(db: Session, school, user: User) -> dict:
         "Data Fetched Successfully",
         {
             "enabled": enabled,
-            "latitude": None,
-            "longitude": None,
-            "radius": None,
+            "latitude": settings.get("latitude"),
+            "longitude": settings.get("longitude"),
+            "radius": settings.get("radius"),
             "cooldown_seconds": 60,
             "school_start_time": None,
             "school_end_time": None,
@@ -1371,6 +1390,24 @@ def qr_punch(db: Session, school, user: User, body: dict) -> dict:
     token = str(body.get("qr_token") or "")
     if expected and token != expected:
         return fail("Invalid QR token", code=422, details="invalid_token")
+    distance = None
+    lat = settings.get("latitude")
+    lng = settings.get("longitude")
+    radius = settings.get("radius")
+    if lat is not None and lng is not None and radius:
+        try:
+            user_lat = float(body.get("latitude"))
+            user_lng = float(body.get("longitude"))
+            from math import atan2, cos, radians, sin, sqrt
+
+            dlat = radians(user_lat - float(lat))
+            dlng = radians(user_lng - float(lng))
+            a = sin(dlat / 2) ** 2 + cos(radians(float(lat))) * cos(radians(user_lat)) * sin(dlng / 2) ** 2
+            distance = 6371000 * 2 * atan2(sqrt(a), sqrt(1 - a))
+        except (TypeError, ValueError):
+            return fail("Location is required for QR attendance", code=422, details="location_required")
+        if distance > float(radius):
+            return fail("You are outside the school attendance area", code=422, details="outside_radius")
     staff = _staff_for_user(db, school.id, user.id)
     if staff is None:
         return fail("Unauthorized Access")
@@ -1409,7 +1446,7 @@ def qr_punch(db: Session, school, user: User, body: dict) -> dict:
         {
             "punch_type": punch_type,
             "punched_at": utcnow().isoformat(),
-            "distance": None,
+            "distance": distance,
             "next_action": "check_out" if punch_type == "check_in" else "done",
             "working_minutes": 0,
             "sessions": [],
@@ -1629,7 +1666,7 @@ def staff_attendance_list(db: Session, school, user: User, *, date_str, class_se
             {
                 "id": r.id,
                 "staff_id": r.staff_id,
-                "type": 1 if r.status == "present" else 0,
+                "type": {"present": 1, "absent": 0, "late": 2, "holiday": 3, "half_day": 4, "leave": 6}.get(r.status, 0),
                 "status": r.status,
                 "reason": r.remark or "",
                 "name": f"{getattr(u, 'first_name', '')} {getattr(u, 'last_name', '')}".strip(),
@@ -1661,7 +1698,22 @@ def staff_attendance_store(db: Session, school, user: User, body: dict) -> dict:
         staff = db.get(Staff, staff_id)
         if staff is None or staff.school_id != school.id:
             continue
-        status = "present" if str(rec.get("type") or "1") in ("1", "present") else "absent"
+        raw_type = str(rec.get("type") or rec.get("status") or "1").strip().lower()
+        status = {
+            "1": "present",
+            "present": "present",
+            "0": "absent",
+            "absent": "absent",
+            "2": "late",
+            "late": "late",
+            "3": "holiday",
+            "holiday": "holiday",
+            "4": "half_day",
+            "5": "half_day",
+            "half_day": "half_day",
+            "6": "leave",
+            "leave": "leave",
+        }.get(raw_type, "absent")
         existing = db.scalar(
             select(StaffAttendanceRecord).where(
                 StaffAttendanceRecord.school_id == school.id,

@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { uploadFiles } from "@/components/people/Files";
 import { PeoplePage, flashMessage } from "@/components/people/PeoplePage";
+import { saveCustomFieldValues } from "@/components/people/CustomFields";
 import { StudentForm } from "@/components/people/StudentForm";
 import { peopleService, type StudentCreateInput } from "@/lib/people";
 import { IconUsers } from "@/lib/icons";
@@ -24,8 +25,9 @@ export default function AdmitStudentPage() {
       <StudentForm
         student={null}
         cancelHref="/school/students"
-        onSave={async ({ input, photo, documents }) => {
+        onSave={async ({ input, photo, documents, customValues }) => {
           const student = await service.createStudent(input as StudentCreateInput);
+          await saveCustomFieldValues("student", student.id, customValues).catch(() => undefined);
           const failures = await uploadFiles(service, "students", student.id, photo, documents);
           if (failures.length) {
             flashMessage(`${student.name} was admitted (${student.admission_no}), but some files didn't upload. ${failures.join(" ")} Upload them again from Edit.`, "error");

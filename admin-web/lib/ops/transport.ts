@@ -2,9 +2,8 @@
  * School transport: vehicles (with driver and helper), routes, stops and student assignments.
  * Live: /school-admin/vehicles, /transport-routes (with their stops), /transport-stops,
  *   /student-transport-assignments. The server keeps a vehicle's name, registration, seats,
- *   status, driver and helper (staff record ids), and can't edit stops or student assignments
- *   (add and remove instead). It
- *   doesn't check seats, so this client refuses an assignment that would overfill a vehicle.
+ *   status, driver and helper (staff record ids). Stops and student assignments can be edited.
+ *   Seats are checked here and on the server so a vehicle isn't overfilled.
  * Sample: drivers and helpers are school staff (people client).
  */
 import { studentRef, studentRefs } from "@/lib/ops/lookups";
@@ -69,11 +68,12 @@ function liveStop(row: Raw): Stop {
   };
 }
 
-function liveRoute(row: Raw, vehicles: Raw[], riders: Raw[]): Route {
+function liveRoute(row: Raw, vehicles: Raw[], riders: Raw[], routes: Raw[] = []): Route {
   const id = num(row.id);
   const vehicleId = optNum(row.vehicle_id);
   const vehicle = vehicles.find((item) => num(item.id) === vehicleId);
   const stops = (Array.isArray(row.stops) ? (row.stops as Raw[]) : []).map(liveStop).sort((a, b) => a.stop_order - b.stop_order);
+  const shared = vehicleId ? new Set((routes.length ? routes : [row]).filter((item) => optNum(item.vehicle_id) === vehicleId).map((item) => num(item.id))) : new Set([id]);
   return {
     id,
     name: str(row.name),
@@ -82,6 +82,7 @@ function liveRoute(row: Raw, vehicles: Raw[], riders: Raw[]): Route {
     vehicle_label: vehicle ? `${str(vehicle.registration_no)}${optNum(vehicle.capacity) ? ` (${num(vehicle.capacity)} seats)` : ""}` : null,
     capacity: vehicle ? optNum(vehicle.capacity) : null,
     assigned_students: riders.filter((rider) => num(rider.route_id) === id).length,
+    vehicle_assigned_students: riders.filter((rider) => shared.has(num(rider.route_id))).length,
     status: num(row.status ?? 1) === 0 ? 0 : 1,
     stops,
   };
@@ -114,6 +115,10 @@ export const liveTransport: TransportService = {
     const problems = vehicleProblems(input, current ? liveVehicle(current, riders, routes).assigned_students : 0);
     if (Object.keys(problems).length) invalid(problems);
     if (vehicles.some((row) => num(row.id) !== id && sameRegistration(str(row.registration_no), input.registration_no))) conflict("Another vehicle has this registration number.", "registration_no");
+    for (const [field, staffId] of [["driver_id", input.driver_id], ["helper_id", input.helper_id]] as const) {
+      const other = staffId ? vehicles.find((row) => num(row.id) !== id && num(row.status ?? 1) === 1 && (optNum(row.driver_staff_id) === staffId || optNum(row.helper_staff_id) === staffId)) : null;
+      if (other) conflict(`This person is already assigned to ${str(other.registration_no)}.`, field);
+    }
     const row = id
       ? await send("PATCH", `${T}/vehicles/${id}`, vehicleBody(input), "Unable to save the vehicle.")
       : await send("POST", `${T}/vehicles`, vehicleBody(input), "Unable to add the vehicle.");
@@ -128,7 +133,7 @@ export const liveTransport: TransportService = {
   },
   async routes() {
     const { vehicles, routes, riders } = await liveAll();
-    return routes.map((row) => liveRoute(row, vehicles, riders)).sort((a, b) => b.status - a.status || a.name.localeCompare(b.name, undefined, { numeric: true }));
+    return routes.map((row) => liveRoute(row, vehicles, riders, routes)).sort((a, b) => b.status - a.status || a.name.localeCompare(b.name, undefined, { numeric: true }));
   },
   async route(id) {
     const route = (await liveTransport.routes()).find((row) => row.id === id);
@@ -140,22 +145,30 @@ export const liveTransport: TransportService = {
     if (routes.some((row) => num(row.id) !== id && str(row.name).trim().toLowerCase() === input.name.trim().toLowerCase())) conflict("Another route has this name.", "name");
     const vehicle = input.vehicle_id ? vehicles.find((row) => num(row.id) === input.vehicle_id) : null;
     if (vehicle && num(vehicle.status ?? 1) === 0) invalid({ vehicle_id: "This vehicle is inactive." });
+    const current = id ? routes.find((row) => num(row.id) === id) : null;
+    if (vehicle && current && optNum(current.vehicle_id) !== num(vehicle.id)) {
+      const vehicleId = num(vehicle.id);
+      const assigned = riders.filter((rider) => routes.some((route) => optNum(route.vehicle_id) === vehicleId && num(route.id) === num(rider.route_id))).length;
+      const moving = riders.filter((rider) => num(rider.route_id) === num(current.id)).length;
+      const problem = capacityProblem(optNum(vehicle.capacity), assigned, moving);
+      if (problem) conflict(`Moving this route's ${moving} students would overfill ${str(vehicle.registration_no)}. ${problem}`, "vehicle_id");
+    }
     const body = { name: input.name.trim(), description: input.description?.trim() || null, vehicle_id: input.vehicle_id, status: input.status };
     const row = id ? await send("PATCH", `${T}/transport-routes/${id}`, body, "Unable to save the route.") : await send("POST", `${T}/transport-routes`, body, "Unable to add the route.");
-    return liveRoute(row, vehicles, riders);
+    return liveRoute(row, vehicles, riders, routes);
   },
   async setRouteStatus(id, status) {
-    const { vehicles, riders } = await liveAll();
+    const { vehicles, routes, riders } = await liveAll();
     if (status === 0 && riders.some((rider) => num(rider.route_id) === id)) conflict("Students are assigned to this route. Move them first.");
-    return liveRoute(await send("PATCH", `${T}/transport-routes/${id}`, { status }, "Unable to change the route."), vehicles, riders);
+    return liveRoute(await send("PATCH", `${T}/transport-routes/${id}`, { status }, "Unable to change the route."), vehicles, riders, routes);
   },
   async saveStop(routeId, input, id) {
-    if (id) return notAvailable("The server can't edit a stop yet. Remove it and add it again.");
     const others = (await allPages(`${T}/transport-stops`, { route_id: routeId }, "Unable to load stops.")).map(liveStop);
-    const problems = stopProblems(input, others);
+    const problems = stopProblems(input, others, id);
     if (Object.keys(problems).length) invalid(problems);
-    const body = { route_id: routeId, name: input.name.trim(), stop_order: input.stop_order, pickup_time: input.pickup_time || null, drop_time: input.drop_time || null, landmark: input.landmark?.trim() || null };
-    return liveStop(await send("POST", `${T}/transport-stops`, body, "Unable to add the stop."));
+    const body = { name: input.name.trim(), stop_order: input.stop_order, pickup_time: input.pickup_time || null, drop_time: input.drop_time || null, landmark: input.landmark?.trim() || null };
+    if (id) return liveStop(await send("PATCH", `${T}/transport-stops/${id}`, body, "Unable to save the stop."));
+    return liveStop(await send("POST", `${T}/transport-stops`, { ...body, route_id: routeId }, "Unable to add the stop."));
   },
   async removeStop(id) {
     if ((await liveRiders()).some((rider) => optNum(rider.stop_id) === id)) conflict("Students board at this stop. Move them to another stop first.");
@@ -195,7 +208,6 @@ export const liveTransport: TransportService = {
     return { items: rows.slice((page - 1) * size, page * size), total: rows.length, page, page_size: size };
   },
   async saveAssignment(input, id) {
-    if (id) return notAvailable("The server can't edit student transport yet. Remove it and assign the student again.");
     const errors: Record<string, string> = {};
     if (!input.student_id) errors.student_id = "Choose a student.";
     if (!input.route_id) errors.route_id = "Choose a route.";
@@ -204,18 +216,24 @@ export const liveTransport: TransportService = {
     const { vehicles, routes, riders } = await liveAll();
     const route = routes.find((row) => num(row.id) === input.route_id) ?? missing("Route");
     if (num(route.status ?? 1) === 0) invalid({ route_id: "This route is inactive." });
-    if (riders.some((row) => num(row.student_id) === input.student_id)) conflict("This student already has transport. Remove their current assignment first.", "student_id");
-    // The server doesn't check seats, so check them here: a vehicle's seats are shared by its routes.
+    const stops = Array.isArray(route.stops) ? (route.stops as Raw[]) : [];
+    if (!stops.some((stop) => num(stop.id) === input.stop_id)) invalid({ stop_id: "This stop isn't on the chosen route." });
+    if (!id && riders.some((row) => num(row.student_id) === input.student_id)) conflict("This student already has transport. Change or remove their current assignment first.", "student_id");
     const vehicleId = optNum(route.vehicle_id);
     const vehicle = vehicles.find((row) => num(row.id) === vehicleId);
     if (vehicle) {
       const routeIds = new Set(routes.filter((row) => optNum(row.vehicle_id) === vehicleId).map((row) => num(row.id)));
-      const problem = capacityProblem(optNum(vehicle.capacity), riders.filter((row) => routeIds.has(num(row.route_id))).length);
+      const current = id ? riders.find((row) => num(row.id) === id) : null;
+      const alreadyOnVehicle = current && routeIds.has(num(current.route_id));
+      const taken = riders.filter((row) => routeIds.has(num(row.route_id)) && num(row.id) !== id).length;
+      const problem = alreadyOnVehicle ? "" : capacityProblem(optNum(vehicle.capacity), taken);
       if (problem) conflict(problem, "route_id");
     }
-    const row = await send("POST", `${T}/student-transport-assignments`, { student_id: input.student_id, route_id: input.route_id, stop_id: input.stop_id }, "Unable to assign transport.");
+    const row = id
+      ? await send("PATCH", `${T}/student-transport-assignments/${id}`, { route_id: input.route_id, stop_id: input.stop_id }, "Unable to save the transport assignment.")
+      : await send("POST", `${T}/student-transport-assignments`, { student_id: input.student_id, route_id: input.route_id, stop_id: input.stop_id }, "Unable to assign transport.");
     const student = (await studentRefs([input.student_id])).get(input.student_id);
-    const route_ = liveRoute(route, vehicles, riders);
+    const route_ = liveRoute(route, vehicles, riders, routes);
     return {
       id: num(row.id),
       student_id: input.student_id,
@@ -256,6 +274,7 @@ function routeOut(row: ReturnType<typeof opsDb>["routes"][number]): Route {
     vehicle_label: vehicle ? `${vehicle.registration_no} (${vehicle.capacity} seats)` : null,
     capacity: vehicle?.capacity ?? null,
     assigned_students: riders([row.id]),
+    vehicle_assigned_students: row.vehicle_id ? riders(db.routes.filter((route) => route.vehicle_id === row.vehicle_id).map((route) => route.id)) : riders([row.id]),
     stops: db.stops.filter((stop) => stop.route_id === row.id).sort((a, b) => a.stop_order - b.stop_order),
   };
 }
