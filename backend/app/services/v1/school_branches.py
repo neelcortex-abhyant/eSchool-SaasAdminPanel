@@ -627,6 +627,17 @@ def allowed_branch_ids_for_user(db: Session, user: User) -> tuple[list[int], boo
             select(UserBranchAccess.branch_id).where(UserBranchAccess.user_id == user.id)
         ).all()
     )
+    if not granted and rbac.ADMIN_ROLE_BRANCH not in roles:
+        # Academic and Accounts Admins are school-level roles. With a single branch there is
+        # nothing to separate, so they need no assignment. With more, they need one.
+        existing = db.scalars(
+            select(SchoolBranch.id).where(
+                SchoolBranch.school_id == user.school_id,
+                SchoolBranch.deleted_at.is_(None),
+            )
+        ).all()
+        if len(existing) == 1:
+            return list(all_active), False
     allowed = [bid for bid in all_active if bid in granted]
     return allowed, False
 

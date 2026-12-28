@@ -1,0 +1,22 @@
+# JENKINS_PUBLIC_HOST is the server's own IP address, or a name once its DNS is verified.
+# Only GitHub's webhook is public. The dashboard stays behind the SSH tunnel.
+{
+	# Clients do not send a server name when they connect to an IP address.
+	default_sni {$JENKINS_PUBLIC_HOST}
+}
+
+{$JENKINS_PUBLIC_HOST} {
+	tls {
+		issuer acme {
+			profile shortlived
+		}
+	}
+	@webhook {
+		method POST
+		path /github-webhook/
+	}
+	handle @webhook {
+		reverse_proxy controller:8080
+	}
+	respond 404
+}

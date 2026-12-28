@@ -5,7 +5,7 @@ from logging.config import fileConfig
 from pathlib import Path
 
 from alembic import context
-from sqlalchemy import MetaData, engine_from_config, pool
+from sqlalchemy import MetaData, engine_from_config, pool, text
 
 from app.core.database import Base
 from app.models import tables  # noqa: F401
@@ -68,6 +68,20 @@ def get_url() -> str:
     return normalize_neon_database_url(url)
 
 
+def _set_timeouts(connection) -> None:
+    """Fail instead of queueing behind live traffic while holding locks.
+
+    SET LOCAL applies to the migration transaction only, so it also works through a
+    transaction pooler. Override with MIGRATION_LOCK_TIMEOUT / MIGRATION_STATEMENT_TIMEOUT.
+    """
+    for setting, env_name, default in (
+        ("lock_timeout", "MIGRATION_LOCK_TIMEOUT", "10s"),
+        ("statement_timeout", "MIGRATION_STATEMENT_TIMEOUT", "15min"),
+    ):
+        value = os.environ.get(env_name, "").strip() or default
+        connection.execute(text("SELECT set_config(:name, :value, true)"), {"name": setting, "value": value})
+
+
 def run_migrations_offline() -> None:
     context.configure(
         url=get_url(),
@@ -91,6 +105,7 @@ def run_migrations_online() -> None:
     with connectable.connect() as connection:
         context.configure(connection=connection, target_metadata=target_metadata, compare_type=True)
         with context.begin_transaction():
+            _set_timeouts(connection)
             context.run_migrations()
 
 

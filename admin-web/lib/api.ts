@@ -190,8 +190,10 @@ async function send<T>(path: string, options: ApiOptions): Promise<ApiResult<T>>
   const base = resolveApiBase();
   const primary = await fetchApi<T>(`${base}${suffix}`, options);
 
-  // If the same-origin proxy fails, retry once against the backend directly.
+  // If the same-origin proxy fails, retry once against the backend directly. The Docker image turns
+  // this off: there, the retry would send QA requests (and their tokens) to the public API.
   if (
+    process.env.NEXT_PUBLIC_DIRECT_API_FALLBACK !== "off" &&
     primary.status >= 500 &&
     base !== DEFAULT_V1_API &&
     typeof window !== "undefined"

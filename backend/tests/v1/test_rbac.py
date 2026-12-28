@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import uuid
+
 import pytest
 from sqlalchemy import select
 
+from app.models.v1.branch_access import UserBranchAccess
 from app.models.v1.roles import ROLE_SUPER_ADMIN
 from app.models.v1.user import User
 from app.services.v1 import rbac
@@ -78,7 +81,18 @@ def test_permissions_catalog(v1_client, v1_db):
 
     assert res.status_code == 200
     assert res.json()["items"] == [{"key": k, "label": v} for k, v in rbac.PERMISSIONS.items()]
-    assert len(res.json()["items"]) == 9
+    assert [item["key"] for item in res.json()["items"]] == [
+        "dashboard.view",
+        "school.manage",
+        "students.manage",
+        "teachers.manage",
+        "staff.manage",
+        "fees.manage",
+        "exams.manage",
+        "attendance.manage",
+        "reports.view",
+        "settings.manage",
+    ]
 
 
 @pytest.mark.parametrize("path", ["/api/v1/super-admin/roles", "/api/v1/super-admin/permissions"])
@@ -236,6 +250,62 @@ def test_denied_writes_change_nothing(v1_client, role_setup):
     )
     assert _denied(res)
     assert v1_client.get(f"{ACADEMICS}/fees", headers=role_setup["full"]).json()["total"] == before
+
+
+def _add_branch(client, setup) -> int:
+    """Add a second branch the way a school does. This also saves the default Main branch."""
+    enabled = client.patch(
+        f"/api/v1/super-admin/schools/{setup['school_id']}/branch-settings",
+        headers=setup["sa"],
+        json={"max_branches": 3, "branch_creation_enabled": True},
+    )
+    assert enabled.status_code == 200, enabled.text
+    created = client.post("/api/v1/school-admin/branches", headers=setup["full"], json={"name": "Second", "code": "SEC"})
+    assert created.status_code == 201, created.text
+    return created.json()["id"]
+
+
+def _branch_ids(client, headers) -> list[int]:
+    return [b["id"] for b in client.get("/api/v1/school-admin/branches", headers=headers).json()["items"]]
+
+
+def test_second_branch_needs_an_assignment(v1_client, v1_db, role_setup):
+    summary = f"{ACADEMICS}/summary"
+    assert len(_branch_ids(v1_client, role_setup["academic"])) == 1
+    assert v1_client.get(summary, headers=role_setup["academic"]).status_code == 200
+
+    second = _add_branch(v1_client, role_setup)
+    [main] = [b for b in _branch_ids(v1_client, role_setup["full"]) if b != second]
+    for who in ("academic", "accounts"):
+        assert _branch_ids(v1_client, role_setup[who]) == []
+        res = v1_client.get(summary, headers=role_setup[who])
+        assert (res.status_code, res.json()) == (403, {"detail": "No branch access"})
+
+    v1_db.add(UserBranchAccess(user_id=uuid.UUID(role_setup["academic_id"]), branch_id=second, access_role="branch_admin"))
+    v1_db.commit()
+    assert _branch_ids(v1_client, role_setup["academic"]) == [second]
+    denied = v1_client.get(summary, headers={**role_setup["academic"], "X-Branch-Id": str(main)})
+    assert denied.status_code == 403
+
+
+def test_disabled_branches_do_not_widen_access(v1_client, v1_db, role_setup):
+    second = _add_branch(v1_client, role_setup)
+    v1_db.add(UserBranchAccess(user_id=uuid.UUID(role_setup["academic_id"]), branch_id=second, access_role="branch_admin"))
+    v1_db.commit()
+    disabled = v1_client.patch(f"/api/v1/school-admin/branches/{second}", headers=role_setup["full"], json={"status": 0})
+    assert disabled.status_code == 200, disabled.text
+    # Assigned only to the disabled branch, and not assigned at all: neither falls back to Main.
+    assert _branch_ids(v1_client, role_setup["academic"]) == []
+    assert _branch_ids(v1_client, role_setup["accounts"]) == []
+
+
+def test_branch_admin_always_needs_an_assignment(v1_client, role_setup):
+    _, headers = _admin_with_roles(
+        v1_client, role_setup["sa"], role_setup["school_id"], "branch@enf.edu", ["academic_admin", "branch_admin"]
+    )
+    assert _branch_ids(v1_client, headers) == []
+    res = v1_client.get(f"{ACADEMICS}/summary", headers=headers)
+    assert (res.status_code, res.json()) == (403, {"detail": "No branch access"})
 
 
 def test_subscription_billing_needs_settings_manage(v1_client, role_setup):

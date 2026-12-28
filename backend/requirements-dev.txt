@@ -1,0 +1,4 @@
+# Test and lint tools. Production images install requirements.txt only.
+-r requirements.txt
+pytest==8.3.4
+ruff==0.14.10

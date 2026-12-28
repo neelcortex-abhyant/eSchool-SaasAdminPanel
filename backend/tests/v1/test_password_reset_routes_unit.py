@@ -16,8 +16,14 @@ def test_auth_password_routes_registered_once():
     assert ("/api/v1/auth/forgot-password", ("POST",)) in paths
     assert ("/api/v1/auth/reset-password", ("POST",)) in paths
     assert ("/api/v1/auth/change-password", ("POST",)) in paths
-    # No duplicate School Admin-only password routers.
-    school_admin_password = [
-        path for path, _methods in paths if "school-admin" in path and "password" in path
+    # School Admins change their own password through /auth only. The two routes below set a
+    # student's or parent's app password.
+    school_admin_password = sorted(
+        (route.path, tuple(sorted(route.methods or [])))
+        for route in app.routes
+        if isinstance(route, APIRoute) and "school-admin" in route.path and "password" in route.path
+    )
+    assert school_admin_password == [
+        ("/api/v1/school-admin/parents/{parent_id}/reset-password", ("POST",)),
+        ("/api/v1/school-admin/students/{student_id}/reset-password", ("POST",)),
     ]
-    assert school_admin_password == []
