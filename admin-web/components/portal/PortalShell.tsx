@@ -2,6 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import Link from "next/link";
+import { IconLogoMark } from "@/lib/icons";
 import { usePathname, useRouter } from "next/navigation";
 import {
   PORTAL_EXPIRED_EVENT,
@@ -116,7 +117,7 @@ export default function PortalShell({ children }: { children: ReactNode }) {
         <aside className="portal-sidebar" aria-label="Portal menu">
           <div className="portal-brand">
             <span className="portal-brand-mark" aria-hidden>
-              I
+              <IconLogoMark />
             </span>
             <div>
               <strong>{school?.name || "InstituteEra"}</strong>

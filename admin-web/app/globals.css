@@ -192,7 +192,7 @@ img {
   width: 40px;
   height: 40px;
   border-radius: 12px;
-  background: linear-gradient(145deg, #fbbf24, #f59e0b);
+  background: linear-gradient(135deg, #fcd34d, #f59e0b);
   color: var(--color-on-primary);
   display: grid;
   place-items: center;
@@ -1458,7 +1458,7 @@ img {
   border-radius: 10px;
   display: grid;
   place-items: center;
-  background: var(--color-primary);
+  background: linear-gradient(135deg, #fcd34d, #f59e0b);
   color: var(--color-on-primary);
   font-weight: 800;
 }
@@ -7056,7 +7056,7 @@ a.activity-item:hover .activity-title {
   border-radius: 10px;
   display: grid;
   place-items: center;
-  background: var(--color-primary);
+  background: linear-gradient(135deg, #fcd34d, #f59e0b);
   color: var(--color-on-primary);
   font-weight: var(--weight-bold);
 }

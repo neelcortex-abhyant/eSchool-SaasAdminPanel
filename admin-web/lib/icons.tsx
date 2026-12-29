@@ -216,12 +216,13 @@ export function IconTrend(p: IconProps) {
   );
 }
 
+/** InstituteEra glyph, drawn in currentColor. Fills its amber tile edge to edge. */
 export function IconLogoMark(p: IconProps) {
   return (
-    <Icon {...p} strokeWidth="1.6">
-      <path d="M6 18V8l6-3 6 3v10" />
-      <path d="M9 18v-5h6v5" />
-      <path d="M9 10h6" />
-    </Icon>
+    <svg viewBox="0 0 64 64" fill="currentColor" aria-hidden {...p} width="100%" height="100%">
+      <path d="M30.1 11.6a4.6 4.6 0 0 1 3.8 0l19.7 8.6c1.8.8 1.8 2.8 0 3.6l-19.7 8.6a4.6 4.6 0 0 1-3.8 0l-19.7-8.6c-1.8-.8-1.8-2.8 0-3.6z" />
+      <path d="M18 30.6l11 4.8a7.6 7.6 0 0 0 6 0l11-4.8v20.9a1.5 1.5 0 0 1-1.5 1.5h-8v-7a4.5 4.5 0 0 0-9 0v7h-8a1.5 1.5 0 0 1-1.5-1.5z" />
+      <path d="M50.4 29l3-1.3v11.6a3 3 0 1 1-3 0z" />
+    </svg>
   );
 }

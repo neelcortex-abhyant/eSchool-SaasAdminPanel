@@ -59,7 +59,7 @@ export default function SiteNavbar() {
       <div className="site-header-inner">
         <Link href="/#home" className="site-brand" onClick={() => setMenuOpen(false)}>
           <span className="sidebar-logo" aria-hidden>
-            <IconLogoMark width={22} height={22} />
+            <IconLogoMark />
           </span>
           <span>
             {BRAND.name}

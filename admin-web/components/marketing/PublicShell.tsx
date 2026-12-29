@@ -11,7 +11,7 @@ export function PublicShell({ children }: { children: ReactNode }) {
         <div className="site-header-inner">
           <Link href="/" className="site-brand">
             <span className="sidebar-logo" aria-hidden>
-              <IconLogoMark width={22} height={22} />
+              <IconLogoMark />
             </span>
             <span>
               {BRAND.name}

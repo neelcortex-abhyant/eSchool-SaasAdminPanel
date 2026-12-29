@@ -1,4 +1,5 @@
 import Image from "next/image";
+import { IconLogoMark } from "@/lib/icons";
 
 export default function LoginShowcase() {
   return (
@@ -15,7 +16,9 @@ export default function LoginShowcase() {
       <div className="login-showcase-shade" />
       <div className="login-showcase-content">
         <div className="login-showcase-brand">
-          <span>I</span>
+          <span>
+            <IconLogoMark />
+          </span>
           InstituteEra
         </div>
         <p className="login-showcase-badge">School portal</p>

@@ -11,7 +11,7 @@ export default function SiteFooter() {
         <div>
           <div className="site-brand" style={{ marginBottom: 12 }}>
             <span className="sidebar-logo" aria-hidden>
-              <IconLogoMark width={20} height={20} />
+              <IconLogoMark />
             </span>
             <span>
               {BRAND.name}

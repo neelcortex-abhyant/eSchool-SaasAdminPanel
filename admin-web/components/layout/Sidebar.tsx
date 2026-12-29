@@ -76,7 +76,7 @@ export default function Sidebar({
     <aside className="admin-sidebar" aria-label="Main navigation">
       <div className="sidebar-brand">
         <div className="sidebar-logo" aria-hidden>
-          <IconLogoMark width={22} height={22} />
+          <IconLogoMark />
         </div>
         <div className="sidebar-brand-text">
           <div className="sidebar-brand-name">InstituteEra</div>

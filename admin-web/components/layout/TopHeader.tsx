@@ -221,7 +221,7 @@ export default function TopHeader({
         {schoolHeader ? (
           <div className="school-header-brand">
             <span className="sidebar-logo" aria-hidden>
-              <IconLogoMark width={18} height={18} />
+              <IconLogoMark />
             </span>
             <span className="school-header-product">InstituteEra</span>
           </div>
